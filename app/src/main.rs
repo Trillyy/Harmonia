@@ -46,7 +46,8 @@ fn main() -> anyhow::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Harmonia")
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_min_inner_size([720.0, 480.0])
+            .with_icon(window_icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -55,6 +56,16 @@ fn main() -> anyhow::Result<()> {
         Box::new(move |cc| Ok(Box::new(HarmoniaApp::new(cc, dirs, launch)))),
     )
     .map_err(|e| anyhow!("errore della finestra: {e}"))
+}
+
+/// Icona della finestra (barra del titolo, taskbar su Linux). Su Windows l'eseguibile ha anche
+/// l'icona nelle risorse (`build.rs`). Decodificare il PNG da 64 px costa meno di 1 ms.
+fn window_icon() -> std::sync::Arc<eframe::egui::IconData> {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../icons/64x64.png")).unwrap_or_else(|e| {
+        tracing::warn!("icona della finestra non valida: {e}");
+        eframe::egui::IconData::default()
+    });
+    std::sync::Arc::new(icon)
 }
 
 fn pick_renderer() -> anyhow::Result<eframe::Renderer> {

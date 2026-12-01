@@ -2,6 +2,42 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M6 — 2026-12-01
+
+Audit di fine milestone. Le parti di M6 con logica (letture limitate, aggiornamento dell'indice, palette, lingua)
+erano già state verificate durante la milestone (voci qui sotto); questo audit copre il resto: packaging,
+documentazione e un controllo complessivo. Esito: **96 test** (1 nuovo), tutti verdi; `clippy --all-targets
+--all-features`, `fmt --check` e `cargo deny check` (advisories, bans, licenses, sources) puliti; avvio della
+build release senza avvisi nel log, primo frame 178–200 ms.
+
+### Aggiunti
+
+| Area | Verifiche | Perché |
+|---|---|---|
+| Esempio di tema della guida (`harmonia-theme/tests/themes.rs`, `user_guide_example_inherits_through_two_levels`) | il TOML di `docs/guida/personalizzazione.md` si carica senza diagnostica; catena su due livelli (utente → nord → harmonia-dark): la palette del figlio arriva ai token definiti in harmonia-dark (`ui.accent`, lane con `$accent`), il resto viene da nord | La guida promette questo comportamento agli utenti; prima l'ereditarietà era testata su un solo livello |
+
+### Verificato a mano
+
+- **Pacchetti Windows** (`cargo packager`): setup NSIS e MSI costruiti. Setup installato in modo silenzioso
+  (`/S`): voce in App installate e nel menu Start, l'app installata si avvia e carica la dashboard; disinstallato:
+  programma e collegamenti rimossi, `cache` e `data` di Harmonia (stessa cartella) lasciati intatti.
+- **Setup in italiano**: prima pagina catturata a schermo con testi, icona e immagine laterale di Harmonia.
+- **Icona** dell'eseguibile (risorse Windows) e della finestra, catturate a schermo.
+- **Workflow di rilascio**: il controllo tag/versione accetta `v0.1.0` e rifiuta `v0.2.0` con la versione 0.1.0.
+- **Guida utente**: ogni pagina confrontata con il codice; corretti colonne della dashboard, nomi dei pacchetti,
+  comandi sui file della working copy, anteprima dei temi (solo nella palette) e controlli delle scorciatoie.
+  L'esempio di manifest della guida è coperto da `manifest_resolves_paths_and_reports_missing_repos`.
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| Pacchetti macOS e Linux, workflow `release.yml` | Non costruibili da Windows; si verificano alla prima esecuzione del workflow, dopo il primo push con un remote |
+| MSI installato | Richiede permessi di amministratore; il pacchetto è costruito da WiX senza errori e contiene lo stesso eseguibile del setup NSIS |
+| Errori dei crate di dominio in inglese | Cambiare la lingua globale in un test renderebbe instabili gli altri test dello stesso processo, che confrontano i testi italiani; verificato a schermo durante la milestone. Se servirà, un file di test dedicato (processo separato) |
+| `app/build.rs`, icona della finestra | Glue di build: un errore blocca la compilazione o compare a schermo |
+| `cargo llvm-cov` | Non installato, come negli audit precedenti; mappa della copertura fatta per area |
+
 ## Verifica M6, command palette e i18n — 2026-12-01
 
 Esito: **95 test** (6 nuovi), tutti verdi; clippy pulito.

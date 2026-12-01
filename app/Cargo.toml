@@ -27,5 +27,49 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# Pacchetti di installazione con cargo-packager (`cargo packager --release`, vedi docs/packaging.md).
+# ATTENZIONE: `identifier` determina anche l'upgrade code dell'MSI e il bundle id macOS: cambiarlo
+# dopo il primo rilascio rompe gli aggiornamenti delle installazioni esistenti.
+[package.metadata.packager]
+product-name = "Harmonia"
+identifier = "dev.harmonia.desktop"
+publisher = "Harmonia"
+category = "DeveloperTool"
+description = "Client Git desktop multi-repository"
+long-description = "Client Git desktop nativo per lavorare su molti repository insieme: workspace, operazioni di massa, history, diff e working copy."
+icons = ["icons/32x32.png", "icons/128x128.png", "icons/256x256.png", "icons/512x512.png", "icons/icon.ico", "icons/icon.icns"]
+before-packaging-command = "cargo build --release -p harmonia"
+binaries = [{ path = "harmonia", main = true }]
+binaries-dir = "../target/release"
+out-dir = "../target/packages"
+
+[package.metadata.packager.windows]
+allow-downgrades = false
+
+[package.metadata.packager.wix]
+languages = ["en-US"]
+
+[package.metadata.packager.nsis]
+# Installazione per utente: nessun permesso di amministratore.
+installer-mode = "currentUser"
+installer-icon = "icons/icon.ico"
+sidebar-image = "packaging/nsis/sidebar.bmp"
+header-image = "packaging/nsis/header.bmp"
+languages = ["English", "Italian"]
+display-language-selector = false
+# Chiave in camelCase: cargo-packager non accetta `custom-language-files`.
+customLanguageFiles = { Italian = "packaging/nsis/Italian.nsh" }
+
+[package.metadata.packager.deb]
+# Harmonia usa la CLI `git` per rete, commit e hook.
+depends = ["git"]
+section = "devel"
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+
 [lints]
 workspace = true

@@ -301,3 +301,41 @@ text = \"#fff\""
         .is_err()
     );
 }
+
+/// L'esempio di `docs/guida/personalizzazione.md` («Scrivere un tema a mano»): catena utente → nord →
+/// harmonia-dark, palette del figlio che arriva ai token definiti due livelli sopra.
+#[test]
+fn user_guide_example_inherits_through_two_levels() {
+    let (_dir, set) = user_set(&[(
+        "il-mio-nord",
+        r##"
+        [meta]
+        name    = "Il mio Nord"
+        kind    = "dark"
+        extends = "nord"
+
+        [palette]
+        accent = "#ff9e64"
+
+        [ui]
+        selection_bg = "#ff9e6440"
+
+        [graph]
+        lanes = ["$blue", "$purple", "$green", "$accent"]
+        "##,
+    )]);
+    let (t, diags) = set.resolve("il-mio-nord", ThemeKind::Dark);
+    assert!(diags.is_empty(), "{diags:?}");
+    let (nord, _) = set.resolve("nord", ThemeKind::Dark);
+    let accent = hex("#ff9e64");
+    // `ui.accent = "$accent"` sta in harmonia-dark: va risolto con la palette del figlio.
+    assert_eq!(t.ui.accent, accent);
+    assert_eq!(t.ui.selection_bg, parse_hex("#ff9e6440").unwrap());
+    assert_eq!(t.graph.lanes.len(), 4);
+    assert_eq!(t.graph.lanes[0], nord.graph.lanes[0], "$blue della palette di nord");
+    assert_eq!(t.graph.lanes[3], accent);
+    // Il resto viene da nord (che a sua volta cambia la palette di harmonia-dark).
+    assert_eq!(t.diff.syntax_theme, "Nord");
+    assert_eq!(t.ui.window_bg, nord.ui.window_bg);
+    assert_eq!(t.status, nord.status);
+}

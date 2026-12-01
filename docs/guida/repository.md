@@ -1,0 +1,91 @@
+# Repository
+
+Un repository si apre con un clic nella barra laterale, con un doppio clic nella dashboard o dalla command
+palette. La vista ha due schede: **History** (Ctrl+1) e **Working copy** (Ctrl+2, vedi
+[Working copy](working-copy.md)). Accanto compare una scheda **File** quando apri la history di un file.
+
+Sulla sinistra della vista ci sono i branch locali, i remote con i loro branch, i tag e gli stash.
+
+## History
+
+La history mostra i commit con il **grafo** dei branch: ogni linea colorata è un ramo di sviluppo, i nodi sono i
+commit, le etichette indicano branch locali, branch remoti, tag e la posizione di HEAD. La lista si carica a
+pagine mentre scorri, quindi anche i repository con centinaia di migliaia di commit si aprono subito.
+
+L'ordine **automatico** tiene insieme i commit di ciascun ramo (come `git log --topo-order`); **per data** li
+ordina solo per data.
+
+Un clic su un commit ne mostra il dettaglio nel pannello sotto: autore, data, genitori, messaggio completo e i
+file cambiati. Scegli un file per vederne il diff, con l'evidenziazione della sintassi e le parole cambiate
+messe in risalto. Per i commit di merge i file sono confrontati con il primo genitore.
+
+Tasto destro su un commit:
+
+- **Nuovo branch da qui…**
+- **Cherry-pick nel branch corrente**: riapplica le modifiche del commit sul branch corrente.
+- **Revert**: crea un nuovo commit che annulla le modifiche di quello scelto.
+- **Rebase del branch corrente su questo…**
+- **Copia SHA**
+
+## History di un file e blame
+
+Dal dettaglio di un commit o dalla working copy, con un file selezionato:
+
+- **History del file** apre la scheda *File* con i commit che hanno modificato quel file; scegli un commit per
+  vedere come lo ha cambiato.
+- **Blame** mostra per ogni riga del file il commit e l'autore che l'hanno modificata per ultimi.
+
+## Branch
+
+- **Nuovo branch da HEAD**: crea un branch dal commit corrente; con *Passa al nuovo branch* fa anche il checkout.
+- **Doppio clic** su un branch locale per passarci (checkout).
+- Tasto destro su un branch:
+  - **Checkout**
+  - **Nuovo branch da qui…**
+  - **Merge nel branch corrente**
+  - **Rebase del corrente su questo…**
+  - **Rinomina…**
+  - **Elimina…**: elimina il branch locale; quello remoto non viene toccato. Se il branch non è unito serve
+    *Elimina anche se non è unito*.
+
+Harmonia rifiuta i nomi che git non accetta (spazi, `..`, `~`, `^`, `:` e simili) prima ancora di provarci.
+
+## Fetch, pull e push
+
+Dalla toolbar, con un repository aperto:
+
+- **Fetch** (Ctrl+Shift+F): scarica le novità da tutti i remote senza toccare i tuoi file.
+- **Pull** (Ctrl+Shift+L): integra le novità del remote nel branch corrente. Puoi scegliere tra
+  - *Merge*: crea un commit di merge se le storie sono divergenti;
+  - *Rebase*: riapplica i tuoi commit locali sopra quelli remoti;
+  - *Solo fast-forward*: aggiorna solo se non ci sono commit locali, altrimenti non tocca nulla.
+- **Push** (Ctrl+Shift+P): pubblica il branch corrente. Se il branch non ha ancora un upstream, Harmonia lo
+  imposta. **Forza** usa `--force-with-lease`: sovrascrive il branch remoto, ma git rifiuta l'operazione se
+  qualcun altro lo ha aggiornato dopo il tuo ultimo fetch.
+
+L'avanzamento compare nella barra di stato. Se l'autenticazione non riesce, Harmonia mostra il messaggio di git:
+le credenziali si configurano come per il terminale (credential manager, agente SSH).
+
+## Merge, rebase, cherry-pick e revert in corso
+
+Se un'operazione si ferma per dei conflitti, in cima alla vista compare una barra con lo stato:
+
+- risolvi i conflitti nella [Working copy](working-copy.md#conflitti);
+- poi **Continua**;
+- durante un rebase o un cherry-pick puoi anche **Saltare** il commit corrente;
+- **Annulla operazione…** riporta il repository a com'era prima di iniziare.
+
+Il rebase riscrive i commit: se il branch era già pubblicato servirà un push forzato, e chi lo usa dovrà
+riallinearsi.
+
+## Stash
+
+**Stash** nella toolbar (Ctrl+Shift+S) mette da parte le modifiche e riporta i file all'ultimo commit. Puoi
+aggiungere una descrizione, includere i file non tracciati e scegliere solo alcuni file.
+
+Gli stash compaiono nella colonna di sinistra. Per ciascuno:
+
+- **Mostra**: le modifiche salvate;
+- **Applica**: le riporta nei file lasciando lo stash;
+- **Applica ed elimina**: le riporta e cancella lo stash;
+- **Elimina…**: lo cancella senza applicarlo (le modifiche salvate vanno perse).

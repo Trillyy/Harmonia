@@ -438,13 +438,15 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 
 ### M6 — Rifinitura e rilascio 1.0 (2 settimane)
 - [x] Performance: repo da 100k+ commit, workspace da 50+ repo (target: dashboard < 1 s a cache calda)
-  - **In corso (M6).** Dashboard 60 repo × 3.000 file: ~1,3 s → 0,94–1,0 s (status senza thread interni nelle letture di massa, 4 letture in parallelo). History rust-lang/rust in topo-order: prima pagina 298 → 52 ms (tag visitati a parte). Indice "racy" dopo clone/checkout aggiornato in background (dashboard 20 repo 1,1 → 0,45 s). Misure documentate al §4.5, example di indagine rimossi, test delle modifiche aggiunti (`docs/test-audit.md`). Tutti i budget rispettati a cache calda. Rimisura di rust-lang/rust e del workspace da 60 repo dopo le ultime modifiche rimandata (repo di prova non più su disco).
+  - **Fatto (M6).** Dashboard 60 repo × 3.000 file: ~1,3 s → 0,94–1,0 s (status senza thread interni nelle letture di massa, 4 letture in parallelo). History rust-lang/rust in topo-order: prima pagina 298 → 52 ms (tag visitati a parte). Indice "racy" dopo clone/checkout aggiornato in background (dashboard 20 repo 1,1 → 0,45 s). Misure documentate al §4.5, example di indagine rimossi, test delle modifiche aggiunti (`docs/test-audit.md`). Tutti i budget rispettati a cache calda. Rimisura di rust-lang/rust e del workspace da 60 repo dopo le ultime modifiche rimandata (repo di prova non più su disco).
 - [x] Command palette — Ctrl+K (Ctrl+Shift+P è il Push nel preset predefinito): azioni disponibili nel contesto con la loro scorciatoia, operazioni di massa, workspace, repo di tutti i workspace, temi con anteprima live sulla selezione (Esc ripristina), finestre di impostazione. Ricerca fuzzy per parole (inizi di parola e lettere consecutive pesano di più), recenti in cima, lista virtualizzata
 - [x] i18n (it/en) — **Deciso in M6:** tabelle Rust al posto di `fluent`. Crate `harmonia-i18n`: ogni testo è un metodo di `Tr` con italiano e inglese affiancati (una traduzione mancante non compila); lingua globale in un atomico, lettura = un `match` senza allocazioni (la UI rilegge i testi a ogni frame; i `format!` valutano solo la lingua corrente). Tradotti UI, esiti delle operazioni di massa ed errori di `harmonia-git`/`harmonia-workspace` (circa 600 testi). Lingua in Aspetto → Lingua (sistema / Italiano / English), cambio immediato; default = lingua del sistema, inglese se non disponibile. Primo frame invariato (180–187 ms)
-- [ ] Packaging: MSI (`cargo-wix`), `.dmg`, AppImage/`.deb` (`cargo-packager` o `cargo-dist`), auto-update
-- [ ] Documentazione utente
+- [x] Packaging: MSI, `.dmg`, AppImage/`.deb`. **Deciso:** `cargo-packager`, l'unico dei candidati che copre tutti questi formati (`cargo-dist` non fa `.dmg`, AppImage né `.deb`; `cargo-wix` solo MSI). Fatto: configurazione in `app/Cargo.toml` (Windows MSI + setup NSIS per utente, macOS `.app`/`.dmg` arm64 e x86_64, Linux `.deb` con dipendenza da `git` + AppImage), icone in `app/icons/` (eseguibile Windows via `build.rs`/`winresource`, icona della finestra; avvio invariato, 178–200 ms), workflow `release.yml` che al tag `vX.Y.Z` crea una release in bozza, guida in `docs/packaging.md`. Verificato su Windows: MSI (8,5 MB) e setup NSIS (7,3 MB, testi italiani in `app/packaging/nsis/Italian.nsh`) costruiti; installazione silenziosa, avvio e disinstallazione provati, i dati utente restano. **Deciso:** `identifier` resta `dev.harmonia.desktop`; nessuna firma del codice per ora (SmartScreen e Gatekeeper avviseranno all'installazione). Manca solo la prima esecuzione del workflow (macOS e Linux non provati in locale), al primo push con un remote *(come la CI di M0: scritto, da verificare al primo push)*
+- [x] Documentazione utente — guida in italiano in `docs/guida/` (installazione, primi passi, dashboard, repository, working copy, operazioni di massa, personalizzazione, riferimento con scorciatoie, manifest, file e cartelle, problemi comuni), verificata sul codice; `README.md` alla radice. Versione inglese da fare se servirà
+- [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
 
 ### Dopo la 1.0 (backlog)
+- Aggiornamento automatico — **rimandato in M6** (non serve per la 1.0). Da decidere quando lo si riprende: endpoint degli aggiornamenti (es. release GitHub), chiave di firma, controllo automatico o manuale. Candidato: `cargo-packager-updater`, compatibile con i pacchetti attuali
 - Integrazione GitHub/GitLab/Azure DevOps (PR, CI status per repo nella dashboard)
 - Git LFS, submodule completi, worktree
 - Grafo delle dipendenze tra microservizi (da manifest)
@@ -502,7 +504,7 @@ Il generatore di repo fixture viene costruito al primo audit che ne ha bisogno, 
 - Conventional Commits (`feat:`, `fix:`, `refactor:` …) per generare changelog.
 - `#![deny(unsafe_code)]` nei crate di dominio; `unsafe` solo dove inevitabile e documentato.
 - Nessun `unwrap()` fuori dai test; errori tipizzati con contesto.
-- Licenza da definire (suggerito: MIT OR Apache-2.0, coerente con l'ecosistema Rust; attenzione: `git2` linka libgit2 con licenza GPLv2 + linking exception, compatibile).
+- Licenza: **MIT** (decisa in M6, `LICENSE-MIT`). Le dipendenze hanno licenze compatibili, controllate da `cargo deny` (`deny.toml`).
 
 ---
 

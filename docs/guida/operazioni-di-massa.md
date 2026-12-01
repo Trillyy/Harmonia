@@ -1,0 +1,74 @@
+# Operazioni di massa
+
+Le operazioni di massa agiscono su più repository del workspace in una volta. Si avviano dalla dashboard: dalla
+toolbar (**Fetch All**, **Pull All**, **Push All**) o dal menu **Bulk ops**, oppure dalla command palette.
+
+Agiscono sui repository **selezionati** nella dashboard (Ctrl+clic, Maiusc+clic) o, senza selezione, su tutto
+il workspace. I repository che non sono presenti sul disco vengono saltati.
+
+## Anteprima
+
+Tutte le operazioni, tranne Fetch All, aprono prima una finestra di anteprima: per ogni repository dice se
+l'operazione verrà eseguita (**ESEGUE**) o saltata (**SALTA**) e perché. L'anteprima si aggiorna mentre cambi le
+opzioni, e l'esecuzione resta bloccata finché lo stato di tutti i repository non è stato letto.
+
+Durante l'esecuzione la stessa finestra mostra per ogni repository *in coda*, *in corso*, l'esito o l'errore.
+Le operazioni girano in parallelo e si possono annullare. Alla fine il report resta consultabile da **Mostra il
+report** nella barra di stato.
+
+Regole di sicurezza valide per tutte le operazioni:
+
+- i repository con un merge, un rebase o dei conflitti in corso vengono saltati;
+- checkout e pull saltano di default i repository con modifiche locali;
+- il push di massa non è mai forzato: per forzare usa il Push del singolo repository;
+- il branch corrente non viene mai eliminato;
+- un clone non riuscito non lascia cartelle a metà.
+
+## Fetch All
+
+**Fetch All** (Ctrl+Shift+F) scarica le novità da tutti i remote di ogni repository, senza toccare i file. Parte
+subito, senza anteprima; a fine operazione la dashboard mostra cosa c'è da integrare.
+
+## Pull All
+
+Integra le novità del remote nel branch corrente di ogni repository (Ctrl+Shift+L). L'anteprima indica quanti
+commit verranno integrati. Opzioni: **Solo fast-forward** e **Salta i repo con modifiche locali**. Vengono saltati
+i repository senza upstream o con HEAD staccato.
+
+## Push All
+
+Pubblica il branch corrente di ogni repository (Ctrl+Shift+P). L'anteprima indica quanti commit verranno
+pubblicati. Con **Pubblica i branch senza upstream** anche i branch che non sono ancora sul remote vengono
+pubblicati (su `origin` o sul primo remote configurato).
+
+## Branch coordinati
+
+- **Crea branch**: crea lo stesso branch in tutti i repository, dal commit corrente di ciascuno. Con *Passa al
+  nuovo branch* fa anche il checkout. I repository in cui il branch esiste già vengono saltati.
+- **Checkout branch**: passa allo stesso branch in tutti i repository. Se il branch esiste solo sul remote viene
+  creato in locale. Per i repository in cui non esiste da nessuna parte scegli se **saltare il repo** o
+  **crearlo dal commit corrente**.
+- **Elimina branch**: elimina il branch locale nei repository che lo hanno; i branch remoti non vengono toccati.
+  Di default elimina solo i branch già uniti; *Elimina anche se non unito* forza l'eliminazione (i commit
+  presenti solo su quel branch restano recuperabili per un po' dal reflog).
+
+## Commit coordinato
+
+Crea un commit con lo stesso messaggio in tutti i repository che hanno qualcosa in stage: ogni repository
+committa ciò che ha in stage. Prepara lo stage nella working copy di ciascun repository, poi avvia il commit
+coordinato. Disponibile anche il *Sign-off*.
+
+## Tag coordinato
+
+Crea lo stesso tag sul commit corrente di ogni repository. Con un messaggio il tag è annotato, senza è leggero.
+**Pubblica il tag sul remote** lo invia anche al remote. I repository in cui il tag esiste già vengono saltati.
+
+## Clona i mancanti
+
+Clona i repository del workspace che hanno un URL (da manifest o aggiunti da URL) ma non sono ancora sul disco.
+
+## Esegui comando
+
+Esegue un comando nella cartella di ogni repository, per esempio `cargo build`, `mvn -q test` o `npm ci`, e ne
+raccoglie l'output nel report, repository per repository. Il comando gira con la shell di sistema e con i tuoi
+permessi. I comandi usati di recente si richiamano dall'elenco *Recenti*.
