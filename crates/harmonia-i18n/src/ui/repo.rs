@@ -6,6 +6,10 @@ strings! {
     repo_close_file_tab => "Chiudi la scheda del file", "Close the file tab";
     repo_reading_status => "Lettura dello stato…", "Reading the status…";
     repo_clean => "pulito", "clean";
+    checkout_refused => "Git ha rifiutato il checkout:", "Git refused the checkout:";
+    checkout_stash_hint => "Puoi mettere da parte le modifiche locali (anche i file non tracciati) in uno stash e poi cambiare branch. Lo stash resta nell'elenco STASH, da riapplicare quando vuoi.", "You can put your local changes (untracked files included) in a stash and then switch branch. The stash stays in the STASH list, to apply whenever you want.";
+    checkout_stash_and_switch => "Stash e checkout", "Stash and checkout";
+    checkout_stash_done => "modifiche nello stash, branch cambiato", "changes stashed, branch switched";
     repo_unavailable => "Repository non disponibile", "Repository not available";
     repo_no_changes => "Nessuna modifica", "No changes";
     repo_new_branch_from_head => "Nuovo branch da HEAD", "New branch from HEAD";
@@ -79,6 +83,30 @@ impl Tr {
 
     pub fn repo_checkout_of(self, name: &str) -> String {
         choose!(self, format!("Checkout di {name}"), format!("Checkout {name}"))
+    }
+
+    pub fn checkout_failed_title(self, name: &str) -> String {
+        choose!(
+            self,
+            format!("Impossibile passare a {name}"),
+            format!("Cannot switch to {name}")
+        )
+    }
+
+    pub fn checkout_stash_message(self, name: &str) -> String {
+        choose!(
+            self,
+            format!("Prima del checkout di {name}"),
+            format!("Before checking out {name}")
+        )
+    }
+
+    pub fn checkout_failed_after_stash(self, error: &str) -> String {
+        choose!(
+            self,
+            format!("modifiche nello stash, ma il checkout non è riuscito: {error}"),
+            format!("changes stashed, but the checkout failed: {error}")
+        )
     }
 
     pub fn stash_tooltip(self, index: usize, message: &str) -> String {

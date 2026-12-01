@@ -39,6 +39,9 @@ Dal dettaglio di un commit o dalla working copy, con un file selezionato:
 
 - **Nuovo branch da HEAD**: crea un branch dal commit corrente; con *Passa al nuovo branch* fa anche il checkout.
 - **Doppio clic** su un branch locale per passarci (checkout).
+- Se git rifiuta il checkout (tipicamente: modifiche locali che verrebbero sovrascritte) si apre una finestra con
+  l'errore e, se ci sono modifiche, il pulsante **Stash e checkout**: mette tutto in uno stash (anche i file non
+  tracciati) e cambia branch. Lo stash resta nell'elenco STASH, da riapplicare quando serve.
 - Tasto destro su un branch:
   - **Checkout**
   - **Nuovo branch da qui…**

@@ -124,7 +124,20 @@ struct OpenRepo {
     /// Il watcher si avvia in background (su Linux l'aggiunta ricorsiva delle watch può richiedere tempo).
     watch_starting: Option<Task<RepoWatch>>,
     watch: Option<RepoWatch>,
+    /// Riempito dal job di checkout se git lo rifiuta; ritirato in `poll`.
+    checkout_slot: CheckoutSlot,
+    /// Checkout rifiutato da mostrare (errore di git e proposta di stash).
+    checkout_failed: Option<CheckoutFailure>,
 }
+
+/// Checkout rifiutato da git (di solito: modifiche locali che verrebbero sovrascritte).
+#[derive(Debug, Clone)]
+struct CheckoutFailure {
+    branch: String,
+    error: String,
+}
+
+type CheckoutSlot = Arc<std::sync::Mutex<Option<CheckoutFailure>>>;
 
 #[derive(Debug)]
 enum State {
@@ -216,6 +229,8 @@ impl RepoView {
                         refresh_again: false,
                         watch_starting: None,
                         watch: None,
+                        checkout_slot: CheckoutSlot::default(),
+                        checkout_failed: None,
                     };
                     open.refreshing = Some(spawn_info(&self.backend, &open.handle, ctx));
                     let (backend, repo, ctx2) = (Arc::clone(&self.backend), open.handle.clone(), ctx.clone());
@@ -270,6 +285,14 @@ impl RepoView {
                 }
                 open.working.check_options(ctx);
                 let after = open.working.poll();
+                if let Some(failure) = open
+                    .checkout_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    open.checkout_failed = Some(failure);
+                }
                 if after.reload_history {
                     open.history = HistoryView::open(Arc::clone(&self.backend), open.handle.clone(), ctx);
                 }
@@ -359,6 +382,7 @@ impl RepoView {
             State::Open(open) => {
                 let ctx = ui.ctx().clone();
                 open.confirm_dialog(&ctx);
+                open.checkout_failed_dialog(&ctx, theme);
                 open.stash_dialog_ui(&ctx);
                 open.in_progress_banner(ui, theme);
                 let changes = open.info.as_ref().map_or(0, |i| i.status.files.len());
@@ -538,16 +562,24 @@ impl RepoView {
                             } else {
                                 text.color(theme.ui.text)
                             };
-                            ui.label(text).on_hover_text(b.upstream.as_ref().map_or_else(
-                                || tr().repo_no_upstream().to_owned(),
-                                |u| tr().repo_upstream(&u.name),
-                            ));
+                            // Non selezionabile: una label selezionabile cattura i clic e la riga non li riceve.
+                            ui.add(egui::Label::new(text).selectable(false));
                             if let Some(d) = b.upstream.as_ref().and_then(|u| u.divergence) {
                                 divergence_labels(ui, theme, d, false);
                             }
                         });
-                        let response = row.response.interact(egui::Sense::click());
-                        if response.double_clicked() && !b.is_head && !busy {
+                        let can_switch = !b.is_head && !busy;
+                        let mut response = row.response.interact(egui::Sense::click()).on_hover_text(
+                            b.upstream.as_ref().map_or_else(
+                                || tr().repo_no_upstream().to_owned(),
+                                |u| tr().repo_upstream(&u.name),
+                            ),
+                        );
+                        if can_switch {
+                            response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        }
+                        // Doppio clic su un branch locale diverso da HEAD: checkout.
+                        if response.double_clicked() && can_switch {
                             checkout = Some(b.name.clone());
                         }
                         response.context_menu(|ui| {
@@ -614,9 +646,7 @@ impl RepoView {
                     }
                 });
             if let Some(name) = checkout {
-                let label = tr().repo_checkout_of(&name);
-                open.working
-                    .submit(label, true, ui.ctx(), move |b, r| b.checkout(r, &name));
+                submit_checkout(&mut open.working, &open.checkout_slot, name, ui.ctx());
             }
 
             ui.horizontal(|ui| {
@@ -1058,6 +1088,21 @@ pub(crate) fn valid_branch_name(name: &str) -> bool {
         && !n.chars().any(|c| c.is_whitespace() || "~^:?*[\\".contains(c))
 }
 
+/// Checkout di un branch locale in background (sidebar e status bar).
+/// Se git rifiuta, l'errore finisce in `slot` e la vista apre la finestra con la proposta di stash.
+fn submit_checkout(working: &mut WorkingCopyView, slot: &CheckoutSlot, name: String, ctx: &egui::Context) {
+    let label = tr().repo_checkout_of(&name);
+    let slot = Arc::clone(slot);
+    working.submit(label, true, ctx, move |b, r| {
+        b.checkout(r, &name).inspect_err(|e| {
+            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CheckoutFailure {
+                branch: name.clone(),
+                error: e.to_string(),
+            });
+        })
+    });
+}
+
 fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
     let Some(dialog) = &mut open.branch_dialog else {
         return;
@@ -1413,6 +1458,72 @@ impl OpenRepo {
                 b.sequence(r, op, a).map(integration_text)
             });
         }
+    }
+
+    /// Checkout rifiutato: errore di git ben visibile e, se ci sono modifiche, "Stash e checkout".
+    fn checkout_failed_dialog(&mut self, ctx: &egui::Context, theme: &Theme) {
+        let Some(failure) = &self.checkout_failed else {
+            return;
+        };
+        let has_changes = self.info.as_ref().is_some_and(|i| !i.status.files.is_empty());
+        let busy = self.working.is_busy();
+        let mut decision: Option<bool> = None;
+        let modal = egui::Modal::new(egui::Id::unique("checkout-failed")).show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.heading(tr().checkout_failed_title(&failure.branch));
+            ui.label(tr().checkout_refused());
+            egui::Frame::new()
+                .fill(theme.ui.code_bg)
+                .corner_radius(4)
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&failure.error)
+                                .monospace()
+                                .small()
+                                .color(theme.ui.error),
+                        );
+                    });
+                });
+            if has_changes {
+                ui.add_space(6.0);
+                ui.label(tr().checkout_stash_hint());
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if has_changes
+                    && ui
+                        .add_enabled(!busy, egui::Button::new(tr().checkout_stash_and_switch()))
+                        .clicked()
+                {
+                    decision = Some(true);
+                }
+                if ui.button(tr().back()).clicked() {
+                    decision = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && decision.is_none() {
+            decision = Some(false);
+        }
+        let Some(go) = decision else { return };
+        let Some(failure) = self.checkout_failed.take() else {
+            return;
+        };
+        if !go {
+            return;
+        }
+        let branch = failure.branch;
+        let label = tr().repo_checkout_of(&branch);
+        let message = tr().checkout_stash_message(&branch);
+        self.working.submit_msg(label, true, ctx, move |b, r| {
+            b.stash_push(r, Some(&message), &[], true)?;
+            b.checkout(r, &branch).map_err(|e| {
+                harmonia_git::GitError::Command(tr().checkout_failed_after_stash(&e.to_string()))
+            })?;
+            Ok(tr().checkout_stash_done().to_owned())
+        });
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
