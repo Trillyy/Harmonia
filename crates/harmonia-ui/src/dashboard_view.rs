@@ -1,0 +1,558 @@
+//! Dashboard di un workspace: una riga per repo con branch, divergenza, modifiche, ultimo commit e fetch.
+//!
+//! Le righe si riempiono appena il loro stato è pronto (letture in parallelo sul JobRunner): le prime compaiono
+//! subito anche con decine di repo. Ogni repo ha il suo watcher: un cambiamento aggiorna solo quella riga.
+//! I watcher esistono solo per il workspace aperto (chiudendo la dashboard si fermano).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use egui::{RichText, Sense};
+use egui_extras::{Column, TableBuilder};
+use harmonia_git::{DIVERGENCE_CAP, GitBackend};
+use harmonia_theme::Theme;
+use harmonia_workspace::model::same_path;
+use harmonia_workspace::ops::{RepoSnapshot, snapshot_op};
+use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry, Workspace, WorkspaceId};
+
+use crate::repo_watch::RepoWatch;
+use crate::task::Task;
+
+#[derive(Debug)]
+struct Row {
+    entry: RepoEntry,
+    result: Option<Outcome<RepoSnapshot>>,
+    loading: bool,
+}
+
+#[derive(Debug)]
+struct PendingLoad {
+    bulk: Bulk<RepoSnapshot>,
+    applied: Vec<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SortKey {
+    Name,
+    Branch,
+    Sync,
+    Changes,
+    LastCommit,
+    LastFetch,
+}
+
+#[derive(Debug, Default)]
+struct Filter {
+    text: String,
+    dirty: bool,
+    behind: bool,
+    ahead: bool,
+    problems: bool,
+}
+
+/// Azione richiesta dalla dashboard all'app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DashboardAction {
+    OpenRepo(RepoEntry),
+}
+
+#[derive(Debug)]
+pub struct DashboardView {
+    pub workspace: WorkspaceId,
+    backend: Arc<dyn GitBackend>,
+    runner: Arc<JobRunner>,
+    rows: Vec<Row>,
+    pending: Vec<PendingLoad>,
+    filter: Filter,
+    sort: (SortKey, bool),
+    selected: Option<PathBuf>,
+    watch_starting: Vec<(PathBuf, Task<RepoWatch>)>,
+    watches: HashMap<PathBuf, RepoWatch>,
+    load_started: Instant,
+    /// Tempo per avere lo stato di tutti i repo (budget PLAN.md §4.5: 50 repo < 1 s).
+    full_load: Option<Duration>,
+}
+
+impl DashboardView {
+    pub fn new(
+        ws: &Workspace,
+        backend: Arc<dyn GitBackend>,
+        runner: Arc<JobRunner>,
+        ctx: &egui::Context,
+    ) -> Self {
+        let mut view = Self {
+            workspace: ws.id.clone(),
+            backend,
+            runner,
+            rows: Vec::new(),
+            pending: Vec::new(),
+            filter: Filter::default(),
+            sort: (SortKey::Name, true),
+            selected: None,
+            watch_starting: Vec::new(),
+            watches: HashMap::new(),
+            load_started: Instant::now(),
+            full_load: None,
+        };
+        view.sync(ws, ctx);
+        view
+    }
+
+    /// Allinea le righe ai repo del workspace (aggiunte/rimozioni), caricando lo stato di quelli nuovi.
+    pub fn sync(&mut self, ws: &Workspace, ctx: &egui::Context) {
+        self.rows.retain(|r| ws.contains(&r.entry.path));
+        self.watches.retain(|p, _| ws.contains(p));
+        let new: Vec<RepoEntry> = ws
+            .repos
+            .iter()
+            .filter(|e| !self.rows.iter().any(|r| same_path(&r.entry.path, &e.path)))
+            .cloned()
+            .collect();
+        for entry in &new {
+            self.rows.push(Row {
+                entry: entry.clone(),
+                result: None,
+                loading: true,
+            });
+        }
+        // Alias, tag e URL possono essere cambiati.
+        for row in &mut self.rows {
+            if let Some(e) = ws.repos.iter().find(|e| same_path(&e.path, &row.entry.path)) {
+                row.entry = e.clone();
+            }
+        }
+        if !new.is_empty() {
+            self.load(new, ctx);
+        }
+    }
+
+    fn load(&mut self, entries: Vec<RepoEntry>, ctx: &egui::Context) {
+        for row in &mut self.rows {
+            if entries.iter().any(|e| same_path(&e.path, &row.entry.path)) {
+                row.loading = true;
+            }
+        }
+        let n = entries.len();
+        let ctx = ctx.clone();
+        let bulk = Bulk::start(
+            &self.runner,
+            "Stato",
+            entries,
+            false,
+            snapshot_op(Arc::clone(&self.backend)),
+            Arc::new(move || ctx.request_repaint()),
+        );
+        self.pending.push(PendingLoad {
+            bulk,
+            applied: vec![false; n],
+        });
+    }
+
+    pub fn refresh_all(&mut self, ctx: &egui::Context) {
+        self.load_started = Instant::now();
+        self.full_load = None;
+        let entries = self.rows.iter().map(|r| r.entry.clone()).collect();
+        self.load(entries, ctx);
+    }
+
+    pub fn refresh_repo(&mut self, path: &Path, ctx: &egui::Context) {
+        if let Some(row) = self.rows.iter().find(|r| same_path(&r.entry.path, path)) {
+            let entry = row.entry.clone();
+            self.load(vec![entry], ctx);
+        }
+    }
+
+    pub fn entries(&self) -> Vec<RepoEntry> {
+        self.rows.iter().map(|r| r.entry.clone()).collect()
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        let mut arrived: Vec<(PathBuf, Outcome<RepoSnapshot>)> = Vec::new();
+        for p in &mut self.pending {
+            p.bulk.with(|s| {
+                for (i, item) in s.items.iter().enumerate() {
+                    if let (ItemState::Done(o), false) = (&item.state, p.applied[i]) {
+                        p.applied[i] = true;
+                        arrived.push((item.repo.path.clone(), o.clone()));
+                    }
+                }
+            });
+        }
+        self.pending.retain(|p| !p.applied.iter().all(|a| *a));
+        for (path, outcome) in arrived {
+            let Some(row) = self.rows.iter_mut().find(|r| same_path(&r.entry.path, &path)) else {
+                continue;
+            };
+            row.loading = false;
+            if let Outcome::Ok(snap) = &outcome
+                && !self.watches.contains_key(&path)
+                && !self.watch_starting.iter().any(|(p, _)| p == &path)
+            {
+                let (backend, handle, ctx2) = (Arc::clone(&self.backend), snap.handle.clone(), ctx.clone());
+                let task = Task::spawn("repo-watch", ctx, move || {
+                    RepoWatch::start(backend, handle, &ctx2)
+                });
+                self.watch_starting.push((path.clone(), task));
+            }
+            row.result = Some(outcome);
+        }
+        if self.full_load.is_none() && !self.rows.is_empty() && self.rows.iter().all(|r| !r.loading) {
+            let elapsed = self.load_started.elapsed();
+            tracing::info!(repos = self.rows.len(), ?elapsed, "dashboard caricata");
+            self.full_load = Some(elapsed);
+        }
+
+        let mut started = Vec::new();
+        self.watch_starting.retain(|(path, task)| match task.take() {
+            Some(watch) => {
+                started.push((path.clone(), watch));
+                false
+            }
+            None => true,
+        });
+        self.watches.extend(started);
+        let changed: Vec<PathBuf> = self
+            .watches
+            .iter()
+            .filter(|(_, w)| w.take() != 0)
+            .map(|(p, _)| p.clone())
+            .collect();
+        for path in changed {
+            self.refresh_repo(&path, ctx);
+        }
+    }
+
+    /// Riepilogo per la status bar.
+    pub fn summary(&self) -> String {
+        let snaps: Vec<&RepoSnapshot> = self
+            .rows
+            .iter()
+            .filter_map(|r| match &r.result {
+                Some(Outcome::Ok(s)) => Some(s),
+                _ => None,
+            })
+            .collect();
+        let dirty = snaps.iter().filter(|s| s.status.is_dirty()).count();
+        let behind = snaps
+            .iter()
+            .filter(|s| divergence(s).is_some_and(|d| d.behind > 0))
+            .count();
+        let loading = self.rows.iter().filter(|r| r.loading).count();
+        let mut text = format!(
+            "{} repo · {dirty} con modifiche · {behind} indietro",
+            self.rows.len()
+        );
+        if loading > 0 {
+            text.push_str(&format!(" · lettura di {loading}…"));
+        } else if let Some(d) = self.full_load {
+            text.push_str(&format!(" · stato in {} ms", d.as_millis()));
+        }
+        text
+    }
+
+    fn passes(&self, row: &Row) -> bool {
+        let f = &self.filter;
+        let text = f.text.trim().to_lowercase();
+        if !text.is_empty() {
+            let branch = snapshot(row).map(RepoSnapshot::branch).unwrap_or_default();
+            let haystack =
+                format!("{} {} {}", row.entry.name(), branch, row.entry.tags.join(" ")).to_lowercase();
+            if !haystack.contains(&text) {
+                return false;
+            }
+        }
+        let snap = snapshot(row);
+        let d = snap.and_then(divergence).unwrap_or_default();
+        (!f.dirty || snap.is_some_and(|s| s.status.is_dirty()))
+            && (!f.behind || d.behind > 0)
+            && (!f.ahead || d.ahead > 0)
+            && (!f.problems || has_problem(row))
+    }
+
+    fn ordered(&self) -> Vec<usize> {
+        let mut idx: Vec<usize> = (0..self.rows.len())
+            .filter(|&i| self.passes(&self.rows[i]))
+            .collect();
+        let (key, asc) = self.sort;
+        idx.sort_by(|&a, &b| {
+            let (ra, rb) = (&self.rows[a], &self.rows[b]);
+            let (sa, sb) = (snapshot(ra), snapshot(rb));
+            let ord = match key {
+                SortKey::Name => ra
+                    .entry
+                    .name()
+                    .to_lowercase()
+                    .cmp(&rb.entry.name().to_lowercase()),
+                SortKey::Branch => sa.map(RepoSnapshot::branch).cmp(&sb.map(RepoSnapshot::branch)),
+                SortKey::Sync => {
+                    let k = |s: Option<&RepoSnapshot>| s.and_then(divergence).map(|d| (d.behind, d.ahead));
+                    k(sa).cmp(&k(sb))
+                }
+                SortKey::Changes => {
+                    let k =
+                        |s: Option<&RepoSnapshot>| s.map(|s| (s.status.conflicts(), s.status.files.len()));
+                    k(sa).cmp(&k(sb))
+                }
+                SortKey::LastCommit => {
+                    let k = |s: Option<&RepoSnapshot>| s.and_then(|s| s.head_commit.as_ref().map(|c| c.time));
+                    k(sa).cmp(&k(sb))
+                }
+                SortKey::LastFetch => sa.and_then(|s| s.last_fetch).cmp(&sb.and_then(|s| s.last_fetch)),
+            };
+            if asc { ord } else { ord.reverse() }
+        });
+        idx
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, ws_name: &str) -> Option<DashboardAction> {
+        let muted = theme.ui.text_muted;
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.heading(RichText::new(ws_name).color(theme.ui.text_strong));
+            ui.label(RichText::new(self.summary()).color(muted).small());
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter.text)
+                    .hint_text("Filtra per nome, branch, tag")
+                    .desired_width(220.0),
+            );
+            ui.checkbox(&mut self.filter.dirty, "Con modifiche");
+            ui.checkbox(&mut self.filter.behind, "Indietro");
+            ui.checkbox(&mut self.filter.ahead, "Avanti");
+            ui.checkbox(&mut self.filter.problems, "Problemi");
+        });
+        ui.add_space(4.0);
+
+        if self.rows.is_empty() {
+            ui.label(
+                RichText::new("Nessun repository: aggiungili dal menu del workspace nella barra laterale.")
+                    .color(muted),
+            );
+            return None;
+        }
+        let order = self.ordered();
+        let row_h = ui.spacing().interact_size.y + 2.0;
+        let header = |ui: &mut egui::Ui, label: &str, key: SortKey, sort: &mut (SortKey, bool)| {
+            let arrow = if sort.0 == key {
+                if sort.1 { " ^" } else { " v" }
+            } else {
+                ""
+            };
+            let text = RichText::new(format!("{label}{arrow}"))
+                .small()
+                .strong()
+                .color(muted);
+            if ui.add(egui::Button::new(text).frame(false)).clicked() {
+                *sort = if sort.0 == key {
+                    (key, !sort.1)
+                } else {
+                    (key, true)
+                };
+            }
+        };
+        let mut sort = self.sort;
+        // Area figlia: la tabella disegna i separatori di colonna fino al fondo del suo contenitore, che altrimenti
+        // includerebbe anche il pannello del report sotto.
+        let size = ui.available_size();
+        ui.allocate_ui(size, |ui| {
+            TableBuilder::new(ui)
+                .id_salt(("dashboard", &self.workspace))
+                .striped(true)
+                .resizable(true)
+                .sense(Sense::click())
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .column(Column::initial(200.0).at_least(100.0).clip(true))
+                .column(Column::initial(150.0).at_least(80.0).clip(true))
+                .column(Column::initial(80.0).at_least(60.0))
+                .column(Column::initial(140.0).at_least(90.0).clip(true))
+                .column(Column::initial(110.0).at_least(70.0))
+                .column(Column::remainder().at_least(200.0).clip(true))
+                .header(row_h, |mut h| {
+                    h.col(|ui| header(ui, "REPO", SortKey::Name, &mut sort));
+                    h.col(|ui| header(ui, "BRANCH", SortKey::Branch, &mut sort));
+                    h.col(|ui| header(ui, "SYNC", SortKey::Sync, &mut sort));
+                    h.col(|ui| header(ui, "STATO", SortKey::Changes, &mut sort));
+                    h.col(|ui| header(ui, "ULTIMO FETCH", SortKey::LastFetch, &mut sort));
+                    h.col(|ui| header(ui, "ULTIMO COMMIT", SortKey::LastCommit, &mut sort));
+                })
+                .body(|body| {
+                    body.rows(row_h, order.len(), |mut table_row| {
+                        let row = &self.rows[order[table_row.index()]];
+                        table_row.set_selected(
+                            self.selected
+                                .as_ref()
+                                .is_some_and(|p| same_path(p, &row.entry.path)),
+                        );
+                        let snap = snapshot(row);
+                        table_row.col(|ui| {
+                            ui.label(RichText::new(row.entry.name()).color(theme.ui.text_strong))
+                                .on_hover_text(row.entry.path.display().to_string());
+                            for tag in &row.entry.tags {
+                                ui.label(RichText::new(tag).small().color(muted));
+                            }
+                        });
+                        table_row.col(|ui| {
+                            if let Some(s) = snap {
+                                ui.label(RichText::new(s.branch()).color(theme.refs.head));
+                            }
+                        });
+                        table_row.col(|ui| sync_cell(ui, theme, snap));
+                        table_row.col(|ui| status_cell(ui, theme, row));
+                        table_row.col(|ui| {
+                            let text =
+                                snap.map_or(String::new(), |s| s.last_fetch.map_or("mai".into(), ago_system));
+                            ui.label(RichText::new(text).color(muted));
+                        });
+                        table_row.col(|ui| {
+                            if let Some(c) = snap.and_then(|s| s.head_commit.as_ref()) {
+                                ui.label(RichText::new(ago_unix(c.time)).color(muted));
+                                ui.label(RichText::new(&c.summary).color(theme.ui.text))
+                                    .on_hover_text(format!("{} — {}", c.author, c.id.short(10)));
+                            }
+                        });
+                        let response = table_row.response();
+                        if response.clicked() {
+                            self.selected = Some(row.entry.path.clone());
+                        }
+                        if response.double_clicked() {
+                            action = Some(DashboardAction::OpenRepo(row.entry.clone()));
+                        }
+                    });
+                });
+        });
+        self.sort = sort;
+        action
+    }
+}
+
+fn snapshot(row: &Row) -> Option<&RepoSnapshot> {
+    match &row.result {
+        Some(Outcome::Ok(s)) => Some(s),
+        _ => None,
+    }
+}
+
+fn divergence(s: &RepoSnapshot) -> Option<harmonia_core::repo::Divergence> {
+    s.status.upstream.as_ref().and_then(|u| u.divergence)
+}
+
+fn has_problem(row: &Row) -> bool {
+    match &row.result {
+        Some(Outcome::Failed(_) | Outcome::Skipped(_)) => true,
+        Some(Outcome::Ok(s)) => s.status.conflicts() > 0 || s.status.in_progress.is_some(),
+        None => false,
+    }
+}
+
+fn count(n: u32) -> String {
+    if n >= DIVERGENCE_CAP {
+        format!("{n}+")
+    } else {
+        n.to_string()
+    }
+}
+
+fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
+    let Some(s) = snap else { return };
+    let mono = |text: String, color| {
+        RichText::new(text)
+            .family(egui::FontFamily::Monospace)
+            .color(color)
+    };
+    match s.status.upstream.as_ref() {
+        None => {
+            ui.label(RichText::new("—").color(theme.ui.text_muted))
+                .on_hover_text("nessun upstream");
+        }
+        Some(u) => match u.divergence {
+            None => {
+                ui.label(RichText::new("?").color(theme.ui.text_muted))
+                    .on_hover_text(format!("{} non trovato", u.name));
+            }
+            Some(d) if d.ahead == 0 && d.behind == 0 => {
+                ui.label(RichText::new("=").color(theme.status.ok))
+                    .on_hover_text(format!("allineato con {}", u.name));
+            }
+            Some(d) => {
+                if d.ahead > 0 {
+                    ui.label(mono(format!("↑{}", count(d.ahead)), theme.status.ahead));
+                }
+                if d.behind > 0 {
+                    ui.label(mono(format!("↓{}", count(d.behind)), theme.status.behind));
+                }
+            }
+        },
+    }
+}
+
+fn status_cell(ui: &mut egui::Ui, theme: &Theme, row: &Row) {
+    match &row.result {
+        None => {
+            ui.label(RichText::new("lettura…").color(theme.ui.text_muted));
+        }
+        Some(Outcome::Skipped(why)) => {
+            ui.label(RichText::new(why).color(theme.ui.warning));
+        }
+        Some(Outcome::Failed(e)) => {
+            ui.label(RichText::new("errore").color(theme.ui.error))
+                .on_hover_text(e);
+        }
+        Some(Outcome::Ok(s)) => {
+            let conflicts = s.status.conflicts();
+            if let Some(op) = s.status.in_progress {
+                ui.label(RichText::new(format!("{op:?}").to_lowercase()).color(theme.status.conflict));
+            }
+            if conflicts > 0 {
+                ui.label(
+                    RichText::new(plural(conflicts, "conflitto", "conflitti")).color(theme.status.conflict),
+                );
+            } else if s.status.is_dirty() {
+                ui.label(
+                    RichText::new(plural(s.status.files.len(), "modifica", "modifiche"))
+                        .color(theme.status.dirty),
+                );
+            } else {
+                ui.label(RichText::new("pulito").color(theme.status.ok));
+            }
+        }
+    }
+    if row.loading && row.result.is_some() {
+        ui.spinner();
+    }
+}
+
+/// Tempo trascorso in forma breve ("3 min fa", "2 g fa"); oltre un mese la data.
+fn ago(seconds: i64, unix: i64) -> String {
+    match seconds {
+        s if s < 60 => "adesso".into(),
+        s if s < 3600 => format!("{} min fa", s / 60),
+        s if s < 86_400 => format!("{} h fa", s / 3600),
+        s if s < 30 * 86_400 => format!("{} g fa", s / 86_400),
+        _ => crate::history_view::format_date(unix).chars().take(10).collect(),
+    }
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+fn ago_unix(time: i64) -> String {
+    ago(now_unix() - time, time)
+}
+
+fn ago_system(t: SystemTime) -> String {
+    let unix = t
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    ago_unix(unix)
+}
+
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}

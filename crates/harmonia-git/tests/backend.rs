@@ -438,3 +438,72 @@ fn log_streams_children_before_parents_and_can_be_cancelled() {
         .unwrap();
     assert!(outcome.cancelled);
 }
+
+#[test]
+fn fetch_reports_remote_ref_changes_and_errors() {
+    use std::time::Duration;
+    let fx = Fixture::new();
+    fx.git("", &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    fx.git("", &["clone", "-q", "remote.git", "work"]);
+    fx.write("work/a.txt", "a\n");
+    fx.commit_all("work", "init");
+    fx.git("work", &["push", "-q", "origin", "main"]);
+    fx.git("", &["clone", "-q", "remote.git", "other"]);
+    fx.write("other/a.txt", "b\n");
+    fx.commit_all("other", "remoto");
+    fx.git("other", &["push", "-q", "origin", "main"]);
+    fx.git("other", &["push", "-q", "origin", "main:refs/heads/nuovo"]);
+
+    let (backend, handle) = fx.open("work");
+    let mut progress_lines = 0;
+    let timeout = Duration::from_secs(60);
+    let summary = backend
+        .fetch(&handle, timeout, &Cancel::default(), &mut |_| progress_lines += 1)
+        .unwrap();
+    assert_eq!((summary.new, summary.updated, summary.deleted), (1, 1, 0));
+    assert!(progress_lines > 0, "il progresso di git viene inoltrato");
+    assert!(backend.last_fetch(&handle).is_some());
+    let again = backend
+        .fetch(&handle, timeout, &Cancel::default(), &mut |_| {})
+        .unwrap();
+    assert!(again.is_empty(), "secondo fetch: nessuna novità");
+
+    let cancelled = Cancel::default();
+    cancelled.cancel();
+    assert!(matches!(
+        backend.fetch(&handle, timeout, &cancelled, &mut |_| {}),
+        Err(GitError::Cancelled)
+    ));
+
+    fx.init("solo");
+    let (_, solo) = fx.open("solo");
+    assert!(matches!(
+        backend.fetch(&solo, timeout, &Cancel::default(), &mut |_| {}),
+        Err(GitError::NoRemote)
+    ));
+
+    let missing = fx.path("non-esiste.git");
+    fx.git("solo", &["remote", "add", "origin", &missing.to_string_lossy()]);
+    match backend.fetch(&solo, timeout, &Cancel::default(), &mut |_| {}) {
+        Err(GitError::Command(message)) => {
+            assert!(!message.is_empty() && !message.contains('%'), "{message}")
+        }
+        other => panic!("atteso errore del comando, ottenuto {other:?}"),
+    }
+}
+
+#[test]
+fn commit_summary_and_last_fetch() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/a.txt", "a\n");
+    let id = fx.commit_all("r", "oggetto del commit\n\ncorpo");
+    let (backend, handle) = fx.open("r");
+    let s = backend.commit_summary(&handle, &id).unwrap();
+    assert_eq!(
+        (s.summary.as_str(), s.author.as_str()),
+        ("oggetto del commit", "Ada")
+    );
+    assert_eq!(s.time, 1_767_319_445, "2026-01-02T03:04:05+0100");
+    assert!(backend.last_fetch(&handle).is_none(), "mai fatto fetch");
+}

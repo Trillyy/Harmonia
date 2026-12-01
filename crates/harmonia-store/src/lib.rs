@@ -61,6 +61,10 @@ impl AppDirs {
         self.config.join("themes")
     }
 
+    pub fn workspaces_file(&self) -> PathBuf {
+        self.config.join("workspaces.toml")
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.config.join("settings.toml")
     }
@@ -105,10 +109,21 @@ impl Default for AppearanceSettings {
     }
 }
 
+/// Esecuzione dei job in background.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JobSettings {
+    /// Job contemporanei (fetch, letture della dashboard). `None` = numero di core.
+    pub max_concurrency: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub appearance: AppearanceSettings,
+    pub jobs: JobSettings,
+    /// Workspace aperto all'ultima chiusura (id).
+    pub last_workspace: Option<String>,
 }
 
 impl Settings {

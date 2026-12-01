@@ -241,3 +241,34 @@ impl Cancel {
         self.0.load(Ordering::Relaxed)
     }
 }
+
+/// Riassunto di un commit (dashboard): niente diff, solo intestazione.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitSummary {
+    pub id: Oid,
+    pub summary: String,
+    pub author: String,
+    /// Data del committer, secondi Unix.
+    pub time: i64,
+}
+
+/// Esito di un fetch: riferimenti remoti cambiati (confronto prima/dopo, indipendente dall'output di git).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FetchSummary {
+    pub new: u32,
+    pub updated: u32,
+    pub deleted: u32,
+}
+
+impl FetchSummary {
+    pub fn is_empty(&self) -> bool {
+        self.new + self.updated + self.deleted == 0
+    }
+}
+
+/// Avanzamento di un'operazione lunga (es. una riga di progresso di `git fetch`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Progress {
+    pub message: String,
+    pub percent: Option<u8>,
+}

@@ -2,6 +2,34 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M2 — 2026-12-01
+
+Esito: **49 test** (13 nuovi), tutti verdi.
+
+### Aggiunti
+
+| Area | Test | Perché |
+|---|---|---|
+| JobRunner (`harmonia-workspace/tests/jobs.rs`) | mai più di N job insieme; job esclusivi sullo stesso repo serializzati, repo diversi in parallelo; letture non bloccate dal lock; il pool sopravvive a un job in panic | Concorrenza: bug rari e difficili da riprodurre a mano, con effetti su dati (due scritture sullo stesso repo) |
+| Operazioni di massa | esito per ogni repo senza fermarsi al primo errore, conteggi; annullamento che ferma il job in corso e salta quelli in coda; bulk vuoto | Requisito del §2.2 (report per repo, nessun blocco) |
+| Scansione (`tests/workspace.rs`) | trova copie di lavoro (anche `.git` come file), non scende nei repo, salta `node_modules` e cartelle nascoste, rispetta la profondità, esclude i repo bare, annullabile | Import da cartella: un errore riempie il workspace di repo sbagliati |
+| Manifest | percorsi relativi a `root`, cartella dal nome dell'URL, `..` risolti, repo presenti/da clonare, errori su chiavi sconosciute e repo senza `path`/`url` | File condiviso dal team: deve essere letto in modo prevedibile |
+| Workspace e persistenza | deduplicazione per percorso (separatori, barra finale, maiuscole su Windows/macOS), id unici, roundtrip, file corrotto → vuoto con copia `.bak` | Bug trovato durante lo sviluppo (stesso repo aggiunto due volte con `/` e `\`) |
+| Fetch (`harmonia-git/tests/backend.rs`) | branch remoti nuovi/aggiornati, progresso inoltrato, secondo fetch vuoto, annullamento, nessun remote, remote inesistente con messaggio di git; `commit_summary`, `last_fetch` | Prima operazione di rete, via CLI `git` |
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| Dashboard, pannello workspace, finestre di dialogo, report | UI; verificati con screenshot su un workspace di 46 repo (stati misti, conflitto, remote irraggiungibile, repo da clonare) |
+| Timeout del fetch | Richiederebbe un remote che non risponde: test lento e fragile; il codice è lo stesso percorso dell'annullamento, coperto |
+| Prestazioni della dashboard | Misurate a mano (190–290 ms per 46 repo); benchmark automatici in M6 |
+
+### Da rivedere al prossimo audit (fine M3)
+
+- Staging di file, hunk e righe; discard; commit e amend: logica che modifica dati, va coperta a fondo.
+- Pull (merge/rebase) e push, errori di autenticazione.
+
 ## Audit M1 — 2026-12-01
 
 Esito: **36 test** (17 nuovi), tutti verdi. Costruito il generatore di repo fixture

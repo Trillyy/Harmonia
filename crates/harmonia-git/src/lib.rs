@@ -4,6 +4,7 @@
 //! Il trait è **sincrono**: concorrenza, code e annullamento dei job stanno sopra (JobRunner, M2). Le
 //! operazioni lunghe ricevono un [`Cancel`] e consegnano i risultati a blocchi.
 
+mod cli;
 mod gix_backend;
 pub mod history;
 
@@ -12,7 +13,9 @@ use std::path::{Path, PathBuf};
 use harmonia_core::Oid;
 use harmonia_core::diff::{CommitDetail, FileChange, FileDiff};
 use harmonia_core::history::{CommitInput, CommitOrder};
-use harmonia_core::repo::{Cancel, Head, Refs, RepoHandle, RepoStatus};
+use harmonia_core::repo::{
+    Cancel, CommitSummary, FetchSummary, Head, Progress, Refs, RepoHandle, RepoStatus,
+};
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
 
@@ -28,6 +31,17 @@ pub enum GitError {
     Status(String),
     #[error("visita della history: {0}")]
     Walk(String),
+    /// Un comando `git` esterno è fallito: messaggio d'errore di git (ultime righe di stderr).
+    #[error("{0}")]
+    Command(String),
+    #[error("CLI `git` non trovata: installala e assicurati che sia nel PATH ({0})")]
+    GitNotFound(String),
+    #[error("nessun remote configurato")]
+    NoRemote,
+    #[error("operazione annullata")]
+    Cancelled,
+    #[error("tempo scaduto dopo {0} s")]
+    Timeout(u64),
 }
 
 /// Parametri di una visita della history.
@@ -71,6 +85,22 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// Branch locali (con upstream e ahead/behind), remoti, tag, stash e remote configurati.
     fn refs(&self, repo: &RepoHandle) -> Result<Refs, GitError>;
+
+    /// Intestazione di un commit (oggetto, autore, data) senza calcolare il diff.
+    fn commit_summary(&self, repo: &RepoHandle, id: &Oid) -> Result<CommitSummary, GitError>;
+
+    /// Momento dell'ultimo fetch (modifica di `FETCH_HEAD`), se mai eseguito.
+    fn last_fetch(&self, repo: &RepoHandle) -> Option<std::time::SystemTime>;
+
+    /// `git fetch --all` con la CLI (autenticazione, proxy e hook dell'utente). Termina il processo se
+    /// `cancel` scatta o dopo `timeout`. Senza remote configurati: [`GitError::NoRemote`].
+    fn fetch(
+        &self,
+        repo: &RepoHandle,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<FetchSummary, GitError>;
 
     /// Per ogni path (relativo alla working tree) dice se è escluso da `.gitignore`, `info/exclude` o
     /// `core.excludesFile`, anche quando è dentro una cartella esclusa. Serve a filtrare gli eventi del file watcher.

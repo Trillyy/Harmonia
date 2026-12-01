@@ -159,6 +159,11 @@ impl RepoView {
         }
     }
 
+    /// Percorso con cui il repo è stato aperto.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn history_mut(&mut self) -> Option<&mut HistoryView> {
         match &mut self.state {
             State::Open(open) => Some(&mut open.history),
@@ -221,7 +226,7 @@ impl RepoView {
             let files = if n == 0 {
                 "pulito".to_owned()
             } else {
-                format!("{n} modifiche")
+                crate::dashboard_view::plural(n, "modifica", "modifiche")
             };
             let color = if n == 0 {
                 theme.status.ok

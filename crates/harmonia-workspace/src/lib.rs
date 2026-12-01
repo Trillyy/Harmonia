@@ -1,1 +1,17 @@
 //! Workspace (gruppi di repo), manifest `harmonia.toml`, job runner e operazioni di massa (PLAN.md §2.2, M2/M4).
+//!
+//! Le operazioni di massa sono un fan-out di operazioni sul singolo repo (`harmonia-git`): qui non c'è logica
+//! Git duplicata, solo orchestrazione, concorrenza e report.
+
+pub mod bulk;
+pub mod jobs;
+pub mod manifest;
+pub mod model;
+pub mod ops;
+pub mod scan;
+pub mod store;
+
+pub use bulk::{Bulk, BulkItem, BulkState, Counts, ItemState, Outcome};
+pub use jobs::JobRunner;
+pub use model::{RepoEntry, Workspace, WorkspaceId};
+pub use store::WorkspaceList;

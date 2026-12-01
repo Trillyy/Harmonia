@@ -1,0 +1,108 @@
+//! Operazioni per repo usate dalle operazioni di massa e dalla dashboard: traducono il `GitBackend` in esiti
+//! leggibili (ok / saltato con motivo / errore con dettaglio).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use harmonia_core::repo::{Cancel, CommitSummary, FetchSummary, Head, Progress, RepoHandle, RepoStatus};
+use harmonia_git::{GitBackend, GitError};
+
+use crate::bulk::{Outcome, RepoOp};
+use crate::model::RepoEntry;
+
+/// Timeout di un fetch per repo.
+pub const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
+
+fn open(
+    backend: &dyn GitBackend,
+    entry: &RepoEntry,
+) -> Result<RepoHandle, Outcome<std::convert::Infallible>> {
+    if !entry.path.exists() {
+        let why = if entry.url.is_some() {
+            "da clonare (cartella mancante)"
+        } else {
+            "cartella mancante"
+        };
+        return Err(Outcome::Skipped(why.into()));
+    }
+    backend
+        .open(&entry.path)
+        .map_err(|e| Outcome::Failed(e.to_string()))
+}
+
+fn retype<T>(o: Outcome<std::convert::Infallible>) -> Outcome<T> {
+    match o {
+        Outcome::Skipped(s) => Outcome::Skipped(s),
+        Outcome::Failed(s) => Outcome::Failed(s),
+        Outcome::Ok(never) => match never {},
+    }
+}
+
+/// Fetch di tutti i remote di un repo.
+pub fn fetch_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<FetchSummary>> {
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
+            let handle = match open(backend.as_ref(), entry) {
+                Ok(h) => h,
+                Err(o) => return retype(o),
+            };
+            match backend.fetch(&handle, FETCH_TIMEOUT, cancel, progress) {
+                Ok(summary) => Outcome::Ok(summary),
+                Err(GitError::NoRemote) => Outcome::Skipped("nessun remote configurato".into()),
+                Err(GitError::Cancelled) => Outcome::Skipped("annullato".into()),
+                Err(e) => Outcome::Failed(e.to_string()),
+            }
+        },
+    )
+}
+
+/// Stato di un repo per una riga della dashboard.
+#[derive(Debug, Clone)]
+pub struct RepoSnapshot {
+    pub handle: RepoHandle,
+    pub status: RepoStatus,
+    pub head_commit: Option<CommitSummary>,
+    pub last_fetch: Option<SystemTime>,
+    /// Tempo impiegato a leggere lo stato.
+    pub elapsed: Duration,
+}
+
+impl RepoSnapshot {
+    pub fn branch(&self) -> String {
+        match &self.status.head {
+            Head::Branch { name, .. } | Head::Unborn { name } => name.clone(),
+            Head::Detached(id) => format!("({})", id.short(8)),
+        }
+    }
+}
+
+/// Lettura dello stato per la dashboard (non esclusiva: non modifica il repo).
+pub fn snapshot_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<RepoSnapshot>> {
+    Arc::new(
+        move |entry: &RepoEntry, _cancel: &Cancel, _progress: &mut dyn FnMut(Progress)| {
+            let started = Instant::now();
+            let handle = match open(backend.as_ref(), entry) {
+                Ok(h) => h,
+                Err(o) => return retype(o),
+            };
+            let status = match backend.status(&handle) {
+                Ok(s) => s,
+                Err(e) => return Outcome::Failed(e.to_string()),
+            };
+            let head_commit = match &status.head {
+                Head::Branch { target, .. } | Head::Detached(target) => {
+                    backend.commit_summary(&handle, target).ok()
+                }
+                Head::Unborn { .. } => None,
+            };
+            let last_fetch = backend.last_fetch(&handle);
+            Outcome::Ok(RepoSnapshot {
+                handle,
+                status,
+                head_commit,
+                last_fetch,
+                elapsed: started.elapsed(),
+            })
+        },
+    )
+}

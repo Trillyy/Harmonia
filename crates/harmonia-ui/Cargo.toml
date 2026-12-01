@@ -10,11 +10,13 @@ publish = false
 [dependencies]
 eframe.workspace = true
 egui.workspace = true
+egui_extras.workspace = true
 harmonia-core.workspace = true
 harmonia-git.workspace = true
 harmonia-store.workspace = true
 harmonia-syntax.workspace = true
 harmonia-theme.workspace = true
+harmonia-workspace.workspace = true
 harmonia-watch.workspace = true
 tracing.workspace = true
 

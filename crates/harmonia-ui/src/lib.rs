@@ -4,12 +4,15 @@
 //! fa I/O sul percorso di rendering: Git gira su thread dedicati (fa eccezione la rilettura dei temi, pochi file
 //! TOML, su evento del watcher).
 
+mod bulk_view;
+mod dashboard_view;
 mod detail_view;
 mod history_view;
 mod repo_view;
 mod repo_watch;
 mod task;
 mod theme_preview;
+mod workspace_panel;
 
 use std::path::PathBuf;
 
@@ -22,6 +25,20 @@ use harmonia_git::{GitBackend, GixBackend};
 use harmonia_store::{AppDirs, Settings, ThemeMode};
 use harmonia_theme::{Diagnostic, Level, ThemeKind, ThemeSet};
 use harmonia_watch::DirWatcher;
+use harmonia_workspace::model::same_path;
+use harmonia_workspace::{JobRunner, RepoEntry, WorkspaceId, WorkspaceList};
+
+use crate::bulk_view::FetchRun;
+use crate::dashboard_view::{DashboardAction, DashboardView};
+use crate::workspace_panel::{PanelAction, WorkspacePanel};
+
+/// Cosa mostra l'area centrale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Center {
+    Welcome,
+    Dashboard,
+    Repo,
+}
 
 /// Opzioni di avvio passate dal binario.
 #[derive(Debug, Clone)]
@@ -45,7 +62,14 @@ pub struct HarmoniaApp {
     launch: LaunchOptions,
     frames: u64,
     backend: Arc<dyn GitBackend>,
+    runner: Arc<JobRunner>,
+    workspaces: WorkspaceList,
+    panel: WorkspacePanel,
+    active_ws: Option<WorkspaceId>,
+    dashboard: Option<DashboardView>,
     repo: Option<repo_view::RepoView>,
+    center: Center,
+    fetch: Option<FetchRun>,
     repo_input: String,
     bench: Option<ScrollBench>,
 }
@@ -101,9 +125,10 @@ impl HarmoniaApp {
             .ok()
         };
 
+        let dirs_workspaces = dirs.workspaces_file();
         let app = Self {
             dirs,
-            settings,
+            settings: settings.clone(),
             themes,
             themes_changed,
             _themes_watcher: watcher,
@@ -114,6 +139,13 @@ impl HarmoniaApp {
                 .unwrap_or_default(),
             repo: None,
             backend: Arc::new(GixBackend::new()),
+            runner: Arc::new(JobRunner::new(settings_workers(&settings))),
+            workspaces: WorkspaceList::load_or_default(&dirs_workspaces),
+            panel: WorkspacePanel::default(),
+            active_ws: None,
+            dashboard: None,
+            center: Center::Welcome,
+            fetch: None,
             bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
             frames: 0,
@@ -122,12 +154,90 @@ impl HarmoniaApp {
         let mut app = app;
         if let Some(path) = app.launch.repo.clone() {
             app.open_repo(&path, &cc.egui_ctx);
+        } else if let Some(last) = app.settings.last_workspace.clone().map(WorkspaceId)
+            && app.workspaces.get(&last).is_some()
+        {
+            app.select_workspace(&last, &cc.egui_ctx);
         }
         app
     }
 
     fn open_repo(&mut self, path: &std::path::Path, ctx: &egui::Context) {
         self.repo = Some(repo_view::RepoView::open(path, Arc::clone(&self.backend), ctx));
+        self.center = Center::Repo;
+    }
+
+    fn select_workspace(&mut self, id: &WorkspaceId, ctx: &egui::Context) {
+        let Some(ws) = self.workspaces.get(id) else { return };
+        if self.dashboard.as_ref().is_none_or(|d| &d.workspace != id) {
+            // La dashboard precedente si chiude: i suoi watcher si fermano (workspace non attivi in pausa).
+            self.dashboard = Some(DashboardView::new(
+                ws,
+                Arc::clone(&self.backend),
+                Arc::clone(&self.runner),
+                ctx,
+            ));
+        }
+        self.active_ws = Some(id.clone());
+        self.center = Center::Dashboard;
+        if self.settings.last_workspace.as_deref() != Some(id.0.as_str()) {
+            self.settings.last_workspace = Some(id.0.clone());
+            self.save_settings();
+        }
+    }
+
+    fn save_workspaces(&self) {
+        if let Err(error) = self.workspaces.save(&self.dirs.workspaces_file()) {
+            tracing::error!(%error, "salvataggio dei workspace fallito");
+        }
+    }
+
+    fn handle_panel(&mut self, actions: Vec<PanelAction>, ctx: &egui::Context) {
+        for action in actions {
+            match action {
+                PanelAction::Select(id) => self.select_workspace(&id, ctx),
+                PanelAction::OpenRepo(id, entry) => {
+                    self.active_ws = Some(id);
+                    self.open_repo(&entry.path, ctx);
+                }
+                PanelAction::Changed => {
+                    self.save_workspaces();
+                    let ws = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id));
+                    match (&mut self.dashboard, ws) {
+                        (Some(d), Some(ws)) => d.sync(ws, ctx),
+                        (_, None) => {
+                            self.dashboard = None;
+                            self.active_ws = None;
+                            if self.center == Center::Dashboard {
+                                self.center = Center::Welcome;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Repo su cui agisce il Fetch della toolbar: tutto il workspace in dashboard, il repo aperto altrimenti.
+    fn fetch_targets(&self) -> Option<(String, Vec<RepoEntry>)> {
+        match self.center {
+            Center::Dashboard => {
+                let d = self.dashboard.as_ref()?;
+                let name = self
+                    .active_ws
+                    .as_ref()
+                    .and_then(|id| self.workspaces.get(id))
+                    .map_or("", |w| &w.name);
+                Some((format!("Fetch di {name}"), d.entries()))
+            }
+            Center::Repo => {
+                let repo = self.repo.as_ref()?;
+                let entry = RepoEntry::new(repo.path().to_path_buf());
+                Some((format!("Fetch di {}", entry.name()), vec![entry]))
+            }
+            Center::Welcome => None,
+        }
     }
 
     fn apply_theme(&self, ctx: &egui::Context) {
@@ -160,7 +270,33 @@ impl HarmoniaApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for label in ["Fetch", "Pull", "Push", "Branch", "Stash"] {
+            let busy = self.fetch.as_ref().is_some_and(FetchRun::is_running);
+            let targets = self.fetch_targets();
+            let fetch_label = if self.center == Center::Dashboard {
+                "Fetch All"
+            } else {
+                "Fetch"
+            };
+            let hover = if busy {
+                "Fetch già in corso"
+            } else {
+                "Scarica le novità da tutti i remote"
+            };
+            if ui
+                .add_enabled(targets.is_some() && !busy, egui::Button::new(fetch_label))
+                .on_hover_text(hover)
+                .clicked()
+                && let Some((label, repos)) = targets
+            {
+                self.fetch = Some(FetchRun::start(
+                    &self.runner,
+                    Arc::clone(&self.backend),
+                    label,
+                    repos,
+                    ui.ctx(),
+                ));
+            }
+            for label in ["Pull", "Push", "Branch", "Stash"] {
                 ui.add_enabled(false, egui::Button::new(label));
             }
             ui.separator();
@@ -176,14 +312,26 @@ impl HarmoniaApp {
                 let path = PathBuf::from(self.repo_input.trim());
                 self.open_repo(&path, ui.ctx());
             }
-            let can_refresh = self.repo.is_some();
+            let can_refresh = self.center != Center::Welcome;
             let refresh = ui
                 .add_enabled(can_refresh, egui::Button::new("Aggiorna"))
                 .on_hover_text("F5")
                 .clicked()
                 || ui.input(|i| i.key_pressed(egui::Key::F5));
-            if refresh && let Some(repo) = &mut self.repo {
-                repo.refresh(ui.ctx());
+            if refresh {
+                match self.center {
+                    Center::Repo => {
+                        if let Some(repo) = &mut self.repo {
+                            repo.refresh(ui.ctx());
+                        }
+                    }
+                    Center::Dashboard => {
+                        if let Some(d) = &mut self.dashboard {
+                            d.refresh_all(ui.ctx());
+                        }
+                    }
+                    Center::Welcome => {}
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.appearance_menu(ui);
@@ -219,6 +367,13 @@ impl HarmoniaApp {
             self.save_settings();
         }
     }
+}
+
+fn settings_workers(settings: &Settings) -> usize {
+    settings
+        .jobs
+        .max_concurrency
+        .unwrap_or_else(harmonia_workspace::jobs::default_workers)
 }
 
 fn theme_combo(ui: &mut egui::Ui, label: &str, themes: &ThemeSet, kind: ThemeKind, selected: &mut String) {
@@ -304,6 +459,27 @@ impl eframe::App for HarmoniaApp {
         if let Some(repo) = &mut self.repo {
             repo.poll(ctx);
         }
+        let actions = self.panel.poll(&mut self.workspaces);
+        self.handle_panel(actions, ctx);
+        if let Some(d) = &mut self.dashboard {
+            d.poll(ctx);
+        }
+        // Repo appena aggiornati da un fetch: ahead/behind e ref sono cambiati.
+        let fetched = self
+            .fetch
+            .as_mut()
+            .map(FetchRun::take_completed)
+            .unwrap_or_default();
+        for path in fetched {
+            if let Some(d) = &mut self.dashboard {
+                d.refresh_repo(&path, ctx);
+            }
+            if let Some(repo) = &mut self.repo
+                && same_path(repo.path(), &path)
+            {
+                repo.refresh(ctx);
+            }
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -322,14 +498,30 @@ impl eframe::App for HarmoniaApp {
             .frame(panel_frame)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    match &self.repo {
-                        Some(repo) => repo.status_bar(ui, &theme),
-                        None => {
-                            ui.label(
-                                RichText::new("Nessun repository aperto")
-                                    .color(tokens.text_muted)
-                                    .small(),
-                            );
+                    if let Some(run) = &mut self.fetch {
+                        if run.is_running() {
+                            ui.spinner();
+                        }
+                        let text = RichText::new(run.status_text()).color(tokens.text).small();
+                        if ui
+                            .add(egui::Button::new(text).frame(false))
+                            .on_hover_text("Mostra il report")
+                            .clicked()
+                        {
+                            run.visible = true;
+                        }
+                        if run.is_running() && ui.small_button("Annulla").clicked() {
+                            run.cancel();
+                        }
+                        ui.separator();
+                    }
+                    match (self.center, &self.repo, &self.dashboard) {
+                        (Center::Repo, Some(repo), _) => repo.status_bar(ui, &theme),
+                        (Center::Dashboard, _, Some(d)) => {
+                            ui.label(RichText::new(d.summary()).color(tokens.text_muted).small());
+                        }
+                        _ => {
+                            ui.label(RichText::new("Pronto").color(tokens.text_muted).small());
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -348,35 +540,70 @@ impl eframe::App for HarmoniaApp {
             .default_size(220.0)
             .size_range(160.0..=480.0)
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new("WORKSPACES")
-                        .color(tokens.text_muted)
-                        .small()
-                        .strong(),
+                let active_repo = if self.center == Center::Repo {
+                    self.repo.as_ref().map(|r| r.path().to_path_buf())
+                } else {
+                    None
+                };
+                let actions = self.panel.show(
+                    ui,
+                    &theme,
+                    &mut self.workspaces,
+                    self.active_ws.as_ref(),
+                    active_repo.as_deref(),
                 );
-                ui.label(RichText::new("Nessun workspace").color(tokens.text_muted));
-                ui.add_space(12.0);
-                match &self.repo {
-                    Some(repo) => repo.sidebar(ui, &theme),
-                    None => {
-                        ui.label(
-                            RichText::new("Apri un repository dalla toolbar")
-                                .color(tokens.text_muted)
-                                .small(),
-                        );
-                    }
+                self.handle_panel(actions, ui.ctx());
+                if self.center == Center::Repo
+                    && let Some(repo) = &self.repo
+                {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    repo.sidebar(ui, &theme);
                 }
             });
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.window_bg).inner_margin(Margin::same(16)))
             .show(ui, |ui| {
-                if let Some(repo) = &mut self.repo {
-                    repo.show_center(ui, &theme);
-                    return;
+                if let Some(run) = &mut self.fetch
+                    && run.visible
+                {
+                    egui::Panel::bottom("bulk_report")
+                        .resizable(true)
+                        .default_size(180.0)
+                        .frame(Frame::new().fill(tokens.panel_bg).inner_margin(Margin::same(8)))
+                        .show(ui, |ui| {
+                            ui.set_min_height(ui.available_height());
+                            run.show(ui, &theme);
+                        });
+                }
+                match self.center {
+                    Center::Repo => {
+                        if let Some(repo) = &mut self.repo {
+                            repo.show_center(ui, &theme);
+                            return;
+                        }
+                    }
+                    Center::Dashboard => {
+                        let name =
+                            self.active_ws.as_ref().and_then(|id| self.workspaces.get(id)).map(|w| w.name.clone());
+                        if let (Some(d), Some(name)) = (&mut self.dashboard, name) {
+                            if let Some(DashboardAction::OpenRepo(entry)) = d.show(ui, &theme, &name) {
+                                self.open_repo(&entry.path, ui.ctx());
+                            }
+                            return;
+                        }
+                    }
+                    Center::Welcome => {}
                 }
                 ui.heading("Harmonia");
-                ui.label(RichText::new("Client Git multi-repository — M0").color(tokens.text_muted));
+                ui.label(RichText::new("Client Git multi-repository").color(tokens.text_muted));
+                ui.label(
+                    RichText::new(
+                        "Crea un workspace con il pulsante + nella barra laterale, oppure apri un repository dalla toolbar.",
+                    )
+                    .color(tokens.text_muted),
+                );
                 ui.add_space(16.0);
                 theme_preview::show(ui, &theme);
             });

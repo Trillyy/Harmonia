@@ -8,7 +8,11 @@ mod status;
 use std::path::Path;
 
 use harmonia_core::Oid;
-use harmonia_core::repo::{Cancel, Divergence, Head, Refs, RepoHandle, RepoStatus, Upstream};
+use std::collections::HashMap;
+
+use harmonia_core::repo::{
+    Cancel, CommitSummary, Divergence, FetchSummary, Head, Progress, Refs, RepoHandle, RepoStatus, Upstream,
+};
 
 use crate::{GitBackend, GitError, LogEvent, LogOutcome, LogQuery};
 
@@ -96,6 +100,41 @@ pub(crate) fn divergence(
     })
 }
 
+/// Punte dei branch remoti (`refs/remotes/*`, senza `HEAD`), per confrontare lo stato prima e dopo un fetch.
+fn remote_tips(repo: &gix::Repository) -> Result<HashMap<String, gix::ObjectId>, GitError> {
+    let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
+    let platform = repo.references().map_err(|e| err(&e))?;
+    let mut tips = HashMap::new();
+    for r in platform.remote_branches().map_err(|e| err(&e))? {
+        let Ok(r) = r else { continue };
+        let name = r.name().as_bstr().to_string();
+        if name.ends_with("/HEAD") {
+            continue;
+        }
+        if let Some(id) = r.target().try_id() {
+            tips.insert(name, id.to_owned());
+        }
+    }
+    Ok(tips)
+}
+
+fn compare_tips(
+    before: &HashMap<String, gix::ObjectId>,
+    after: &HashMap<String, gix::ObjectId>,
+) -> FetchSummary {
+    let mut summary = FetchSummary::default();
+    for (name, id) in after {
+        match before.get(name) {
+            None => summary.new += 1,
+            Some(old) if old != id => summary.updated += 1,
+            Some(_) => {}
+        }
+    }
+    summary.deleted =
+        u32::try_from(before.keys().filter(|k| !after.contains_key(*k)).count()).unwrap_or(u32::MAX);
+    summary
+}
+
 impl GitBackend for GixBackend {
     fn open(&self, path: &Path) -> Result<RepoHandle, GitError> {
         // Path assoluti: il nome mostrato e la chiave del repo non devono dipendere dalla cartella corrente.
@@ -132,6 +171,51 @@ impl GitBackend for GixBackend {
         change: &harmonia_core::diff::FileChange,
     ) -> Result<harmonia_core::diff::FileDiff, GitError> {
         diff::file_diff(&Self::repo(handle)?, change)
+    }
+
+    fn commit_summary(&self, handle: &RepoHandle, id: &Oid) -> Result<CommitSummary, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
+        let gid = gix::hash::oid::try_from_bytes(id.as_bytes())
+            .map_err(|e| err(&e))?
+            .to_owned();
+        let commit = repo.find_commit(gid).map_err(|e| err(&e))?;
+        let decoded = commit.decode().map_err(|e| err(&e))?;
+        Ok(CommitSummary {
+            id: *id,
+            summary: decoded.message_summary().to_string(),
+            author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
+            time: decoded
+                .committer()
+                .ok()
+                .and_then(|c| c.time().ok())
+                .map_or(0, |t| t.seconds),
+        })
+    }
+
+    fn last_fetch(&self, handle: &RepoHandle) -> Option<std::time::SystemTime> {
+        std::fs::metadata(handle.git_dir.join("FETCH_HEAD"))
+            .and_then(|m| m.modified())
+            .ok()
+    }
+
+    fn fetch(
+        &self,
+        handle: &RepoHandle,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<FetchSummary, GitError> {
+        let repo = Self::repo(handle)?;
+        if repo.remote_names().is_empty() {
+            return Err(GitError::NoRemote);
+        }
+        let before = remote_tips(&repo)?;
+        let dir = handle.work_dir.as_deref().unwrap_or(&handle.git_dir);
+        crate::cli::run(dir, &["fetch", "--all", "--progress"], timeout, cancel, progress)?;
+        // Si riapre il repository: i ref scritti dal processo git vanno riletti da disco.
+        let after = remote_tips(&Self::repo(handle)?)?;
+        Ok(compare_tips(&before, &after))
     }
 
     fn ignored(&self, handle: &RepoHandle, paths: &[std::path::PathBuf]) -> Result<Vec<bool>, GitError> {

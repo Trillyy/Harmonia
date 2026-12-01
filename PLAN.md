@@ -146,7 +146,7 @@ combinazioni testo/sfondo poco leggibili.
 | Git — lettura | **`gix` (gitoxide)** | Veloce, puro Rust, ottimo per revwalk, status, diff, lettura oggetti su repo grandi |
 | Git — scrittura locale | **`git2` (libgit2)** dove `gix` non copre ancora (rebase, cherry-pick, stash, merge) | Maturo e completo |
 | Git — rete e hook | **CLI `git`** invocata come processo | Rispetta al 100% la configurazione utente: SSH agent, credential manager, hook, signing, proxy. Evita di reimplementare l'autenticazione |
-| Async / job | `tokio` (runtime multi-thread) + canali verso la UI | Esecuzione parallela di operazioni su N repo senza bloccare il rendering |
+| Async / job | Pool di thread nativi (`harmonia-workspace::jobs`) | Esecuzione parallela su N repo senza bloccare il rendering. **Deciso in M2** al posto di `tokio`: il `GitBackend` è sincrono e la rete passa da processi `git`, quindi un runtime async non porterebbe vantaggi |
 | File watching | `notify` (+ debounce) | Aggiornamento automatico di status/dashboard |
 | Config & persistenza | `serde` + `toml`, `directories` | Config utente e lista workspace in `%APPDATA%\Harmonia` / `~/.config/harmonia` |
 | Cache | `redb` (o SQLite via `rusqlite`) | Cache del grafo/indice di ricerca cross-repo |
@@ -192,7 +192,7 @@ harmonia/
  └───────────────▲───────────────────────────┬────────────┘
                  │ Event (progress, result)  │ Command
  ┌───────────────┴───────────────────────────▼────────────┐
- │  JobRunner (tokio)  — coda, concorrenza max N,          │
+ │  JobRunner (thread) — coda, concorrenza max N,          │
  │  cancellazione, timeout, un lock per repo               │
  └───────────────▲───────────────────────────┬────────────┘
                  │                           │
@@ -304,7 +304,7 @@ Principi:
 
 | Punto | Rischio | Mitigazione prevista |
 |---|---|---|
-| Processi `git` CLI per fetch/pull/push | Su Windows avviare un processo costa ~10–30 ms; con molti repo si somma | Solo per operazioni di rete (già lente per natura); mai per status/log |
+| Processi `git` CLI per fetch/pull/push | Su Windows avviare un processo costa ~10–30 ms; con molti repo si somma | Solo per operazioni di rete (già lente per natura); mai per status/log. `GIT_TERMINAL_PROMPT=0`, timeout 5 min, nessuna console su Windows. Limite noto: git riscrive `FETCH_HEAD` anche quando il fetch fallisce, quindi "ultimo fetch" può risultare troppo recente; da registrare in Harmonia l'ultimo fetch riuscito |
 | Status con `git2` su working tree grandi (Windows) | Può richiedere secondi | Status via `gix` (o `git status --porcelain=v2` con fsmonitor), `git2` escluso dallo status |
 | `syntect` su diff grandi | Highlighting lento (decine di ms per migliaia di righe) | In background, cache per blob, oltre 1 MB / 20.000 righe diff senza colori. **Misurato in M1**: con regex in puro Rust 76–230 µs/riga, con oniguruma 25–34 µs/riga. **Deciso**: oniguruma + sintassi di `bat` (`two-face`: TypeScript, TOML, Dockerfile…); TS a regime 64–81 µs/riga, +~20 ms al primo uso di un linguaggio |
 | File watcher su molti repo | Molti handle e raffiche di eventi | Debounce 300 ms, eventi di `.git` classificati, eventi della working tree filtrati con `.gitignore` (fatto in M1); niente cache dei file-id (scansionerebbe l'albero). Da fare: pausa dei workspace non attivi, watch manuali che saltano le cartelle ignorate su Linux (inotify) |
@@ -363,11 +363,15 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 - [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
 
 ### M2 — Workspace e dashboard (2 settimane)
-- [ ] Modello `Workspace`, persistenza, CRUD da UI
-- [ ] Import: scan cartella, manifest `harmonia.toml`
-- [ ] Dashboard multi-repo con stato live, filtri e ordinamento
-- [ ] JobRunner con concorrenza limitata, progress, cancellazione
-- [ ] **Fetch All** con report
+- [x] Modello `Workspace`, persistenza, CRUD da UI
+- [x] Import: scan cartella, manifest `harmonia.toml`
+- [x] Dashboard multi-repo con stato live, filtri e ordinamento
+- [x] JobRunner con concorrenza limitata, progress, cancellazione
+- [x] **Fetch All** con report
+- [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
+
+> Misure M2 (workspace di prova con 46 repo, Windows, release): dashboard completa in 190–290 ms
+> (budget < 1 s), Fetch All su 46 repo con remote locali in 0,9 s, scansione di una cartella con 45 repo in 11 ms.
 
 ### M3 — Working copy e commit (2–3 settimane)
 - [ ] Stage/unstage file, hunk, righe; discard
