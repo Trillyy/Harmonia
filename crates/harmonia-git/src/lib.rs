@@ -94,6 +94,13 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// HEAD, upstream con ahead/behind, operazione in corso e file modificati (staged, non staged, untracked).
     fn status(&self, repo: &RepoHandle) -> Result<RepoStatus, GitError>;
 
+    /// Come [`Self::status`], ma senza parallelismo interno: per leggere molti repo insieme (dashboard), dove la
+    /// concorrenza la dà il chiamante. Misurato in M6 (60 repo × 3.000 file, Windows): i thread interni di ogni
+    /// status in competizione tra loro rallentano la lettura complessiva del 20–30%.
+    fn status_sequential(&self, repo: &RepoHandle) -> Result<RepoStatus, GitError> {
+        self.status(repo)
+    }
+
     /// Branch locali (con upstream e ahead/behind), remoti, tag, stash e remote configurati.
     fn refs(&self, repo: &RepoHandle) -> Result<Refs, GitError>;
 

@@ -3,12 +3,13 @@
 //! Non si ferma al primo errore: ogni repo finisce in `Ok`, `Skipped` (con motivo) o `Failed` (con dettaglio).
 //! Annullare ferma i job in corso (tramite il loro `Cancel`) e marca come saltati quelli non ancora partiti.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use harmonia_core::repo::{Cancel, Progress};
 
-use crate::jobs::JobRunner;
+use crate::jobs::{JobRunner, RunnerHandle};
 use crate::model::RepoEntry;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +91,20 @@ impl<T: Send + 'static> Bulk<T> {
         op: Arc<RepoOp<T>>,
         notify: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
+        Self::start_limited(runner, label, repos, exclusive, op, notify, usize::MAX)
+    }
+
+    /// Come [`Self::start`], con al più `max_parallel` repo in lavorazione contemporaneamente. Non occupa thread
+    /// del runner in attesa: ogni repo finito accoda il successivo (i repo partono nell'ordine dato).
+    pub fn start_limited(
+        runner: &JobRunner,
+        label: impl Into<String>,
+        repos: Vec<RepoEntry>,
+        exclusive: bool,
+        op: Arc<RepoOp<T>>,
+        notify: Arc<dyn Fn() + Send + Sync>,
+        max_parallel: usize,
+    ) -> Self {
         let items = repos
             .iter()
             .map(|r| BulkItem {
@@ -106,35 +121,78 @@ impl<T: Send + 'static> Bulk<T> {
             finished,
         }));
         let cancel = Cancel::default();
-        for (index, repo) in repos.into_iter().enumerate() {
-            let (state, cancel, op, notify) = (
-                Arc::clone(&state),
-                cancel.clone(),
-                Arc::clone(&op),
-                Arc::clone(&notify),
-            );
-            runner.submit(repo.path.clone(), exclusive, move || {
-                let started = Instant::now();
-                let outcome = if cancel.is_cancelled() {
-                    Outcome::Skipped("annullato".into())
-                } else {
-                    set(&state, index, ItemState::Running(None), None);
-                    notify();
-                    let mut last_notify = Instant::now();
-                    op(&repo, &cancel, &mut |p| {
-                        set(&state, index, ItemState::Running(Some(p)), None);
-                        // Il progresso arriva molto spesso: si limita il ritmo dei repaint.
-                        if last_notify.elapsed() > Duration::from_millis(100) {
-                            last_notify = Instant::now();
-                            notify();
-                        }
-                    })
-                };
-                set(&state, index, ItemState::Done(outcome), Some(started.elapsed()));
-                notify();
-            });
+        let lane = Arc::new(Lane {
+            runner: runner.handle(),
+            pending: Mutex::new(repos.into_iter().enumerate().collect()),
+            exclusive,
+            state: Arc::clone(&state),
+            cancel: cancel.clone(),
+            op,
+            notify,
+        });
+        for _ in 0..max_parallel.max(1) {
+            if !Lane::next(&lane) {
+                break;
+            }
         }
         Self { state, cancel }
+    }
+}
+
+/// Coda dei repo di un'operazione, condivisa tra le "corsie" che la eseguono.
+struct Lane<T> {
+    runner: RunnerHandle,
+    pending: Mutex<VecDeque<(usize, RepoEntry)>>,
+    exclusive: bool,
+    state: Arc<Mutex<BulkState<T>>>,
+    cancel: Cancel,
+    op: Arc<RepoOp<T>>,
+    notify: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl<T: Send + 'static> Lane<T> {
+    /// Accoda il prossimo repo; quando finisce, accoda quello dopo. `false` se non ne restano.
+    fn next(lane: &Arc<Self>) -> bool {
+        let item = lane
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front();
+        let Some((index, repo)) = item else {
+            return false;
+        };
+        let this = Arc::clone(lane);
+        lane.runner.submit(repo.path.clone(), lane.exclusive, move || {
+            this.run(index, &repo);
+            Self::next(&this);
+        });
+        true
+    }
+
+    fn run(&self, index: usize, repo: &RepoEntry) {
+        let started = Instant::now();
+        let outcome = if self.cancel.is_cancelled() {
+            Outcome::Skipped("annullato".into())
+        } else {
+            set(&self.state, index, ItemState::Running(None), None);
+            (self.notify)();
+            let mut last_notify = Instant::now();
+            (self.op)(repo, &self.cancel, &mut |p| {
+                set(&self.state, index, ItemState::Running(Some(p)), None);
+                // Il progresso arriva molto spesso: si limita il ritmo dei repaint.
+                if last_notify.elapsed() > Duration::from_millis(100) {
+                    last_notify = Instant::now();
+                    (self.notify)();
+                }
+            })
+        };
+        set(
+            &self.state,
+            index,
+            ItemState::Done(outcome),
+            Some(started.elapsed()),
+        );
+        (self.notify)();
     }
 }
 

@@ -416,6 +416,7 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 
 ### M6 — Rifinitura e rilascio 1.0 (2 settimane)
 - [ ] Performance: repo da 100k+ commit, workspace da 50+ repo (target: dashboard < 1 s a cache calda)
+  - **In corso (M6).** Dashboard 60 repo × 3.000 file: ~1,3 s → 0,94–1,0 s (status senza thread interni nelle letture di massa, 4 letture in parallelo). History rust-lang/rust in topo-order: prima pagina 298 → 52 ms (tag visitati a parte). Da fare: audit M6, documentare le misure al §4.5, rimuovere/valutare gli esempi di misura.
 - [ ] Command palette, i18n
 - [ ] Packaging: MSI (`cargo-wix`), `.dmg`, AppImage/`.deb` (`cargo-packager` o `cargo-dist`), auto-update
 - [ ] Documentazione utente

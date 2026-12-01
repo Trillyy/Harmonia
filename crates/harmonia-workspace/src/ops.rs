@@ -87,7 +87,7 @@ pub fn snapshot_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<RepoSnapshot>> {
                 Ok(h) => h,
                 Err(o) => return retype(o),
             };
-            let status = match backend.status(&handle) {
+            let status = match backend.status_sequential(&handle) {
                 Ok(s) => s,
                 Err(e) => return Outcome::Failed(e.to_string()),
             };

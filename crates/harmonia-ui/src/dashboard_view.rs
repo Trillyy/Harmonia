@@ -20,6 +20,11 @@ use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry, Workspa
 use crate::repo_watch::RepoWatch;
 use crate::task::Task;
 
+/// Repo letti insieme per la dashboard. Misurato in M6 (60 repo × 3.000 file, Windows, 16 core): 4 → 0,90 s,
+/// 8 → 1,08 s, 16 → 1,27 s. Lo status di ogni repo è dominato dalle chiamate al filesystem, che oltre poche letture
+/// contemporanee si rallentano a vicenda; con 4 le prime righe arrivano dopo ~60 ms invece di ~350.
+const SNAPSHOT_PARALLELISM: usize = 4;
+
 #[derive(Debug)]
 struct Row {
     entry: RepoEntry,
@@ -158,13 +163,14 @@ impl DashboardView {
         }
         let n = entries.len();
         let ctx = ctx.clone();
-        let bulk = Bulk::start(
+        let bulk = Bulk::start_limited(
             &self.runner,
             "Stato",
             entries,
             false,
             snapshot_op(Arc::clone(&self.backend)),
             Arc::new(move || ctx.request_repaint()),
+            SNAPSHOT_PARALLELISM,
         );
         self.pending.push(PendingLoad {
             bulk,

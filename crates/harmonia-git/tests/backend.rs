@@ -507,3 +507,51 @@ fn commit_summary_and_last_fetch() {
     assert_eq!(s.time, 1_767_319_445, "2026-01-02T03:04:05+0100");
     assert!(backend.last_fetch(&handle).is_none(), "mai fatto fetch");
 }
+
+/// I commit raggiungibili solo da un tag (ramo cancellato) arrivano con una seconda visita: una volta sola,
+/// in ogni ordine, come `git rev-list --all`.
+#[test]
+fn log_includes_tag_only_commits_once() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/a.txt", "a\n");
+    fx.commit_all("r", "base");
+    fx.git("r", &["checkout", "-q", "-b", "release"]);
+    fx.write("r/b.txt", "b\n");
+    fx.commit_all("r", "solo release 1");
+    fx.write("r/b.txt", "c\n");
+    fx.commit_all("r", "solo release 2");
+    fx.git("r", &["tag", "v1"]);
+    fx.git("r", &["checkout", "-q", "main"]);
+    fx.git("r", &["branch", "-D", "release"]);
+    fx.write("r/a.txt", "d\n");
+    fx.commit_all("r", "main dopo");
+    fx.git("r", &["tag", "v0", "HEAD~1"]); // tag su un commit già raggiungibile da main
+    let expected: usize = fx
+        .git("r", &["rev-list", "--all", "--count"])
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(expected, 4);
+    let (backend, handle) = fx.open("r");
+    for order in [CommitOrder::Topo, CommitOrder::Date, CommitOrder::GitDate] {
+        let mut commits = Vec::new();
+        let query = LogQuery {
+            order,
+            first_batch: 1,
+            batch: 1,
+        };
+        backend
+            .log(&handle, &query, &Cancel::default(), &mut |e| {
+                if let LogEvent::Batch(b) = e {
+                    commits.extend(b);
+                }
+            })
+            .unwrap();
+        let mut ids: Vec<_> = commits.iter().map(|c| c.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!((commits.len(), ids.len()), (expected, expected), "{order:?}");
+        assert!(commits.iter().any(|c| c.summary == "solo release 2"), "{order:?}");
+    }
+}

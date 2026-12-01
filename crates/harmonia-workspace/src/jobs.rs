@@ -80,6 +80,31 @@ impl JobRunner {
 
     /// Accoda un lavoro per `repo`. `exclusive`: non può girare insieme ad altri job esclusivi sullo stesso repo.
     pub fn submit(&self, repo: PathBuf, exclusive: bool, work: impl FnOnce() + Send + 'static) {
+        self.handle().submit(repo, exclusive, work);
+    }
+
+    /// Handle clonabile per accodare lavoro da dentro un job (es. il repo successivo di un'operazione).
+    pub fn handle(&self) -> RunnerHandle {
+        RunnerHandle {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+/// Accoda lavoro sul [`JobRunner`] che l'ha creato.
+#[derive(Clone)]
+pub struct RunnerHandle {
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for RunnerHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RunnerHandle")
+    }
+}
+
+impl RunnerHandle {
+    pub fn submit(&self, repo: PathBuf, exclusive: bool, work: impl FnOnce() + Send + 'static) {
         let mut s = self.shared.lock();
         s.queue.push_back(Job {
             repo,

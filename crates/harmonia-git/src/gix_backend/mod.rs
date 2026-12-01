@@ -155,7 +155,11 @@ impl GitBackend for GixBackend {
     }
 
     fn status(&self, handle: &RepoHandle) -> Result<RepoStatus, GitError> {
-        status::status(&Self::repo(handle)?)
+        status::status(&Self::repo(handle)?, None)
+    }
+
+    fn status_sequential(&self, handle: &RepoHandle) -> Result<RepoStatus, GitError> {
+        status::status(&Self::repo(handle)?, Some(1))
     }
 
     fn refs(&self, handle: &RepoHandle) -> Result<Refs, GitError> {

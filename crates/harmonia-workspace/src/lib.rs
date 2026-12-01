@@ -15,6 +15,6 @@ pub mod search;
 pub mod store;
 
 pub use bulk::{Bulk, BulkItem, BulkState, Counts, ItemState, Outcome};
-pub use jobs::JobRunner;
+pub use jobs::{JobRunner, RunnerHandle};
 pub use model::{RepoEntry, Workspace, WorkspaceId};
 pub use store::WorkspaceList;

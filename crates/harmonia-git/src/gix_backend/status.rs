@@ -34,7 +34,8 @@ fn in_progress(state: gix::state::InProgress) -> InProgress {
     }
 }
 
-pub(super) fn status(repo: &gix::Repository) -> Result<RepoStatus, GitError> {
+/// `threads`: limite dei thread per il controllo dei file tracciati (`None` = tutti i core).
+pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<RepoStatus, GitError> {
     let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());
     let head = head(repo)?;
     let upstream = match &head {
@@ -55,6 +56,11 @@ pub(super) fn status(repo: &gix::Repository) -> Result<RepoStatus, GitError> {
             .map_err(|e| err(&e))?
             // Come `git status` di default: una cartella non tracciata compare come `cartella/`.
             .untracked_files(gix::status::UntrackedFiles::Collapsed)
+            .index_worktree_options_mut(|o| {
+                if threads.is_some() {
+                    o.thread_limit = threads;
+                }
+            })
             .into_iter(None)
             .map_err(|e| err(&e))?;
         for item in iter {
