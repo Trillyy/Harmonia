@@ -26,7 +26,7 @@ const HIGHLIGHT_CACHE: usize = 32;
 const MAX_LINE_CHARS: usize = 2000;
 
 type HighlightKey = (Oid, String);
-type Highlights = (Option<Arc<Highlighted>>, Option<Arc<Highlighted>>);
+pub(crate) type Highlights = (Option<Arc<Highlighted>>, Option<Arc<Highlighted>>);
 /// Esito di un lavoro di highlighting: un risultato per lato (vecchio/nuovo) mancante in cache.
 type HighlightResults = Vec<(HighlightKey, Option<Highlighted>)>;
 
@@ -50,6 +50,8 @@ pub struct DetailView {
     highlights: Highlights,
     highlight_task: Option<Pending<HighlightResults>>,
     cache: VecDeque<(HighlightKey, Option<Arc<Highlighted>>)>,
+    /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
+    pub file_request: Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
 }
 
 impl DetailView {
@@ -66,6 +68,7 @@ impl DetailView {
             highlights: (None, None),
             highlight_task: None,
             cache: VecDeque::new(),
+            file_request: None,
         }
     }
 
@@ -235,7 +238,11 @@ impl DetailView {
             .show(ui, |ui| {
                 commit_meta(ui, theme, &commit);
                 ui.separator();
-                clicked_file = file_list(ui, theme, &commit, self.file);
+                let (clicked, request) = file_list(ui, theme, &commit, self.file);
+                clicked_file = clicked;
+                if request.is_some() {
+                    self.file_request = request;
+                }
             });
         if let Some(i) = clicked_file
             && Some(i) != self.file
@@ -340,8 +347,16 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
     }
 }
 
-/// Lista virtualizzata dei file; restituisce l'indice cliccato.
-fn file_list(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail, selected: Option<usize>) -> Option<usize> {
+/// Lista virtualizzata dei file; restituisce l'indice cliccato e un'eventuale richiesta di history/blame.
+fn file_list(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    c: &CommitDetail,
+    selected: Option<usize>,
+) -> (
+    Option<usize>,
+    Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
+) {
     ui.label(
         RichText::new(format!("FILE  {}", c.files.len()))
             .small()
@@ -350,6 +365,7 @@ fn file_list(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail, selected: Optio
     );
     let row_h = ui.spacing().interact_size.y;
     let mut clicked = None;
+    let mut request = None;
     egui::ScrollArea::vertical()
         .id_salt("detail_files")
         .auto_shrink(false)
@@ -378,12 +394,23 @@ fn file_list(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail, selected: Optio
                 if let Change::Renamed { from } | Change::Copied { from } = &f.change {
                     tip = format!("{} → {tip}", from.display());
                 }
-                if response.on_hover_text(tip).clicked() {
+                let response = response.on_hover_text(tip);
+                if response.clicked() {
                     clicked = Some(i);
                 }
+                response.context_menu(|ui| {
+                    if ui.button("History del file").clicked() {
+                        request = Some((f.path.clone(), crate::file_view::FileTab::History));
+                        ui.close();
+                    }
+                    if ui.button("Blame").clicked() {
+                        request = Some((f.path.clone(), crate::file_view::FileTab::Blame));
+                        ui.close();
+                    }
+                });
             }
         });
-    clicked
+    (clicked, request)
 }
 
 /// Testo di una riga con i colori di sintassi (tab espansi a 4 spazi, riga tagliata se lunghissima).
@@ -435,7 +462,7 @@ fn spans_for<'a>(line: &DiffLine, highlights: &'a Highlights) -> Option<&'a [har
     }
 }
 
-fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) {
+pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) {
     let muted = theme.ui.text_muted;
     let rows = match &diff.content {
         DiffContent::Text {

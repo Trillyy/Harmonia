@@ -24,6 +24,9 @@ fn command(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Nessun editor interattivo: `--continue` di merge/rebase/cherry-pick accetta il messaggio proposto.
+        .env("GIT_EDITOR", "true")
+        .env("GIT_SEQUENCE_EDITOR", "true")
         .stdin(Stdio::null());
     #[cfg(windows)]
     {

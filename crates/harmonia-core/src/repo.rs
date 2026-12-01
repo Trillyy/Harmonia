@@ -310,3 +310,39 @@ pub enum PatchTarget {
     /// Al contrario nei file (scarta le modifiche: distruttivo).
     Discard,
 }
+
+/// Esito di un'operazione che integra commit (merge, rebase, cherry-pick, revert, applicazione di uno stash).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integration {
+    Done,
+    /// Si è fermata su conflitti: l'operazione resta in corso finché non viene continuata o annullata.
+    Conflicts,
+}
+
+/// Azione su un'operazione in corso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sequence {
+    Continue,
+    /// Annulla tutta l'operazione e torna allo stato precedente (le risoluzioni fatte vanno perse).
+    Abort,
+    /// Solo rebase/cherry-pick: salta il commit corrente.
+    Skip,
+}
+
+/// Commit che ha toccato un file (history del file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileCommit {
+    pub commit: CommitSummary,
+    /// Percorso del file in quel commit (cambia con i rename).
+    pub path: GitPath,
+}
+
+/// Una riga del blame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlameLine {
+    pub commit: Oid,
+    pub author: String,
+    pub time: i64,
+    pub summary: String,
+    pub text: String,
+}

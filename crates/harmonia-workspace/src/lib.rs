@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod model;
 pub mod ops;
 pub mod scan;
+pub mod search;
 pub mod store;
 
 pub use bulk::{Bulk, BulkItem, BulkState, Counts, ItemState, Outcome};

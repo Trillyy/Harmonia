@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2};
 use harmonia_core::graph::{Anchor, EdgeKind};
 use harmonia_core::history::{CommitOrder, History, LoadState};
 use harmonia_core::repo::RepoHandle;
@@ -18,11 +18,45 @@ use harmonia_theme::Theme;
 pub struct HistoryView {
     loader: HistoryLoader,
     selected: Option<usize>,
+    /// Riga su cui è stato aperto il menu contestuale.
+    menu_row: Option<usize>,
+    /// Azione scelta dal menu, da ritirare con [`HistoryView::take_action`].
+    action: Option<HistoryAction>,
+    /// Commit da selezionare e mostrare appena è caricato (da ricerca o timeline).
+    reveal: Option<harmonia_core::Oid>,
     /// Benchmark di scroll (`HARMONIA_BENCH_SCROLL=1`): offset forzato a ogni frame.
     pub bench_offset: Option<f32>,
 }
 
+/// Azioni dal menu contestuale di un commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryAction {
+    CherryPick(harmonia_core::Oid),
+    Revert(harmonia_core::Oid),
+    /// Branch o SHA da integrare nel branch corrente.
+    Merge(String),
+    /// Branch o SHA su cui riapplicare il branch corrente.
+    Rebase(String),
+    /// Punto di partenza del nuovo branch (SHA).
+    NewBranch(String),
+    CopySha(harmonia_core::Oid),
+}
+
 impl HistoryView {
+    /// Seleziona `id` e scorre fino a lui (anche se la history è ancora in caricamento).
+    pub fn reveal(&mut self, id: harmonia_core::Oid) {
+        self.reveal = Some(id);
+    }
+
+    pub fn take_action(&mut self) -> Option<HistoryAction> {
+        self.action.take()
+    }
+
+    /// Deseleziona il commit (es. quando si mostra uno stash nel pannello di dettaglio).
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+    }
+
     /// Commit selezionato nella lista, se c'è.
     pub fn selected_commit(&self) -> Option<harmonia_core::Oid> {
         let h = self.read();
@@ -51,6 +85,9 @@ impl HistoryView {
             loader,
             selected: None,
             bench_offset: None,
+            menu_row: None,
+            action: None,
+            reveal: None,
         }
     }
 
@@ -93,10 +130,28 @@ impl HistoryView {
         let font = FontId::proportional(theme.typography.size);
         let mono = FontId::monospace(theme.typography.size);
 
+        // Commit richiesto da fuori: quando compare tra le righe caricate lo si seleziona e lo si porta in vista.
+        let mut scroll_to = None;
+        if let Some(id) = self.reveal
+            && let Some(i) = h.rows.iter().position(|r| r.id == id)
+        {
+            self.selected = Some(i);
+            self.reveal = None;
+            #[allow(clippy::cast_precision_loss)]
+            {
+                scroll_to = Some((i as f32 * row_h - row_h * 3.0).max(0.0));
+            }
+        } else if self.reveal.is_some() && !matches!(h.state, LoadState::Loading) {
+            self.reveal = None; // non raggiungibile dai ref: niente da mostrare
+        }
+
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             {
                 let mut area = egui::ScrollArea::vertical();
+                if let Some(offset) = scroll_to {
+                    area = area.vertical_scroll_offset(offset);
+                }
                 if let Some(offset) = self.bench_offset {
                     #[allow(clippy::cast_precision_loss)]
                     let content = (h.len().max(1) as f32 * row_h - 800.0).max(1.0);
@@ -125,6 +180,64 @@ impl HistoryView {
                 });
                 if response.clicked() {
                     self.selected = pointer_row;
+                }
+                if response.secondary_clicked() {
+                    self.menu_row = pointer_row;
+                }
+                let menu_target = self.menu_row.and_then(|i| h.rows.get(i)).map(|row| {
+                    // Merge e rebase usano il nome del branch locale, se la riga ne ha uno (messaggi più chiari).
+                    let branch = h.refs.get(&row.id).and_then(|labels| {
+                        labels
+                            .iter()
+                            .find(|l| l.kind == RefKind::LocalBranch)
+                            .map(|l| l.name.clone())
+                    });
+                    (row.id, branch, row.summary.to_string())
+                });
+                let mut chosen = None;
+                response.context_menu(|ui| {
+                    let Some((id, branch, summary)) = &menu_target else {
+                        return;
+                    };
+                    let short: String = summary.chars().take(48).collect();
+                    ui.label(RichText::new(format!("{} {short}", id.short(8))).small());
+                    ui.separator();
+                    let target = branch.clone().unwrap_or_else(|| id.to_string());
+                    let mut item = |ui: &mut egui::Ui, text: &str, action: HistoryAction| {
+                        if ui.button(text).clicked() {
+                            chosen = Some(action);
+                            ui.close();
+                        }
+                    };
+                    item(
+                        ui,
+                        "Cherry-pick nel branch corrente",
+                        HistoryAction::CherryPick(*id),
+                    );
+                    item(ui, "Revert (commit che annulla)", HistoryAction::Revert(*id));
+                    item(
+                        ui,
+                        &format!(
+                            "Merge di {} nel branch corrente",
+                            branch.as_deref().unwrap_or("questo commit")
+                        ),
+                        HistoryAction::Merge(target.clone()),
+                    );
+                    item(
+                        ui,
+                        "Rebase del branch corrente su questo…",
+                        HistoryAction::Rebase(target.clone()),
+                    );
+                    ui.separator();
+                    item(
+                        ui,
+                        "Nuovo branch da qui…",
+                        HistoryAction::NewBranch(id.to_string()),
+                    );
+                    item(ui, "Copia SHA", HistoryAction::CopySha(*id));
+                });
+                if chosen.is_some() {
+                    self.action = chosen;
                 }
                 for i in range.clone() {
                     let fill = if Some(i) == self.selected {

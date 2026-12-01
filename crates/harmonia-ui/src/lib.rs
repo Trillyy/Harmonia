@@ -8,9 +8,11 @@ mod bulk_dialog;
 mod bulk_view;
 mod dashboard_view;
 mod detail_view;
+mod file_view;
 mod history_view;
 mod repo_view;
 mod repo_watch;
+mod search_view;
 mod task;
 mod theme_preview;
 mod working_copy_view;
@@ -177,6 +179,11 @@ impl HarmoniaApp {
         {
             app.select_workspace(&last, &cc.egui_ctx);
             // Sviluppo/verifiche: `HARMONIA_START_VIEW=bulk-checkout:<branch>` apre l'anteprima del checkout coordinato.
+            if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
+                && let Some(d) = &mut app.dashboard
+            {
+                d.start_view(&view);
+            }
             if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
                 && let Some(name) = view.strip_prefix("bulk-checkout:")
             {
@@ -507,6 +514,15 @@ impl HarmoniaApp {
                     });
                 }
             }
+            let can_stash = in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash);
+            if ui
+                .add_enabled(can_stash, egui::Button::new("Stash"))
+                .on_hover_text("Metti da parte le modifiche (anche solo alcuni file)")
+                .clicked()
+                && let Some(repo) = &mut self.repo
+            {
+                repo.open_stash_dialog();
+            }
             ui.separator();
             ui.add_enabled_ui(in_dashboard && !busy, |ui| {
                 ui.menu_button("Bulk ops…", |ui| {
@@ -812,6 +828,12 @@ impl eframe::App for HarmoniaApp {
                             match d.show(ui, &theme, &name) {
                                 Some(DashboardAction::OpenRepo(entry)) => self.open_repo(&entry.path, ui.ctx()),
                                 Some(DashboardAction::CloneMissing) => self.open_bulk(bulk_dialog::BulkKind::Clone),
+                                Some(DashboardAction::OpenCommit(entry, id)) => {
+                                    self.open_repo(&entry.path, ui.ctx());
+                                    if let Some(repo) = &mut self.repo {
+                                        repo.reveal(id);
+                                    }
+                                }
                                 None => {}
                             }
                             return;

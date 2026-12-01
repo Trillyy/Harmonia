@@ -1,0 +1,324 @@
+//! History e blame di un file. Tutto il lavoro git gira in background; le liste sono virtualizzate.
+
+use std::sync::Arc;
+
+use egui::{FontId, RichText, Sense, vec2};
+use harmonia_core::diff::FileDiff;
+use harmonia_core::repo::{BlameLine, Cancel, FileCommit, GitPath, RepoHandle};
+use harmonia_git::GitBackend;
+use harmonia_theme::Theme;
+
+use crate::task::Task;
+
+/// Commit mostrati al massimo nella history di un file.
+const HISTORY_LIMIT: usize = 5000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileTab {
+    History,
+    Blame,
+}
+
+type DiffResult = Result<FileDiff, String>;
+
+#[derive(Debug)]
+pub struct FileView {
+    backend: Arc<dyn GitBackend>,
+    repo: RepoHandle,
+    pub path: GitPath,
+    pub tab: FileTab,
+    history: Option<Result<Vec<FileCommit>, String>>,
+    history_task: Option<Task<Result<Vec<FileCommit>, String>>>,
+    selected: Option<usize>,
+    diff: Option<Result<Arc<FileDiff>, String>>,
+    diff_task: Option<(usize, Task<DiffResult>)>,
+    blame: Option<Result<Vec<BlameLine>, String>>,
+    blame_task: Option<Task<Result<Vec<BlameLine>, String>>>,
+    cancel: Cancel,
+}
+
+impl Drop for FileView {
+    fn drop(&mut self) {
+        // Un blame lungo su un file enorme non deve continuare se la vista viene chiusa.
+        self.cancel.cancel();
+    }
+}
+
+impl FileView {
+    pub fn new(backend: Arc<dyn GitBackend>, repo: RepoHandle, path: GitPath, tab: FileTab) -> Self {
+        Self {
+            backend,
+            repo,
+            path,
+            tab,
+            history: None,
+            history_task: None,
+            selected: None,
+            diff: None,
+            diff_task: None,
+            blame: None,
+            blame_task: None,
+            cancel: Cancel::default(),
+        }
+    }
+
+    /// Nome breve per la scheda.
+    pub fn title(&self) -> String {
+        self.path.file_name().into_owned()
+    }
+
+    fn ensure_loaded(&mut self, ctx: &egui::Context) {
+        let (backend, repo, path) = (Arc::clone(&self.backend), self.repo.clone(), self.path.clone());
+        match self.tab {
+            FileTab::History if self.history.is_none() && self.history_task.is_none() => {
+                self.history_task = Some(Task::spawn("file-history", ctx, move || {
+                    backend
+                        .file_history(&repo, &path, HISTORY_LIMIT)
+                        .map_err(|e| e.to_string())
+                }));
+            }
+            FileTab::Blame if self.blame.is_none() && self.blame_task.is_none() => {
+                let cancel = self.cancel.clone();
+                self.blame_task = Some(Task::spawn("blame", ctx, move || {
+                    backend
+                        .blame(&repo, &path, None, &cancel)
+                        .map_err(|e| e.to_string())
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        self.ensure_loaded(ctx);
+        if let Some(r) = self.history_task.as_ref().and_then(Task::take) {
+            self.history_task = None;
+            self.history = Some(r);
+        }
+        if let Some(r) = self.blame_task.as_ref().and_then(Task::take) {
+            self.blame_task = None;
+            self.blame = Some(r);
+        }
+        if let Some((i, task)) = &self.diff_task
+            && let Some(r) = task.take()
+        {
+            if Some(*i) == self.selected {
+                self.diff = Some(r.map(Arc::new));
+            }
+            self.diff_task = None;
+        }
+    }
+
+    fn select_commit(&mut self, index: usize, ctx: &egui::Context) {
+        let Some(Ok(history)) = &self.history else { return };
+        let Some(fc) = history.get(index).cloned() else {
+            return;
+        };
+        self.selected = Some(index);
+        self.diff = None;
+        let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+        let task = Task::spawn("file-commit-diff", ctx, move || {
+            let detail = backend.commit(&repo, &fc.commit.id).map_err(|e| e.to_string())?;
+            let change = detail
+                .files
+                .iter()
+                .find(|f| f.path == fc.path)
+                .ok_or_else(|| "il file non compare tra le modifiche del commit (merge?)".to_owned())?;
+            backend.file_diff(&repo, change).map_err(|e| e.to_string())
+        });
+        self.diff_task = Some((index, task));
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(self.path.display())
+                    .strong()
+                    .color(theme.ui.text_strong),
+            );
+            ui.selectable_value(&mut self.tab, FileTab::History, "History");
+            ui.selectable_value(&mut self.tab, FileTab::Blame, "Blame");
+        });
+        self.ensure_loaded(&ctx);
+        ui.add_space(4.0);
+        match self.tab {
+            FileTab::History => self.history_view(ui, theme, &ctx),
+            FileTab::Blame => self.blame_view(ui, theme),
+        }
+    }
+
+    fn history_view(&mut self, ui: &mut egui::Ui, theme: &Theme, ctx: &egui::Context) {
+        let muted = theme.ui.text_muted;
+        let history = match &self.history {
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Lettura della history del file…").color(muted));
+                });
+                return;
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
+                return;
+            }
+            Some(Ok(h)) => h.clone(),
+        };
+        let mut clicked = None;
+        egui::Panel::left("file_history_list")
+            .resizable(true)
+            .default_size(380.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme.ui.panel_bg)
+                    .inner_margin(egui::Margin::same(6)),
+            )
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(crate::dashboard_view::plural(history.len(), "commit", "commit"))
+                        .small()
+                        .color(muted),
+                );
+                let row_h = ui.spacing().interact_size.y * 2.0;
+                egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+                    ui,
+                    row_h,
+                    history.len(),
+                    |ui, range| {
+                        for i in range {
+                            let fc = &history[i];
+                            let c = &fc.commit;
+                            let text = format!(
+                                "{}\n{} · {} · {}",
+                                c.summary,
+                                c.id.short(8),
+                                c.author,
+                                crate::history_view::format_date(c.time)
+                            );
+                            let mut tip = c.summary.clone();
+                            if fc.path != self.path {
+                                tip.push_str(&format!("\n(in questo commit: {})", fc.path.display()));
+                            }
+                            let response = ui.add_sized(
+                                vec2(ui.available_width(), row_h),
+                                egui::Button::selectable(self.selected == Some(i), text).truncate(),
+                            );
+                            if response.on_hover_text(tip).clicked() {
+                                clicked = Some(i);
+                            }
+                        }
+                    },
+                );
+            });
+        if let Some(i) = clicked {
+            self.select_commit(i, ctx);
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme.ui.window_bg))
+            .show(ui, |ui| match &self.diff {
+                None if self.selected.is_some() => {
+                    ui.label(RichText::new("Calcolo del diff…").color(muted));
+                }
+                None => {
+                    ui.label(
+                        RichText::new("Seleziona un commit per vedere come ha cambiato il file").color(muted),
+                    );
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(e.as_str()).color(theme.ui.warning));
+                }
+                Some(Ok(diff)) => crate::detail_view::diff_view(ui, theme, diff, &(None, None)),
+            });
+    }
+
+    fn blame_view(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let muted = theme.ui.text_muted;
+        let lines = match &self.blame {
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Calcolo del blame…").color(muted));
+                });
+                return;
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
+                return;
+            }
+            Some(Ok(l)) => l,
+        };
+        let font = FontId::monospace(theme.typography.size);
+        let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();
+        let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+        let meta_w = char_w * 40.0;
+        let num_w = char_w * 6.0;
+        // Gruppi di righe consecutive dello stesso commit, a fondi alterni.
+        let mut group = Vec::with_capacity(lines.len());
+        let mut g = 0usize;
+        for (i, l) in lines.iter().enumerate() {
+            if i > 0 && lines[i - 1].commit != l.commit {
+                g += 1;
+            }
+            group.push(g);
+        }
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::ScrollArea::both()
+                .id_salt("blame")
+                .auto_shrink(false)
+                .show_rows(ui, row_h, lines.len(), |ui, range| {
+                    let min_w = ui.available_width();
+                    for i in range {
+                        let l = &lines[i];
+                        let first_of_group = i == 0 || lines[i - 1].commit != l.commit;
+                        let galley = ui.fonts_mut(|f| {
+                            f.layout_no_wrap(l.text.replace('\t', "    "), font.clone(), theme.ui.text)
+                        });
+                        let width = (meta_w + num_w + 16.0 + galley.size().x).max(min_w);
+                        let (rect, response) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
+                        let painter = ui.painter_at(rect);
+                        if group[i] % 2 == 1 {
+                            painter.rect_filled(rect, 0.0, theme.ui.code_bg);
+                        }
+                        let cy = rect.center().y;
+                        if first_of_group {
+                            let author: String = l.author.chars().take(16).collect();
+                            let date: String = crate::history_view::format_date(l.time)
+                                .chars()
+                                .take(10)
+                                .collect();
+                            let meta = format!("{}  {author:<16}  {date}", l.commit.short(8));
+                            painter.text(
+                                egui::pos2(rect.left() + 4.0, cy),
+                                egui::Align2::LEFT_CENTER,
+                                meta,
+                                font.clone(),
+                                muted,
+                            );
+                        }
+                        painter.text(
+                            egui::pos2(rect.left() + meta_w + num_w, cy),
+                            egui::Align2::RIGHT_CENTER,
+                            (i + 1).to_string(),
+                            font.clone(),
+                            muted,
+                        );
+                        painter.galley(
+                            egui::pos2(rect.left() + meta_w + num_w + 12.0, cy - galley.size().y / 2.0),
+                            galley,
+                            theme.ui.text,
+                        );
+                        if response.hovered() {
+                            response.on_hover_text(format!(
+                                "{}\n{} · {}\n{}",
+                                l.summary,
+                                l.author,
+                                crate::history_view::format_date(l.time),
+                                l.commit
+                            ));
+                        }
+                    }
+                });
+        });
+    }
+}

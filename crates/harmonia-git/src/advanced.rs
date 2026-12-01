@@ -1,0 +1,339 @@
+//! Operazioni avanzate con la CLI `git`: merge, rebase, cherry-pick, revert (con continua/annulla/salta), risoluzione
+//! dei conflitti, stash, history di un file e blame.
+//!
+//! Un conflitto non è un errore: l'operazione si ferma, resta "in corso" nel repository e l'esito è
+//! [`Integration::Conflicts`]. Si distingue da un errore vero rileggendo lo stato dopo un'uscita non riuscita.
+
+use std::time::Duration;
+
+use harmonia_core::Oid;
+use harmonia_core::repo::{
+    BlameLine, Cancel, CommitSummary, FileCommit, GitPath, InProgress, Integration, RepoHandle, Sequence,
+};
+
+use crate::GitError;
+use crate::cli::{run, run_local};
+
+/// `git mergetool` apre un programma esterno e aspetta che l'utente lo chiuda.
+const MERGETOOL_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
+const BLAME_TIMEOUT: Duration = Duration::from_secs(300);
+
+fn dir(repo: &RepoHandle) -> Result<&std::path::Path, GitError> {
+    repo.work_dir
+        .as_deref()
+        .ok_or_else(|| GitError::Command("operazione non disponibile in un repository bare".into()))
+}
+
+fn literal(path: &GitPath) -> String {
+    format!(":(literal){}", path.display())
+}
+
+/// Esegue un comando che può fermarsi su conflitti: in caso di uscita non riuscita controlla lo stato.
+fn integrate(
+    repo: &RepoHandle,
+    args: &[&str],
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    match run_local(dir(repo)?, args, None) {
+        Ok(_) => {
+            // Un rebase può terminare "con successo" fermandosi comunque (es. commit vuoto): lo dice lo stato.
+            let st = status()?;
+            Ok(if st.in_progress.is_some() && st.conflicts() > 0 {
+                Integration::Conflicts
+            } else {
+                Integration::Done
+            })
+        }
+        Err(e) => {
+            let st = status()?;
+            if st.conflicts() > 0 {
+                Ok(Integration::Conflicts)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+pub(crate) fn merge(
+    repo: &RepoHandle,
+    target: &str,
+    no_ff: bool,
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    let mut args = vec!["merge", "--no-edit"];
+    if no_ff {
+        args.push("--no-ff");
+    }
+    args.push(target);
+    integrate(repo, &args, status)
+}
+
+pub(crate) fn rebase(
+    repo: &RepoHandle,
+    onto: &str,
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    integrate(repo, &["rebase", onto], status)
+}
+
+pub(crate) fn cherry_pick(
+    repo: &RepoHandle,
+    commit: &Oid,
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    let sha = commit.to_string();
+    integrate(repo, &["cherry-pick", sha.as_str()], status)
+}
+
+pub(crate) fn revert(
+    repo: &RepoHandle,
+    commit: &Oid,
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    let sha = commit.to_string();
+    integrate(repo, &["revert", "--no-edit", sha.as_str()], status)
+}
+
+pub(crate) fn sequence(
+    repo: &RepoHandle,
+    op: InProgress,
+    action: Sequence,
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    let command = match op {
+        InProgress::Merge => "merge",
+        InProgress::Rebase => "rebase",
+        InProgress::CherryPick => "cherry-pick",
+        InProgress::Revert => "revert",
+        InProgress::ApplyMailbox => "am",
+        InProgress::Bisect => {
+            return match action {
+                Sequence::Abort => {
+                    run_local(dir(repo)?, &["bisect", "reset"], None).map(|_| Integration::Done)
+                }
+                _ => Err(GitError::Command("bisect: continua da terminale".into())),
+            };
+        }
+    };
+    let flag = match action {
+        Sequence::Continue => "--continue",
+        Sequence::Abort => "--abort",
+        Sequence::Skip => "--skip",
+    };
+    if action == Sequence::Skip && matches!(op, InProgress::Merge) {
+        return Err(GitError::Command(
+            "un merge non si può saltare: continua o annulla".into(),
+        ));
+    }
+    integrate(repo, &[command, flag], status)
+}
+
+/// Per i file in conflitto: prende la versione "nostra" (branch corrente) o "loro" e la segna come risolta.
+pub(crate) fn take_side(repo: &RepoHandle, paths: &[GitPath], ours: bool) -> Result<(), GitError> {
+    let side = if ours { "--ours" } else { "--theirs" };
+    let specs: Vec<String> = paths.iter().map(literal).collect();
+    let mut args = vec!["checkout", side, "--"];
+    args.extend(specs.iter().map(String::as_str));
+    run_local(dir(repo)?, &args, None)?;
+    let mut add = vec!["add", "--"];
+    add.extend(specs.iter().map(String::as_str));
+    run_local(dir(repo)?, &add, None).map(|_| ())
+}
+
+/// Apre il merge tool configurato in git (`merge.tool`) sul file e aspetta che venga chiuso.
+pub(crate) fn mergetool(repo: &RepoHandle, path: &GitPath, cancel: &Cancel) -> Result<(), GitError> {
+    let spec = literal(path);
+    run(
+        dir(repo)?,
+        &["mergetool", "--no-prompt", "--", spec.as_str()],
+        MERGETOOL_TIMEOUT,
+        cancel,
+        &mut |_| {},
+    )
+    .map(|_| ())
+}
+
+pub(crate) fn stash_push(
+    repo: &RepoHandle,
+    message: Option<&str>,
+    paths: &[GitPath],
+    include_untracked: bool,
+) -> Result<(), GitError> {
+    let mut args = vec!["stash", "push"];
+    if include_untracked {
+        args.push("--include-untracked");
+    }
+    let message = message.map(str::trim).filter(|m| !m.is_empty());
+    if let Some(m) = message {
+        args.extend(["-m", m]);
+    }
+    let specs: Vec<String> = paths.iter().map(literal).collect();
+    if !specs.is_empty() {
+        args.push("--");
+        args.extend(specs.iter().map(String::as_str));
+    }
+    run_local(dir(repo)?, &args, None).map(|_| ())
+}
+
+pub(crate) fn stash_apply(
+    repo: &RepoHandle,
+    index: usize,
+    pop: bool,
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    let reference = format!("stash@{{{index}}}");
+    let verb = if pop { "pop" } else { "apply" };
+    // Con conflitti `git stash pop` non elimina lo stash: nessun rischio di perderlo.
+    match run_local(dir(repo)?, &["stash", verb, reference.as_str()], None) {
+        Ok(_) => Ok(Integration::Done),
+        Err(e) => {
+            if status()?.conflicts() > 0 {
+                Ok(Integration::Conflicts)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+pub(crate) fn stash_drop(repo: &RepoHandle, index: usize) -> Result<(), GitError> {
+    let reference = format!("stash@{{{index}}}");
+    run_local(dir(repo)?, &["stash", "drop", reference.as_str()], None).map(|_| ())
+}
+
+fn parse_oid(hex: &str) -> Option<Oid> {
+    let bytes: Option<Vec<u8>> = (0..hex.len())
+        .step_by(2)
+        .map(|i| hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
+        .collect();
+    Oid::from_bytes(&bytes?)
+}
+
+/// Commit che hanno toccato `path`, dal più recente, seguendo i rename.
+pub(crate) fn file_history(
+    repo: &RepoHandle,
+    path: &GitPath,
+    limit: usize,
+) -> Result<Vec<FileCommit>, GitError> {
+    let max = format!("--max-count={limit}");
+    let spec = path.display().into_owned();
+    let out = run_local(
+        dir(repo)?,
+        &[
+            "-c",
+            "core.quotepath=false",
+            "log",
+            "--follow",
+            &max,
+            "--name-only",
+            "--format=%x01%H%x00%an%x00%ct%x00%s",
+            "--",
+            spec.as_str(),
+        ],
+        None,
+    )?;
+    let text = String::from_utf8_lossy(&out);
+    let mut result = Vec::new();
+    for record in text.split('\u{1}').filter(|r| !r.trim().is_empty()) {
+        let mut lines = record.lines();
+        let header = lines.next().unwrap_or_default();
+        let mut fields = header.split('\0');
+        let (Some(sha), Some(author), Some(time), Some(summary)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let Some(id) = parse_oid(sha) else { continue };
+        let file = lines.map(str::trim).find(|l| !l.is_empty()).unwrap_or(&spec);
+        result.push(FileCommit {
+            commit: CommitSummary {
+                id,
+                summary: summary.to_owned(),
+                author: author.to_owned(),
+                time: time.parse().unwrap_or_default(),
+            },
+            path: GitPath::new(file.as_bytes().to_vec()),
+        });
+    }
+    Ok(result)
+}
+
+/// Blame del file nella versione di HEAD (o di `at`), con autore e data per ogni riga.
+pub(crate) fn blame(
+    repo: &RepoHandle,
+    path: &GitPath,
+    at: Option<&Oid>,
+    cancel: &Cancel,
+) -> Result<Vec<BlameLine>, GitError> {
+    let spec = path.display().into_owned();
+    let rev = at.map(ToString::to_string);
+    let mut args = vec!["blame", "--line-porcelain"];
+    if let Some(r) = &rev {
+        args.push(r.as_str());
+    }
+    args.extend(["--", spec.as_str()]);
+    let out = run(dir(repo)?, &args, BLAME_TIMEOUT, cancel, &mut |_| {})?;
+    let mut lines = Vec::new();
+    let (mut commit, mut author, mut time, mut summary) = (None, String::new(), 0i64, String::new());
+    for line in out.lines() {
+        if let Some(text) = line.strip_prefix('\t') {
+            if let Some(id) = commit.take() {
+                lines.push(BlameLine {
+                    commit: id,
+                    author: std::mem::take(&mut author),
+                    time,
+                    summary: std::mem::take(&mut summary),
+                    text: text.to_owned(),
+                });
+            }
+        } else if let Some(v) = line.strip_prefix("author ") {
+            v.clone_into(&mut author);
+        } else if let Some(v) = line.strip_prefix("committer-time ") {
+            time = v.parse().unwrap_or_default();
+        } else if let Some(v) = line.strip_prefix("summary ") {
+            v.clone_into(&mut summary);
+        } else if commit.is_none()
+            && let Some(sha) = line.split(' ').next()
+            && sha.len() >= 40
+            && let Some(id) = parse_oid(sha)
+        {
+            commit = Some(id);
+        }
+    }
+    Ok(lines)
+}
+
+/// Commit (di tutti i ref) il cui messaggio completo contiene `text`, senza distinzione di maiuscole.
+pub(crate) fn grep_log(repo: &RepoHandle, text: &str, limit: usize) -> Result<Vec<CommitSummary>, GitError> {
+    let max = format!("--max-count={limit}");
+    // `--` prima dell'eventuale testo che inizia con `-` non serve: `--grep=` lo racchiude.
+    let pattern = format!("--grep={text}");
+    let dir = repo.work_dir.clone().unwrap_or_else(|| repo.git_dir.clone());
+    let out = run_local(
+        &dir,
+        &[
+            "log",
+            "--all",
+            "-i",
+            "-F",
+            &pattern,
+            &max,
+            "--format=%H%x00%an%x00%ct%x00%s",
+        ],
+        None,
+    )?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.split('\0');
+            let (sha, author, time, summary) = (f.next()?, f.next()?, f.next()?, f.next()?);
+            Some(CommitSummary {
+                id: parse_oid(sha)?,
+                summary: summary.to_owned(),
+                author: author.to_owned(),
+                time: time.parse().unwrap_or_default(),
+            })
+        })
+        .collect())
+}

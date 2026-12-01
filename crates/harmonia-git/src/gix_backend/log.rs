@@ -170,3 +170,38 @@ pub(super) fn log(
         cancelled: false,
     })
 }
+
+/// Commit di tutti i ref con data di commit dal momento `since` (secondi Unix) in poi, dal più recente,
+/// al massimo `limit`. La visita si ferma da sola appena non restano commit più recenti del limite: costa
+/// in proporzione ai commit recenti, non a tutta la history.
+pub(super) fn commits_since(
+    repo: &gix::Repository,
+    since: i64,
+    limit: usize,
+) -> Result<Vec<harmonia_core::repo::CommitSummary>, GitError> {
+    let tips = tips(repo)?;
+    if tips.is_empty() {
+        return Ok(Vec::new());
+    }
+    let walk = repo
+        .rev_walk(tips)
+        .sorting(Sorting::ByCommitTimeCutoff {
+            order: CommitTimeOrder::NewestFirst,
+            seconds: since,
+        })
+        .all()
+        .map_err(|e| GitError::Walk(e.to_string()))?;
+    let mut out = Vec::new();
+    for info in walk.take(limit) {
+        let info = info.map_err(|e| GitError::Walk(e.to_string()))?;
+        let commit = info.object().map_err(|e| GitError::Walk(e.to_string()))?;
+        let decoded = commit.decode().map_err(|e| GitError::Walk(e.to_string()))?;
+        out.push(harmonia_core::repo::CommitSummary {
+            id: oid(&info.id),
+            summary: decoded.message_summary().to_string(),
+            author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
+            time: info.commit_time.unwrap_or_default(),
+        });
+    }
+    Ok(out)
+}

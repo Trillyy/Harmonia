@@ -308,7 +308,7 @@ Principi:
 | Status con `git2` su working tree grandi (Windows) | Può richiedere secondi | Status via `gix` (o `git status --porcelain=v2` con fsmonitor), `git2` escluso dallo status |
 | `syntect` su diff grandi | Highlighting lento (decine di ms per migliaia di righe) | In background, cache per blob, oltre 1 MB / 20.000 righe diff senza colori. **Misurato in M1**: con regex in puro Rust 76–230 µs/riga, con oniguruma 25–34 µs/riga. **Deciso**: oniguruma + sintassi di `bat` (`two-face`: TypeScript, TOML, Dockerfile…); TS a regime 64–81 µs/riga, +~20 ms al primo uso di un linguaggio |
 | File watcher su molti repo | Molti handle e raffiche di eventi | Debounce 300 ms, eventi di `.git` classificati, eventi della working tree filtrati con `.gitignore` (fatto in M1); niente cache dei file-id (scansionerebbe l'albero). Da fare: pausa dei workspace non attivi, watch manuali che saltano le cartelle ignorate su Linux (inotify) |
-| Ricerca e timeline cross-repo | Scansione di tutta la history di N repo | Indice incrementale in cache (`redb`), aggiornato dopo i fetch |
+| Ricerca e timeline cross-repo | Scansione di tutta la history di N repo | **Misurato in M5** su 355k commit (rust-lang/rust): `git log --all --grep` senza indice 2,2–3 s per ricerca; costruzione di un indice (sha, autore, data, oggetto) 2,4 s una tantum, ~40 MB di dati; ricerca sull'indice in memoria ~0,1 s. La timeline non richiede indice (visita per data fino alla data di inizio). **Deciso: ibrido.** Indice in memoria (SHA, data, autore, oggetto) costruito in background alla prima apertura, ricostruito per repo quando cambiano i ref: 2,2 s / ~38 MB / ricerca 30–50 ms su 355k commit. Corpo dei messaggi con `git log --grep` su richiesta. Indice su disco (`redb`) rimandato: si aggiunge senza cambiare l'interfaccia se l'indicizzazione iniziale diventa fastidiosa |
 | Due backend Git (`gix` + `git2`) | Binario più grande, compilazione più lenta (non runtime) | Accettabile; `git2` rimovibile quando `gix` copre le scritture |
 | Avvio di `wgpu` | Inizializzazione GPU può costare 100–300 ms | **Misurato in M0** (Windows 11, RTX 5060, release): primo frame `glow` ~170 ms, `wgpu` 360–490 ms. Scelto `glow` come default; `wgpu` resta feature opzionale (`--features wgpu`, `HARMONIA_RENDERER=wgpu`) |
 | Hot-reload dei temi | Trascurabile | — |
@@ -400,10 +400,11 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 > non è mai forzato; il branch corrente non si elimina mai; un clone fallito non lascia cartelle a metà.
 
 ### M5 — Funzioni avanzate (3 settimane)
-- [ ] Merge, rebase, cherry-pick, revert, con abort/continue
-- [ ] UI risoluzione conflitti + integrazione merge tool esterno
-- [ ] Stash completo (anche parziale), blame, file history
-- [ ] Ricerca cross-repo e timeline unificata (con indice in cache)
+- [x] Merge, rebase, cherry-pick, revert, con abort/continue
+- [x] UI risoluzione conflitti + integrazione merge tool esterno
+- [x] Stash completo (anche parziale), blame, file history
+- [x] Ricerca cross-repo e timeline unificata — soluzione ibrida: indice in memoria + `git log --grep` per il corpo
+- [x] Audit dei test di fine milestone (§7)
 
 ### M5b — Personalizzazione completa (1–2 settimane)
 - [ ] Tutti i temi integrati (High Contrast, Solarized, Nord, Dracula, Gruvbox)

@@ -11,7 +11,8 @@ use harmonia_core::Oid;
 use std::collections::HashMap;
 
 use harmonia_core::repo::{
-    Cancel, CommitSummary, Divergence, FetchSummary, Head, Progress, Refs, RepoHandle, RepoStatus, Upstream,
+    BlameLine, Cancel, CommitSummary, Divergence, FetchSummary, FileCommit, GitPath, Head, InProgress,
+    Integration, Progress, Refs, RepoHandle, RepoStatus, Sequence, Upstream,
 };
 
 use crate::{GitBackend, GitError, LogEvent, LogOutcome, LogQuery};
@@ -298,6 +299,94 @@ impl GitBackend for GixBackend {
 
     fn delete_branch(&self, handle: &RepoHandle, name: &str, force: bool) -> Result<(), GitError> {
         crate::write::delete_branch(handle, name, force)
+    }
+
+    fn merge(&self, handle: &RepoHandle, target: &str, no_ff: bool) -> Result<Integration, GitError> {
+        crate::advanced::merge(handle, target, no_ff, || self.status(handle))
+    }
+
+    fn rebase(&self, handle: &RepoHandle, onto: &str) -> Result<Integration, GitError> {
+        crate::advanced::rebase(handle, onto, || self.status(handle))
+    }
+
+    fn cherry_pick(&self, handle: &RepoHandle, commit: &Oid) -> Result<Integration, GitError> {
+        crate::advanced::cherry_pick(handle, commit, || self.status(handle))
+    }
+
+    fn revert(&self, handle: &RepoHandle, commit: &Oid) -> Result<Integration, GitError> {
+        crate::advanced::revert(handle, commit, || self.status(handle))
+    }
+
+    fn sequence(
+        &self,
+        handle: &RepoHandle,
+        op: InProgress,
+        action: Sequence,
+    ) -> Result<Integration, GitError> {
+        crate::advanced::sequence(handle, op, action, || self.status(handle))
+    }
+
+    fn take_side(&self, handle: &RepoHandle, paths: &[GitPath], ours: bool) -> Result<(), GitError> {
+        crate::advanced::take_side(handle, paths, ours)
+    }
+
+    fn mergetool(&self, handle: &RepoHandle, path: &GitPath, cancel: &Cancel) -> Result<(), GitError> {
+        crate::advanced::mergetool(handle, path, cancel)
+    }
+
+    fn stash_push(
+        &self,
+        handle: &RepoHandle,
+        message: Option<&str>,
+        paths: &[GitPath],
+        include_untracked: bool,
+    ) -> Result<(), GitError> {
+        crate::advanced::stash_push(handle, message, paths, include_untracked)
+    }
+
+    fn stash_apply(&self, handle: &RepoHandle, index: usize, pop: bool) -> Result<Integration, GitError> {
+        crate::advanced::stash_apply(handle, index, pop, || self.status(handle))
+    }
+
+    fn stash_drop(&self, handle: &RepoHandle, index: usize) -> Result<(), GitError> {
+        crate::advanced::stash_drop(handle, index)
+    }
+
+    fn commits_since(
+        &self,
+        handle: &RepoHandle,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<CommitSummary>, GitError> {
+        log::commits_since(&Self::repo(handle)?, since, limit)
+    }
+
+    fn grep_log(
+        &self,
+        handle: &RepoHandle,
+        text: &str,
+        limit: usize,
+    ) -> Result<Vec<CommitSummary>, GitError> {
+        crate::advanced::grep_log(handle, text, limit)
+    }
+
+    fn file_history(
+        &self,
+        handle: &RepoHandle,
+        path: &GitPath,
+        limit: usize,
+    ) -> Result<Vec<FileCommit>, GitError> {
+        crate::advanced::file_history(handle, path, limit)
+    }
+
+    fn blame(
+        &self,
+        handle: &RepoHandle,
+        path: &GitPath,
+        at: Option<&Oid>,
+        cancel: &Cancel,
+    ) -> Result<Vec<BlameLine>, GitError> {
+        crate::advanced::blame(handle, path, at, cancel)
     }
 
     fn branch_names(&self, handle: &RepoHandle) -> Result<crate::BranchNames, GitError> {

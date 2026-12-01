@@ -2,6 +2,38 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M5 — 2026-12-01
+
+Esito: **81 test** (11 nuovi), tutti verdi; clippy (tutte le feature), fmt e cargo-deny puliti.
+
+### Aggiunti
+
+| Area | Verifiche | Perché |
+|---|---|---|
+| Merge, rebase, cherry-pick, revert (`harmonia-git/tests/advanced.rs`) | esito pulito e con conflitti; continua dopo la risoluzione, annulla (stato ripristinato), salta; rebase che scarta un commit già applicato; revert senza editor | Operazioni che riscrivono la storia: un esito sbagliato perde lavoro |
+| Stash | parziale per percorso, con i non tracciati, applica / pop / elimina; un pop con conflitti **non** elimina lo stash | Rischio di perdita dati |
+| History del file e blame | `--follow` attraverso un rename; blame riga per riga con commit, autore e testo | Parsing di formati git |
+| Conflitti (`harmonia-core::conflict`) | lettura dei blocchi (anche diff3 con base), CRLF preservato, marcatori malformati rifiutati, risoluzione per blocco in tutte le combinazioni | Il file risolto viene scritto su disco |
+| Ricerca e timeline (`harmonia-workspace/tests/search.rs`) | indice senza doppioni tra branch; ricerca senza maiuscole su oggetto e autore, testo non ASCII, prefisso di SHA, limite, ordine dal più recente su più repo; il corpo lo trova solo `git log --grep`; timeline dalla data di inizio, repo vuoto, cartella mancante saltata | Funzione nuova, con un indice proprio |
+
+### Misurato (rust-lang/rust, 355k commit)
+
+- Indice: costruzione 2,2 s, ~38 MB; ricerca 29–49 ms (non ASCII la più lenta). Workspace di prova (46 repo): 345 ms.
+- `git log --all --grep` senza indice: 2,2–3 s per ricerca, usato solo per il corpo dei messaggi e su richiesta.
+
+### Verificato a schermo (cattura della sola finestra, senza input simulato)
+
+- Banner di merge in corso, blocchi di conflitto con le scelte, commit bloccato finché restano conflitti.
+- Scheda Ricerca (risultati da più repo, stato dell'indice) e scheda Timeline (56 commit da 46 repo).
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| Merge tool esterno | Dipende dalla configurazione dell'utente; il comando è `git mergetool --no-prompt`, il resto è git |
+| UI (pannello conflitti, finestra stash, viste file, ricerca) | La logica sta nel core e nel backend, testati; la UI è verificata a schermo |
+| Riindicizzazione al cambio dei ref | Collegamento watcher → `invalidate`; da verificare a mano dopo un fetch. Candidata a test se la logica cresce |
+
 ## Audit M4 — 2026-12-01
 
 Esito: **70 test** (4 nuovi, con molte verifiche ciascuno), tutti verdi.

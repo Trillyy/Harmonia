@@ -33,6 +33,14 @@ struct PendingLoad {
     applied: Vec<bool>,
 }
 
+/// Schede della dashboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DashTab {
+    Repos,
+    Search,
+    Timeline,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SortKey {
     Name,
@@ -58,6 +66,8 @@ pub enum DashboardAction {
     OpenRepo(RepoEntry),
     /// Clonare i repo con URL che non sono sul disco.
     CloneMissing,
+    /// Aprire un commit (dalla ricerca o dalla timeline).
+    OpenCommit(RepoEntry, harmonia_core::Oid),
 }
 
 #[derive(Debug)]
@@ -78,6 +88,8 @@ pub struct DashboardView {
     load_started: Instant,
     /// Tempo per avere lo stato di tutti i repo (budget PLAN.md §4.5: 50 repo < 1 s).
     full_load: Option<Duration>,
+    tab: DashTab,
+    search: crate::search_view::SearchView,
 }
 
 impl DashboardView {
@@ -87,6 +99,7 @@ impl DashboardView {
         runner: Arc<JobRunner>,
         ctx: &egui::Context,
     ) -> Self {
+        let search = crate::search_view::SearchView::new(Arc::clone(&backend), Arc::clone(&runner));
         let mut view = Self {
             workspace: ws.id.clone(),
             backend,
@@ -101,6 +114,8 @@ impl DashboardView {
             watches: HashMap::new(),
             load_started: Instant::now(),
             full_load: None,
+            tab: DashTab::Repos,
+            search,
         };
         view.sync(ws, ctx);
         view
@@ -108,6 +123,7 @@ impl DashboardView {
 
     /// Allinea le righe ai repo del workspace (aggiunte/rimozioni), caricando lo stato di quelli nuovi.
     pub fn sync(&mut self, ws: &Workspace, ctx: &egui::Context) {
+        self.search.set_entries(ws.repos.clone(), ctx);
         self.rows.retain(|r| ws.contains(&r.entry.path));
         self.watches.retain(|p, _| ws.contains(p));
         let new: Vec<RepoEntry> = ws
@@ -175,6 +191,16 @@ impl DashboardView {
     }
 
     /// Repo su cui agiscono le operazioni di massa con una descrizione dell'ambito.
+    /// Apre la scheda indicata all'avvio (sviluppo e verifiche).
+    pub fn start_view(&mut self, view: &str) {
+        if let Some(text) = view.strip_prefix("search:") {
+            self.tab = DashTab::Search;
+            self.search.set_query(text);
+        } else if view == "timeline" {
+            self.tab = DashTab::Timeline;
+        }
+    }
+
     /// Stato letto di un repo (per le anteprime delle operazioni di massa).
     pub fn snapshot_of(&self, path: &Path) -> Option<&RepoSnapshot> {
         self.rows
@@ -305,15 +331,20 @@ impl DashboardView {
             None => true,
         });
         self.watches.extend(started);
-        let changed: Vec<PathBuf> = self
+        let changed: Vec<(PathBuf, u8)> = self
             .watches
             .iter()
-            .filter(|(_, w)| w.take() != 0)
-            .map(|(p, _)| p.clone())
+            .map(|(p, w)| (p.clone(), w.take()))
+            .filter(|(_, flags)| *flags != 0)
             .collect();
-        for path in changed {
+        for (path, flags) in changed {
             self.refresh_repo(&path, ctx);
+            // Ref cambiati (commit, fetch, branch): l'indice di ricerca di quel repo va ricostruito.
+            if flags & crate::repo_watch::FULL != 0 {
+                self.search.invalidate(&path, ctx);
+            }
         }
+        self.search.poll(ctx);
     }
 
     /// Riepilogo per la status bar.
@@ -405,7 +436,27 @@ impl DashboardView {
             ui.heading(RichText::new(ws_name).color(theme.ui.text_strong));
             ui.label(RichText::new(self.summary()).color(muted).small());
         });
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, DashTab::Repos, "Repo");
+            ui.selectable_value(&mut self.tab, DashTab::Search, "Ricerca");
+            ui.selectable_value(&mut self.tab, DashTab::Timeline, "Timeline");
+        });
         ui.add_space(4.0);
+        match self.tab {
+            DashTab::Repos => {}
+            DashTab::Search => {
+                return self
+                    .search
+                    .show_search(ui, theme)
+                    .map(|(e, id)| DashboardAction::OpenCommit(e, id));
+            }
+            DashTab::Timeline => {
+                return self
+                    .search
+                    .show_timeline(ui, theme)
+                    .map(|(e, id)| DashboardAction::OpenCommit(e, id));
+            }
+        }
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter.text)

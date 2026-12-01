@@ -4,6 +4,7 @@
 //! Il trait è **sincrono**: concorrenza, code e annullamento dei job stanno sopra (JobRunner, M2). Le
 //! operazioni lunghe ricevono un [`Cancel`] e consegnano i risultati a blocchi.
 
+mod advanced;
 mod cli;
 mod gix_backend;
 pub mod history;
@@ -16,8 +17,8 @@ use harmonia_core::diff::{CommitDetail, FileChange, FileDiff};
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
-    Cancel, CommitOptions, CommitSummary, FetchSummary, GitPath, Head, PatchTarget, Progress, PullMode,
-    PushOptions, Refs, RepoHandle, RepoStatus,
+    BlameLine, Cancel, CommitOptions, CommitSummary, FetchSummary, FileCommit, GitPath, Head, InProgress,
+    Integration, PatchTarget, Progress, PullMode, PushOptions, Refs, RepoHandle, RepoStatus, Sequence,
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
@@ -165,6 +166,68 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// Crea un tag su HEAD: annotato se c'è un messaggio, leggero altrimenti.
     fn create_tag(&self, repo: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError>;
+
+    // --- Integrazione di commit e conflitti ---
+
+    /// `git merge <target>` nel branch corrente; `no_ff` forza un commit di merge.
+    fn merge(&self, repo: &RepoHandle, target: &str, no_ff: bool) -> Result<Integration, GitError>;
+    /// **Riscrive la storia**: riapplica i commit del branch corrente sopra `onto`.
+    fn rebase(&self, repo: &RepoHandle, onto: &str) -> Result<Integration, GitError>;
+    fn cherry_pick(&self, repo: &RepoHandle, commit: &Oid) -> Result<Integration, GitError>;
+    /// Crea un commit che annulla le modifiche di `commit`.
+    fn revert(&self, repo: &RepoHandle, commit: &Oid) -> Result<Integration, GitError>;
+    /// Continua, annulla o salta l'operazione in corso.
+    fn sequence(&self, repo: &RepoHandle, op: InProgress, action: Sequence) -> Result<Integration, GitError>;
+    /// Risolve i conflitti prendendo la versione nostra (`ours`) o loro, e segna i file come risolti.
+    fn take_side(&self, repo: &RepoHandle, paths: &[GitPath], ours: bool) -> Result<(), GitError>;
+    /// Apre il merge tool configurato in git sul file e aspetta che venga chiuso.
+    fn mergetool(&self, repo: &RepoHandle, path: &GitPath, cancel: &Cancel) -> Result<(), GitError>;
+
+    // --- Stash ---
+
+    /// Mette da parte le modifiche (solo `paths` se non vuoto; con `include_untracked` anche i file nuovi).
+    fn stash_push(
+        &self,
+        repo: &RepoHandle,
+        message: Option<&str>,
+        paths: &[GitPath],
+        include_untracked: bool,
+    ) -> Result<(), GitError>;
+    /// Riapplica `stash@{index}`; con `pop` lo elimina se l'applicazione riesce senza conflitti.
+    fn stash_apply(&self, repo: &RepoHandle, index: usize, pop: bool) -> Result<Integration, GitError>;
+    /// **Distruttivo**: elimina `stash@{index}`.
+    fn stash_drop(&self, repo: &RepoHandle, index: usize) -> Result<(), GitError>;
+
+    // --- Ricerca e timeline ---
+
+    /// Commit con data dal momento `since` (secondi Unix) in poi, di tutti i ref, dal più recente.
+    fn commits_since(
+        &self,
+        repo: &RepoHandle,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<CommitSummary>, GitError>;
+
+    /// Commit il cui messaggio **completo** (anche il corpo) contiene `text`, senza distinzione di maiuscole.
+    fn grep_log(&self, repo: &RepoHandle, text: &str, limit: usize) -> Result<Vec<CommitSummary>, GitError>;
+
+    // --- File ---
+
+    /// Commit che hanno toccato il file (seguendo i rename), al massimo `limit`.
+    fn file_history(
+        &self,
+        repo: &RepoHandle,
+        path: &GitPath,
+        limit: usize,
+    ) -> Result<Vec<FileCommit>, GitError>;
+    /// Blame del file in HEAD (o in `at`).
+    fn blame(
+        &self,
+        repo: &RepoHandle,
+        path: &GitPath,
+        at: Option<&Oid>,
+        cancel: &Cancel,
+    ) -> Result<Vec<BlameLine>, GitError>;
 
     // --- Rete ---
 

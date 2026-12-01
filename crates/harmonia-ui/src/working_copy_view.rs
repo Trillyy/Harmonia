@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, RichText, Sense, Stroke, vec2};
+use harmonia_core::conflict::{Choice, Segment, conflict_count, parse as parse_conflicts};
 use harmonia_core::diff::{DiffContent, DiffRow, LineKind};
 use harmonia_core::patch::{Direction, FilePatch, HunkSelection};
 use harmonia_core::repo::{
@@ -25,13 +26,23 @@ struct Selected {
     path: GitPath,
     staged: bool,
     untracked: bool,
+    /// In conflitto: invece del diff si mostra la vista di risoluzione.
+    conflicted: bool,
+}
+
+/// File in conflitto aperto nella vista di risoluzione.
+#[derive(Debug)]
+struct ConflictState {
+    /// Blocchi letti dal file, o il motivo per cui non è stato possibile (binario, marcatori non validi).
+    segments: Result<Vec<Segment>, String>,
+    choices: Vec<Option<Choice>>,
 }
 
 /// Scrittura in corso o appena terminata.
 #[derive(Debug)]
 struct WriteJob {
     label: String,
-    slot: Arc<Mutex<Option<Result<(), String>>>>,
+    slot: Arc<Mutex<Option<Result<String, String>>>>,
     /// Dopo il successo va ricaricata anche la history (nuovi commit, branch).
     refs_changed: bool,
 }
@@ -65,6 +76,10 @@ pub struct WorkingCopyView {
     selected: Option<Selected>,
     patch: Option<Result<Arc<FilePatch>, String>>,
     patch_task: Option<(Selected, Task<Result<FilePatch, String>>)>,
+    conflict: Option<ConflictState>,
+    conflict_task: Option<(Selected, Task<Result<String, String>>)>,
+    /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
+    pub file_request: Option<(GitPath, crate::file_view::FileTab)>,
     /// Righe scelte: (blocco, riga) in `FilePatch::hunks`.
     lines: BTreeSet<(usize, usize)>,
     anchor: Option<(usize, usize)>,
@@ -87,6 +102,9 @@ impl WorkingCopyView {
             selected: None,
             patch: None,
             patch_task: None,
+            conflict: None,
+            conflict_task: None,
+            file_request: None,
             lines: BTreeSet::new(),
             anchor: None,
             subject: String::new(),
@@ -113,6 +131,26 @@ impl WorkingCopyView {
     }
 
     fn select(&mut self, sel: Selected, ctx: &egui::Context) {
+        if sel.conflicted {
+            // Il file con i marcatori si legge in background (nessuna I/O sul thread UI).
+            let full = self
+                .repo
+                .work_dir
+                .clone()
+                .unwrap_or_default()
+                .join(sel.path.display().as_ref());
+            let task = Task::spawn("conflict-read", ctx, move || {
+                let bytes = std::fs::read(&full).map_err(|e| e.to_string())?;
+                String::from_utf8(bytes).map_err(|_| "file binario o non UTF-8".to_owned())
+            });
+            if self.selected.as_ref() != Some(&sel) {
+                self.conflict = None;
+            }
+            self.selected = Some(sel.clone());
+            self.patch = None;
+            self.conflict_task = Some((sel, task));
+            return;
+        }
         let (backend, repo, s) = (Arc::clone(&self.backend), self.repo.clone(), sel.clone());
         let task = Task::spawn("working-patch", ctx, move || {
             backend
@@ -134,14 +172,19 @@ impl WorkingCopyView {
         // Il file potrebbe essere passato all'altro lato o sparito.
         let file = status.files.iter().find(|f| f.path == sel.path);
         let still_there = file.is_some_and(|f| {
-            if sel.staged {
+            if sel.conflicted {
+                f.conflicted
+            } else if sel.staged {
                 f.staged.is_some()
             } else {
                 f.unstaged.is_some()
             }
         });
         if still_there {
-            self.select(sel, ctx);
+            // Un conflitto già aperto non va riletto: si perderebbero le scelte fatte.
+            if !(sel.conflicted && self.conflict.is_some()) {
+                self.select(sel, ctx);
+            }
         } else if let Some(f) = file {
             let staged = f.staged.is_some();
             let untracked = matches!(f.unstaged, Some(Change::Untracked));
@@ -150,6 +193,7 @@ impl WorkingCopyView {
                     path: sel.path,
                     staged,
                     untracked,
+                    conflicted: f.conflicted,
                 },
                 ctx,
             );
@@ -167,6 +211,19 @@ impl WorkingCopyView {
         refs_changed: bool,
         ctx: &egui::Context,
         work: impl FnOnce(&dyn GitBackend, &RepoHandle) -> Result<(), GitError> + Send + 'static,
+    ) {
+        self.submit_msg(label, refs_changed, ctx, move |b, r| {
+            work(b, r).map(|()| "fatto".to_owned())
+        });
+    }
+
+    /// Come [`Self::submit`], con un messaggio di esito scelto dall'operazione (es. "conflitti da risolvere").
+    pub fn submit_msg(
+        &mut self,
+        label: impl Into<String>,
+        refs_changed: bool,
+        ctx: &egui::Context,
+        work: impl FnOnce(&dyn GitBackend, &RepoHandle) -> Result<String, GitError> + Send + 'static,
     ) {
         let slot = Arc::new(Mutex::new(None));
         let (backend, repo, out, ctx) = (
@@ -209,6 +266,19 @@ impl WorkingCopyView {
             }
             self.patch_task = None;
         }
+        if let Some((sel, task)) = &self.conflict_task
+            && let Some(result) = task.take()
+        {
+            if Some(sel) == self.selected.as_ref() {
+                let segments = result.and_then(|text| parse_conflicts(&text).map_err(|e| e.to_string()));
+                let n = segments.as_ref().map_or(0, |s| conflict_count(s));
+                self.conflict = Some(ConflictState {
+                    segments,
+                    choices: vec![None; n],
+                });
+            }
+            self.conflict_task = None;
+        }
         if let Some(result) = self.amend_task.as_ref().and_then(Task::take) {
             self.amend_task = None;
             match result {
@@ -231,9 +301,9 @@ impl WorkingCopyView {
         if let (Some(result), Some(job)) = (finished, self.job.take()) {
             after.refresh_status = true;
             match result {
-                Ok(()) => {
+                Ok(text) => {
                     after.reload_history = job.refs_changed;
-                    self.message = Some((format!("{}: fatto", job.label), false));
+                    self.message = Some((format!("{}: {text}", job.label), false));
                 }
                 Err(e) => self.message = Some((format!("{}: {e}", job.label), true)),
             }
@@ -254,12 +324,13 @@ impl WorkingCopyView {
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, status: &RepoStatus) {
         let ctx = ui.ctx().clone();
-        // Aprendo la working copy si mostra subito il primo file (prima quelli non in stage).
+        // Aprendo la working copy si mostra subito un file: prima i conflitti, poi le modifiche non in stage, poi le altre.
         if self.selected.is_none() {
             let first = status
                 .files
                 .iter()
-                .find(|f| f.unstaged.is_some())
+                .find(|f| f.conflicted)
+                .or_else(|| status.files.iter().find(|f| f.unstaged.is_some()))
                 .map(|f| (f, false));
             let first = first.or_else(|| {
                 status
@@ -275,6 +346,7 @@ impl WorkingCopyView {
                         path: f.path.clone(),
                         staged,
                         untracked,
+                        conflicted: !staged && f.conflicted,
                     },
                     &ctx,
                 );
@@ -390,6 +462,7 @@ impl WorkingCopyView {
                         path,
                         staged,
                         untracked,
+                        conflicted: !staged && f.conflicted,
                     },
                     ctx,
                 );
@@ -397,6 +470,8 @@ impl WorkingCopyView {
             RowAction::Stage => self.submit("Stage", false, ctx, move |b, r| b.stage(r, &[path])),
             RowAction::Unstage => self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &[path])),
             RowAction::Discard => self.confirm = Some(discard_files(std::iter::once(f))),
+            RowAction::History => self.file_request = Some((path, crate::file_view::FileTab::History)),
+            RowAction::Blame => self.file_request = Some((path, crate::file_view::FileTab::Blame)),
         }
     }
 
@@ -474,14 +549,23 @@ impl WorkingCopyView {
             if response.clicked() {
                 action = Some(RowAction::Select { staged });
             }
-            if !staged {
-                response.context_menu(|ui| {
+            response.context_menu(|ui| {
+                if ui.button("History del file").clicked() {
+                    action = Some(RowAction::History);
+                    ui.close();
+                }
+                if ui.button("Blame").clicked() {
+                    action = Some(RowAction::Blame);
+                    ui.close();
+                }
+                if !staged {
+                    ui.separator();
                     if ui.button("Scarta modifiche…").clicked() {
                         action = Some(RowAction::Discard);
                         ui.close();
                     }
-                });
-            }
+                }
+            });
         });
         action
     }
@@ -576,6 +660,10 @@ impl WorkingCopyView {
             ui.label(RichText::new("Seleziona un file per vederne le modifiche").color(muted));
             return;
         };
+        if sel.conflicted {
+            self.conflict_panel(ui, theme, &sel, ctx);
+            return;
+        }
         let patch = match &self.patch {
             None => {
                 ui.label(RichText::new("Calcolo del diff…").color(muted));
@@ -968,6 +1056,8 @@ enum RowAction {
     Stage,
     Unstage,
     Discard,
+    History,
+    Blame,
 }
 
 /// Separa i file da riportare allo stato dell'index da quelli non tracciati da cancellare.
@@ -992,4 +1082,239 @@ fn list(ui: &mut egui::Ui, paths: &[GitPath]) {
                 ui.label(RichText::new(p.display()).monospace());
             }
         });
+}
+
+/// Risoluzione dei conflitti di un file.
+impl WorkingCopyView {
+    fn conflict_panel(&mut self, ui: &mut egui::Ui, theme: &Theme, sel: &Selected, ctx: &egui::Context) {
+        let muted = theme.ui.text_muted;
+        let busy = self.is_busy();
+        let path = sel.path.clone();
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new(path.display()).strong().color(theme.ui.text_strong));
+            ui.label(RichText::new("in conflitto").small().color(theme.status.conflict));
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            if ui
+                .add_enabled(!busy, egui::Button::new("Tutto nostro"))
+                .on_hover_text("Versione del branch corrente (ours)")
+                .clicked()
+            {
+                let p = path.clone();
+                self.submit("Usa la versione nostra", false, ctx, move |b, r| {
+                    b.take_side(r, &[p], true)
+                });
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Tutto loro"))
+                .on_hover_text("Versione che si sta integrando (theirs)")
+                .clicked()
+            {
+                let p = path.clone();
+                self.submit("Usa la versione loro", false, ctx, move |b, r| {
+                    b.take_side(r, &[p], false)
+                });
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Apri merge tool"))
+                .on_hover_text("Il tool configurato in git (merge.tool); Harmonia aspetta che venga chiuso")
+                .clicked()
+            {
+                let p = path.clone();
+                self.submit("Merge tool", false, ctx, move |b, r| {
+                    b.mergetool(r, &p, &harmonia_core::repo::Cancel::default())
+                });
+            }
+            if ui
+                .add_enabled(!busy, egui::Button::new("Segna come risolto"))
+                .on_hover_text("Dopo aver modificato il file a mano: controlla che non restino marcatori")
+                .clicked()
+            {
+                let (p, full) = (path.clone(), self.full_path(&path));
+                self.submit("Segna come risolto", false, ctx, move |b, r| {
+                    let text = std::fs::read_to_string(&full).unwrap_or_default();
+                    if harmonia_core::conflict::has_markers(&text) {
+                        return Err(GitError::Command(
+                            "il file contiene ancora marcatori di conflitto".into(),
+                        ));
+                    }
+                    b.stage(r, &[p])
+                });
+            }
+        });
+        ui.separator();
+
+        let Some(state) = &mut self.conflict else {
+            ui.label(RichText::new("Lettura del file…").color(muted));
+            return;
+        };
+        let segments = match &state.segments {
+            Ok(s) => s.clone(),
+            Err(e) => {
+                ui.label(
+                    RichText::new(format!("Risoluzione per blocchi non disponibile: {e}"))
+                        .color(theme.ui.warning),
+                );
+                ui.label(RichText::new("Usa i pulsanti sopra o il merge tool.").color(muted));
+                return;
+            }
+        };
+        let total = state.choices.len();
+        let chosen = state.choices.iter().filter(|c| c.is_some()).count();
+        let mut save = false;
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(format!(
+                "{chosen} di {} risolti",
+                crate::dashboard_view::plural(total, "blocco", "blocchi")
+            ));
+            if ui
+                .add_enabled(
+                    !busy && chosen == total && total > 0,
+                    egui::Button::new("Salva e segna come risolto"),
+                )
+                .clicked()
+            {
+                save = true;
+            }
+        });
+        let font = FontId::monospace(theme.typography.size);
+        let mut block = 0;
+        egui::ScrollArea::vertical()
+            .id_salt("conflict")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for segment in &segments {
+                    match segment {
+                        Segment::Common(text) => common_text(ui, theme, text, &font),
+                        Segment::Conflict(c) => {
+                            let i = block;
+                            block += 1;
+                            let choice = &mut state.choices[i];
+                            let border = if choice.is_some() {
+                                theme.status.ok
+                            } else {
+                                theme.status.conflict
+                            };
+                            egui::Frame::new()
+                                .stroke(Stroke::new(1.0, border))
+                                .corner_radius(4)
+                                .inner_margin(egui::Margin::same(6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(format!("Conflitto {}", i + 1)).strong());
+                                        ui.selectable_value(choice, Some(Choice::Ours), "Nostra");
+                                        ui.selectable_value(choice, Some(Choice::Theirs), "Loro");
+                                        ui.selectable_value(
+                                            choice,
+                                            Some(Choice::OursThenTheirs),
+                                            "Nostra + loro",
+                                        );
+                                        ui.selectable_value(
+                                            choice,
+                                            Some(Choice::TheirsThenOurs),
+                                            "Loro + nostra",
+                                        );
+                                    });
+                                    let ours_active = matches!(
+                                        choice,
+                                        Some(Choice::Ours | Choice::OursThenTheirs | Choice::TheirsThenOurs)
+                                    );
+                                    let theirs_active = matches!(
+                                        choice,
+                                        Some(
+                                            Choice::Theirs | Choice::OursThenTheirs | Choice::TheirsThenOurs
+                                        )
+                                    );
+                                    conflict_side(
+                                        ui,
+                                        theme,
+                                        &font,
+                                        &format!("nostra ({})", c.ours_label),
+                                        &c.ours,
+                                        ours_active,
+                                        theme.refs.local_branch,
+                                    );
+                                    if let Some(base) = &c.base {
+                                        conflict_side(ui, theme, &font, "base comune", base, false, muted);
+                                    }
+                                    conflict_side(
+                                        ui,
+                                        theme,
+                                        &font,
+                                        &format!("loro ({})", c.theirs_label),
+                                        &c.theirs,
+                                        theirs_active,
+                                        theme.refs.remote_branch,
+                                    );
+                                });
+                        }
+                    }
+                }
+            });
+        if save && let Some(text) = harmonia_core::conflict::resolve(&segments, &state.choices) {
+            let (p, full) = (path.clone(), self.full_path(&path));
+            self.submit("Risolto", false, ctx, move |b, r| {
+                std::fs::write(&full, text).map_err(|e| GitError::Command(e.to_string()))?;
+                b.stage(r, &[p])
+            });
+            self.conflict = None;
+        }
+    }
+
+    fn full_path(&self, path: &GitPath) -> std::path::PathBuf {
+        self.repo
+            .work_dir
+            .clone()
+            .unwrap_or_default()
+            .join(path.display().as_ref())
+    }
+}
+
+/// Una delle versioni di un blocco in conflitto; evidenziata se entra nel risultato.
+fn conflict_side(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    font: &FontId,
+    label: &str,
+    text: &str,
+    active: bool,
+    color: Color32,
+) {
+    ui.label(RichText::new(label).small().color(color));
+    let fill = if active {
+        theme.ui.selection_bg
+    } else {
+        theme.ui.code_bg
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .inner_margin(egui::Margin::same(4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let shown = text.trim_end_matches(['\n', '\r']);
+            let shown = if shown.is_empty() { "(vuoto)" } else { shown };
+            ui.label(RichText::new(shown).font(font.clone()).color(theme.ui.text));
+        });
+}
+
+/// Testo comune tra i conflitti: le parti lunghe sono accorciate (prime e ultime righe).
+fn common_text(ui: &mut egui::Ui, theme: &Theme, text: &str, font: &FontId) {
+    const KEEP: usize = 3;
+    let lines: Vec<&str> = text.lines().collect();
+    let shown = if lines.len() > KEEP * 2 + 1 {
+        let hidden = lines.len() - KEEP * 2;
+        format!(
+            "{}\n… {hidden} righe senza conflitti …\n{}",
+            lines[..KEEP].join("\n"),
+            lines[lines.len() - KEEP..].join("\n")
+        )
+    } else {
+        lines.join("\n")
+    };
+    if !shown.is_empty() {
+        ui.label(RichText::new(shown).font(font.clone()).color(theme.ui.text_muted));
+    }
 }
