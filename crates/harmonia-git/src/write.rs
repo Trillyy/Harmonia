@@ -43,6 +43,7 @@ pub(crate) fn working_patch(
     path: &GitPath,
     staged: bool,
     untracked: bool,
+    options: &harmonia_core::diff::DiffOptions,
 ) -> Result<FilePatch, GitError> {
     let dir = work_dir(repo)?;
     if untracked {
@@ -70,6 +71,7 @@ pub(crate) fn working_patch(
         return Ok(new_file_patch(path, &data));
     }
     let spec = literal(path);
+    let context = format!("-U{}", options.context.clamp(1, 10));
     let mut args = vec![
         "-c",
         "core.quotepath=false",
@@ -78,12 +80,15 @@ pub(crate) fn working_patch(
         "--no-ext-diff",
         "--no-textconv",
         "--no-renames",
-        "-U3",
+        context.as_str(),
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ];
     if staged {
         args.push("--cached");
+    }
+    if options.ignore_whitespace {
+        args.push("--ignore-all-space");
     }
     args.extend(["--", spec.as_str()]);
     let out = run_local(dir, &args, None)?;
@@ -169,6 +174,83 @@ pub(crate) fn rename_branch(repo: &RepoHandle, old: &str, new: &str) -> Result<(
 pub(crate) fn delete_branch(repo: &RepoHandle, name: &str, force: bool) -> Result<(), GitError> {
     let flag = if force { "-D" } else { "-d" };
     run_local(&repo_dir(repo), &["branch", flag, name], None).map(|_| ())
+}
+
+pub(crate) fn checkout_remote_branch(repo: &RepoHandle, remote_branch: &str) -> Result<(), GitError> {
+    run_local(&repo_dir(repo), &["switch", "--track", remote_branch], None).map(|_| ())
+}
+
+pub(crate) fn add_remote(repo: &RepoHandle, name: &str, url: &str) -> Result<(), GitError> {
+    run_local(&repo_dir(repo), &["remote", "add", "--", name, url], None).map(|_| ())
+}
+
+pub(crate) fn rename_remote(repo: &RepoHandle, old: &str, new: &str) -> Result<(), GitError> {
+    run_local(&repo_dir(repo), &["remote", "rename", "--", old, new], None).map(|_| ())
+}
+
+pub(crate) fn set_remote_url(repo: &RepoHandle, name: &str, url: &str, push: bool) -> Result<(), GitError> {
+    let mut args = vec!["remote", "set-url"];
+    if push {
+        args.push("--push");
+    }
+    args.extend(["--", name, url]);
+    run_local(&repo_dir(repo), &args, None).map(|_| ())
+}
+
+pub(crate) fn remove_remote(repo: &RepoHandle, name: &str) -> Result<(), GitError> {
+    run_local(&repo_dir(repo), &["remote", "remove", "--", name], None).map(|_| ())
+}
+
+/// Cartella da cui lanciare `git config`: il repository per l'ambito locale; per quello globale basta una
+/// cartella qualsiasi.
+fn config_dir(repo: Option<&RepoHandle>, scope: crate::ConfigScope) -> Result<std::path::PathBuf, GitError> {
+    match (scope, repo) {
+        (_, Some(r)) => Ok(repo_dir(r)),
+        (crate::ConfigScope::Global, None) => Ok(std::env::temp_dir()),
+        (crate::ConfigScope::Local, None) => Err(GitError::Command(
+            harmonia_i18n::tr().err_config_needs_repo().into(),
+        )),
+    }
+}
+
+fn scope_flag(scope: crate::ConfigScope) -> &'static str {
+    match scope {
+        crate::ConfigScope::Global => "--global",
+        crate::ConfigScope::Local => "--local",
+    }
+}
+
+pub(crate) fn config_get(
+    repo: Option<&RepoHandle>,
+    scope: crate::ConfigScope,
+    key: &str,
+) -> Result<Option<String>, GitError> {
+    // `--default ""`: una chiave assente dà una riga vuota invece del codice d'uscita 1.
+    let out = run_local(
+        &config_dir(repo, scope)?,
+        &["config", scope_flag(scope), "--default", "", "--get", key],
+        None,
+    )?;
+    let value = String::from_utf8_lossy(&out)
+        .trim_end_matches(['\r', '\n'])
+        .to_owned();
+    Ok((!value.is_empty()).then_some(value))
+}
+
+pub(crate) fn config_set(
+    repo: Option<&RepoHandle>,
+    scope: crate::ConfigScope,
+    key: &str,
+    value: &str,
+) -> Result<(), GitError> {
+    let dir = config_dir(repo, scope)?;
+    if value.is_empty() {
+        if config_get(repo, scope, key)?.is_none() {
+            return Ok(());
+        }
+        return run_local(&dir, &["config", scope_flag(scope), "--unset-all", key], None).map(|_| ());
+    }
+    run_local(&dir, &["config", scope_flag(scope), key, value], None).map(|_| ())
 }
 
 fn repo_dir(repo: &RepoHandle) -> std::path::PathBuf {

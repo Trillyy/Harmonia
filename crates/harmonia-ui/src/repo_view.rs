@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use egui::Stroke;
 use egui::{CollapsingHeader, RichText};
 use harmonia_core::repo::{
-    Change, Divergence, FileStatus, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus,
-    Sequence,
+    Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus, Sequence,
 };
 use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
@@ -57,6 +56,37 @@ enum BranchDialog {
         name: String,
         force: bool,
     },
+    Tag {
+        name: String,
+        message: String,
+        push: bool,
+    },
+}
+
+/// Finestre per le operazioni sui remote.
+#[derive(Debug, Clone)]
+enum RemoteDialog {
+    Add {
+        name: String,
+        url: String,
+        fetch: bool,
+    },
+    Rename {
+        old: String,
+        new: String,
+    },
+    SetUrl {
+        name: String,
+        url: String,
+        /// URL di push separato; vuoto = uguale a quello di fetch.
+        push_url: String,
+        had_push_url: bool,
+    },
+}
+
+/// Nome di remote accettabile: le regole dei branch, senza `/` (git li accetta, ma confondono `remote/branch`).
+fn valid_remote_name(name: &str) -> bool {
+    valid_branch_name(name) && !name.contains('/')
 }
 
 /// Dati per la finestra di push.
@@ -68,6 +98,8 @@ pub struct PushInfo {
     pub behind: u32,
     /// Remote su cui impostare l'upstream se manca (`origin` se esiste, altrimenti il primo).
     pub remote: Option<String>,
+    /// Tutti i remote configurati, per sceglierne un altro.
+    pub remotes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -78,6 +110,7 @@ struct OpenRepo {
     working: WorkingCopyView,
     mode: Mode,
     branch_dialog: Option<BranchDialog>,
+    remote_dialog: Option<RemoteDialog>,
     confirm: Option<RepoConfirm>,
     stash_dialog: Option<StashDialog>,
     /// Stash mostrato nel pannello di dettaglio.
@@ -172,6 +205,7 @@ impl RepoView {
                         working,
                         mode: start_mode(),
                         branch_dialog: None,
+                        remote_dialog: None,
                         confirm: None,
                         stash_dialog: None,
                         stash_shown: None,
@@ -234,6 +268,7 @@ impl RepoView {
                 if let Some(file) = &mut open.file {
                     file.poll(ctx);
                 }
+                open.working.check_options(ctx);
                 let after = open.working.poll();
                 if after.reload_history {
                     open.history = HistoryView::open(Arc::clone(&self.backend), open.handle.clone(), ctx);
@@ -297,6 +332,7 @@ impl RepoView {
             ahead: d.ahead,
             behind: d.behind,
             remote,
+            remotes: info.refs.remotes.iter().map(|r| r.name.clone()).collect(),
         })
     }
 
@@ -328,11 +364,15 @@ impl RepoView {
                 let changes = open.info.as_ref().map_or(0, |i| i.status.files.len());
                 let mut close_file = false;
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut open.mode, Mode::History, "History");
+                    ui.selectable_value(
+                        &mut open.mode,
+                        Mode::History,
+                        crate::icons::label(crate::icons::Icon::History, "History"),
+                    );
                     ui.selectable_value(
                         &mut open.mode,
                         Mode::WorkingCopy,
-                        format!("Working copy  {changes}"),
+                        crate::icons::label(crate::icons::Icon::Changes, &format!("Working copy  {changes}")),
                     );
                     if let Some(file) = &open.file {
                         ui.selectable_value(&mut open.mode, Mode::File, format!("File: {}", file.title()));
@@ -460,30 +500,9 @@ impl RepoView {
         // Azioni raccolte durante il disegno e applicate dopo: lo stato letto non può essere modificato mentre lo si mostra.
         let mut history_action: Option<HistoryAction> = None;
         let mut stash_action: Option<(usize, StashAction)> = None;
+        let mut remote_dialog: Option<RemoteDialog> = None;
+        let mut remote_action: Option<RemoteAction> = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            let files = &info.status.files;
-            let wc = CollapsingHeader::new(section_title(
-                crate::icons::Icon::Changes,
-                "WORKING COPY",
-                files.len(),
-                theme,
-            ))
-            .id_salt("wc")
-            .default_open(true)
-            .show(ui, |ui| {
-                if files.is_empty() {
-                    ui.label(RichText::new(tr().repo_no_changes()).color(muted).small());
-                }
-                let mut open_wc = false;
-                for f in files {
-                    open_wc |= file_row(ui, f, theme);
-                }
-                open_wc
-            });
-            if wc.body_returned == Some(true) {
-                open.mode = Mode::WorkingCopy;
-            }
-
             let refs = &info.refs;
             let busy = open.working.is_busy();
             let mut dialog: Option<BranchDialog> = None;
@@ -599,35 +618,127 @@ impl RepoView {
                 open.working
                     .submit(label, true, ui.ctx(), move |b, r| b.checkout(r, &name));
             }
+
+            ui.horizontal(|ui| {
+                ui.label(section_title(
+                    crate::icons::Icon::Remote,
+                    "REMOTES",
+                    refs.remotes.len(),
+                    theme,
+                ));
+                if ui
+                    .add_enabled(!busy, egui::Button::new("+").small())
+                    .on_hover_text(tr().remote_add())
+                    .clicked()
+                {
+                    remote_dialog = Some(RemoteDialog::Add {
+                        name: if refs.remotes.is_empty() {
+                            "origin".into()
+                        } else {
+                            String::new()
+                        },
+                        url: String::new(),
+                        fetch: true,
+                    });
+                }
+            });
+            for remote in &refs.remotes {
+                let branches: Vec<_> = refs.remote.iter().filter(|b| b.remote == remote.name).collect();
+                let header =
+                    CollapsingHeader::new(RichText::new(&remote.name).color(theme.refs.remote_branch))
+                        .id_salt(("remote", &remote.name))
+                        .default_open(branches.len() <= 30)
+                        .show(ui, |ui| {
+                            for b in branches {
+                                let response = ui
+                                    .add(
+                                        egui::Label::new(RichText::new(&b.name).color(theme.ui.text))
+                                            .sense(egui::Sense::click()),
+                                    )
+                                    .on_hover_text(tr().remote_checkout());
+                                if response.double_clicked() && !busy {
+                                    remote_action = Some(RemoteAction::Checkout(b.full_name()));
+                                }
+                                response.context_menu(|ui| {
+                                    if ui
+                                        .add_enabled(!busy, egui::Button::new(tr().remote_checkout()))
+                                        .clicked()
+                                    {
+                                        remote_action = Some(RemoteAction::Checkout(b.full_name()));
+                                        ui.close();
+                                    }
+                                    if ui
+                                        .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
+                                        .clicked()
+                                    {
+                                        dialog = Some(BranchDialog::New {
+                                            name: b.name.clone(),
+                                            start: Some(b.full_name()),
+                                            checkout: true,
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui
+                                        .add_enabled(!busy, egui::Button::new(tr().repo_merge_into_current()))
+                                        .clicked()
+                                    {
+                                        history_action = Some(HistoryAction::Merge(b.full_name()));
+                                        ui.close();
+                                    }
+                                });
+                            }
+                        });
+                let mut response = header.header_response;
+                if let Some(url) = &remote.fetch_url {
+                    response = response.on_hover_text(url);
+                }
+                response.context_menu(|ui| {
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(tr().remote_fetch()))
+                        .clicked()
+                    {
+                        remote_action = Some(RemoteAction::Fetch(remote.name.clone()));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(tr().remote_edit_url()))
+                        .clicked()
+                    {
+                        let push = remote
+                            .push_url
+                            .clone()
+                            .filter(|p| Some(p) != remote.fetch_url.as_ref());
+                        remote_dialog = Some(RemoteDialog::SetUrl {
+                            name: remote.name.clone(),
+                            url: remote.fetch_url.clone().unwrap_or_default(),
+                            had_push_url: push.is_some(),
+                            push_url: push.unwrap_or_default(),
+                        });
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(tr().repo_rename()))
+                        .clicked()
+                    {
+                        remote_dialog = Some(RemoteDialog::Rename {
+                            old: remote.name.clone(),
+                            new: remote.name.clone(),
+                        });
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(tr().remote_remove()))
+                        .clicked()
+                    {
+                        remote_action = Some(RemoteAction::Remove(remote.name.clone()));
+                        ui.close();
+                    }
+                });
+            }
             if dialog.is_some() {
                 open.branch_dialog = dialog;
             }
-
-            CollapsingHeader::new(section_title(
-                crate::icons::Icon::Remote,
-                "REMOTES",
-                refs.remotes.len(),
-                theme,
-            ))
-            .id_salt("remotes")
-            .default_open(refs.remote.len() <= 30)
-            .show(ui, |ui| {
-                for remote in &refs.remotes {
-                    let branches: Vec<_> = refs.remote.iter().filter(|b| b.remote == remote.name).collect();
-                    let header =
-                        CollapsingHeader::new(RichText::new(&remote.name).color(theme.refs.remote_branch))
-                            .id_salt(("remote", &remote.name))
-                            .default_open(branches.len() <= 30)
-                            .show(ui, |ui| {
-                                for b in branches {
-                                    ui.label(RichText::new(&b.name).color(theme.ui.text));
-                                }
-                            });
-                    if let Some(url) = &remote.fetch_url {
-                        header.header_response.on_hover_text(url);
-                    }
-                }
-            });
 
             CollapsingHeader::new(section_title(
                 crate::icons::Icon::Tag,
@@ -704,6 +815,21 @@ impl RepoView {
                     }
                 });
         });
+        if remote_dialog.is_some() {
+            open.remote_dialog = remote_dialog;
+        }
+        if let Some(action) = remote_action {
+            let ctx = ui.ctx().clone();
+            match action {
+                RemoteAction::Fetch(name) => open.fetch_remote(name, &ctx),
+                RemoteAction::Checkout(full) => {
+                    let label = tr().repo_checkout_of(&full);
+                    open.working
+                        .submit(label, true, &ctx, move |b, r| b.checkout_remote_branch(r, &full));
+                }
+                RemoteAction::Remove(name) => open.confirm = Some(RepoConfirm::RemoveRemote(name)),
+            }
+        }
         if let Some(action) = history_action {
             open.handle_history_action(action, &ui.ctx().clone());
         }
@@ -731,6 +857,181 @@ impl RepoView {
             }
         }
         branch_dialog(open, ui.ctx());
+        remote_dialog_ui(open, ui.ctx());
+    }
+}
+
+/// Azioni sui remote raccolte durante il disegno della barra laterale.
+enum RemoteAction {
+    Fetch(String),
+    /// Nome completo del branch remoto (`origin/x`).
+    Checkout(String),
+    Remove(String),
+}
+
+fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
+    let Some(dialog) = &mut open.remote_dialog else {
+        return;
+    };
+    let existing: Vec<String> = open
+        .info
+        .as_ref()
+        .map(|i| i.refs.remotes.iter().map(|r| r.name.clone()).collect())
+        .unwrap_or_default();
+    let mut close = false;
+    let mut submit: Option<RemoteDialog> = None;
+    let modal = egui::Modal::new(egui::Id::unique("remote-dialog")).show(ctx, |ui| {
+        ui.set_width(460.0);
+        let name_problem = |name: &str, current: Option<&str>| -> Option<&'static str> {
+            let n = name.trim();
+            if n.is_empty() {
+                None
+            } else if !valid_remote_name(n) {
+                Some(tr().remote_invalid_name())
+            } else if Some(n) != current && existing.iter().any(|e| e == n) {
+                Some(tr().remote_exists())
+            } else {
+                None
+            }
+        };
+        match dialog {
+            RemoteDialog::Add { name, url, fetch } => {
+                ui.heading(tr().remote_add_title());
+                ui.label(tr().remote_name());
+                ui.add(
+                    egui::TextEdit::singleline(name)
+                        .hint_text("upstream")
+                        .desired_width(440.0),
+                );
+                let problem = name_problem(name, None);
+                if let Some(p) = problem {
+                    ui.label(RichText::new(p).small());
+                }
+                ui.label(tr().remote_url());
+                ui.add(
+                    egui::TextEdit::singleline(url)
+                        .hint_text(tr().remote_url_hint())
+                        .desired_width(440.0),
+                );
+                ui.checkbox(fetch, tr().remote_fetch_after());
+                let ok = problem.is_none() && !name.trim().is_empty() && !url.trim().is_empty();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() {
+                        submit = Some(dialog.clone());
+                        close = true;
+                    }
+                    if ui.button(tr().cancel()).clicked() {
+                        close = true;
+                    }
+                });
+            }
+            RemoteDialog::Rename { old, new } => {
+                ui.heading(tr().remote_rename_title(old));
+                ui.add(egui::TextEdit::singleline(new).desired_width(440.0));
+                let problem = name_problem(new, Some(old.as_str()));
+                if let Some(p) = problem {
+                    ui.label(RichText::new(p).small());
+                }
+                let ok = problem.is_none() && !new.trim().is_empty() && new.trim() != old.as_str();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() {
+                        submit = Some(dialog.clone());
+                        close = true;
+                    }
+                    if ui.button(tr().cancel()).clicked() {
+                        close = true;
+                    }
+                });
+            }
+            RemoteDialog::SetUrl {
+                name, url, push_url, ..
+            } => {
+                ui.heading(tr().remote_url_title(name));
+                ui.label(tr().remote_url());
+                ui.add(egui::TextEdit::singleline(url).desired_width(440.0));
+                ui.label(tr().remote_push_url());
+                ui.add(
+                    egui::TextEdit::singleline(push_url)
+                        .hint_text(tr().remote_push_url_hint())
+                        .desired_width(440.0),
+                );
+                let ok = !url.trim().is_empty();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(ok, egui::Button::new(tr().remote_save()))
+                        .clicked()
+                    {
+                        submit = Some(dialog.clone());
+                        close = true;
+                    }
+                    if ui.button(tr().cancel()).clicked() {
+                        close = true;
+                    }
+                });
+            }
+        }
+    });
+    if modal.should_close() {
+        close = true;
+    }
+    if close {
+        open.remote_dialog = None;
+    }
+    let Some(action) = submit else { return };
+    match action {
+        RemoteDialog::Add { name, url, fetch } => {
+            let (name, url) = (name.trim().to_owned(), url.trim().to_owned());
+            let timeout = harmonia_workspace::ops::network_timeout();
+            open.working
+                .submit_msg(tr().remote_add_label(&name), true, ctx, move |b, r| {
+                    b.add_remote(r, &name, &url)?;
+                    if !fetch {
+                        return Ok(tr().wc_done().to_owned());
+                    }
+                    let summary = b.fetch_remote(r, &name, timeout, &Default::default(), &mut |_| {})?;
+                    Ok(tr().remote_added_fetched(harmonia_workspace::ops::describe_fetch(&summary)))
+                });
+        }
+        RemoteDialog::Rename { old, new } => {
+            let new = new.trim().to_owned();
+            open.working
+                .submit(tr().remote_rename_title(&old), true, ctx, move |b, r| {
+                    b.rename_remote(r, &old, &new)
+                });
+        }
+        RemoteDialog::SetUrl {
+            name,
+            url,
+            push_url,
+            had_push_url,
+        } => {
+            let (url, push_url) = (url.trim().to_owned(), push_url.trim().to_owned());
+            open.working
+                .submit(tr().remote_url_title(&name), true, ctx, move |b, r| {
+                    b.set_remote_url(r, &name, &url, false)?;
+                    if !push_url.is_empty() {
+                        b.set_remote_url(r, &name, &push_url, true)
+                    } else if had_push_url {
+                        // URL di push tolto: torna a valere quello di fetch.
+                        let key = format!("remote.{name}.pushurl");
+                        b.config_set(Some(r), harmonia_git::ConfigScope::Local, &key, "")
+                    } else {
+                        Ok(())
+                    }
+                });
+        }
+    }
+}
+
+impl OpenRepo {
+    /// Fetch di un solo remote, come scrittura esclusiva sul repo (l'esito compare nella barra di stato).
+    fn fetch_remote(&mut self, name: String, ctx: &egui::Context) {
+        let timeout = harmonia_workspace::ops::network_timeout();
+        self.working
+            .submit_msg(tr().remote_fetch_label(&name), true, ctx, move |b, r| {
+                b.fetch_remote(r, &name, timeout, &Default::default(), &mut |_| {})
+                    .map(|s| harmonia_workspace::ops::describe_fetch(&s))
+            });
     }
 }
 
@@ -807,6 +1108,35 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     }
                 });
             }
+            BranchDialog::Tag { name, message, push } => {
+                ui.heading(tr().tag_title());
+                ui.label(tr().branch_from("HEAD"));
+                ui.add(
+                    egui::TextEdit::singleline(name)
+                        .hint_text("v1.4.0")
+                        .desired_width(400.0),
+                );
+                ui.add(
+                    egui::TextEdit::multiline(message)
+                        .hint_text(tr().tag_message())
+                        .desired_rows(2)
+                        .desired_width(400.0),
+                );
+                ui.checkbox(push, tr().tag_push());
+                let ok = valid_branch_name(name);
+                if !name.is_empty() && !ok {
+                    ui.label(RichText::new(tr().branch_invalid_name()).small());
+                }
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() {
+                        submit = Some(dialog.clone());
+                        close = true;
+                    }
+                    if ui.button(tr().cancel()).clicked() {
+                        close = true;
+                    }
+                });
+            }
             BranchDialog::Delete { name, force } => {
                 ui.heading(tr().branch_delete_title(name));
                 ui.label(tr().branch_delete_note());
@@ -862,6 +1192,31 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             open.working
                 .submit(tr().branch_delete_title(&name), true, ctx, move |b, r| {
                     b.delete_branch(r, &name, force)
+                });
+        }
+        BranchDialog::Tag { name, message, push } => {
+            let name = name.trim().to_owned();
+            let message = (!message.trim().is_empty()).then(|| message.trim().to_owned());
+            let remote = open
+                .info
+                .as_ref()
+                .and_then(|i| {
+                    let r = &i.refs.remotes;
+                    r.iter().find(|r| r.name == "origin").or_else(|| r.first())
+                })
+                .map(|r| r.name.clone())
+                .filter(|_| push);
+            let timeout = harmonia_workspace::ops::network_timeout();
+            open.working
+                .submit_msg(tr().tag_label(&name), true, ctx, move |b, r| {
+                    b.create_tag(r, &name, message.as_deref())?;
+                    match remote {
+                        Some(remote) => {
+                            b.push_tag(r, &remote, &name, timeout, &Default::default(), &mut |_| {})?;
+                            Ok(tr().out_tag_pushed(&remote))
+                        }
+                        None => Ok(tr().out_created().to_owned()),
+                    }
                 });
         }
     }
@@ -920,42 +1275,6 @@ fn in_progress_label(op: InProgress) -> &'static str {
     }
 }
 
-/// Riga di un file: lettere staged/non staged stile `git status --short`, nome, path completo nel tooltip.
-/// Restituisce `true` se cliccata (apre la working copy).
-fn file_row(ui: &mut egui::Ui, f: &FileStatus, theme: &Theme) -> bool {
-    let color = |c: &Change| match c {
-        Change::Added | Change::Renamed { .. } | Change::Copied { .. } => theme.status.ok,
-        Change::Deleted => theme.diff.colors.removed_fg,
-        Change::Modified | Change::TypeChange => theme.status.dirty,
-        Change::Untracked => theme.ui.text_muted,
-    };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if f.conflicted {
-            ui.label(RichText::new("!!").monospace().color(theme.status.conflict));
-        } else {
-            for c in [&f.staged, &f.unstaged] {
-                match c {
-                    Some(c) => ui.label(RichText::new(c.letter().to_string()).monospace().color(color(c))),
-                    None => ui.label(RichText::new(" ").monospace()),
-                };
-            }
-        }
-        ui.add_space(4.0);
-        let mut tip = f.path.display().into_owned();
-        if let Some(Change::Renamed { from } | Change::Copied { from }) = &f.staged {
-            tip = format!("{} → {tip}", from.display());
-        }
-        ui.add(
-            egui::Label::new(RichText::new(f.path.file_name()).color(theme.ui.text))
-                .sense(egui::Sense::click()),
-        )
-        .on_hover_text(tip)
-        .clicked()
-    })
-    .inner
-}
-
 /// Conferme per le operazioni rischiose della vista del repo.
 #[derive(Debug, Clone)]
 enum RepoConfirm {
@@ -967,6 +1286,7 @@ enum RepoConfirm {
         index: usize,
         message: String,
     },
+    RemoveRemote(String),
 }
 
 /// Finestra "Stash": messaggio, non tracciati, scelta dei file.
@@ -1113,13 +1433,17 @@ impl OpenRepo {
                     ui.label(tr().stash_drop_confirm(*index, message));
                     ui.label(RichText::new(tr().stash_drop_warning()).strong());
                 }
+                RepoConfirm::RemoveRemote(name) => {
+                    ui.label(tr().remote_remove_confirm(name));
+                    ui.label(RichText::new(tr().remote_remove_warning()).strong());
+                }
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let go = match confirm {
                     RepoConfirm::Abort(_) => tr().op_abort(),
                     RepoConfirm::Rebase(_) => "Rebase",
-                    RepoConfirm::DropStash { .. } => tr().delete(),
+                    RepoConfirm::DropStash { .. } | RepoConfirm::RemoveRemote(_) => tr().delete(),
                 };
                 if ui.button(go).clicked() {
                     decision = Some(true);
@@ -1154,6 +1478,12 @@ impl OpenRepo {
                 self.working
                     .submit(tr().stash_drop_label(index), true, ctx, move |b, r| {
                         b.stash_drop(r, index)
+                    });
+            }
+            RepoConfirm::RemoveRemote(name) => {
+                self.working
+                    .submit(tr().remote_remove_label(&name), true, ctx, move |b, r| {
+                        b.remove_remote(r, &name)
                     });
             }
         }
@@ -1286,5 +1616,52 @@ impl RepoView {
     /// C'è qualcosa da mettere da parte?
     pub fn can_stash(&self) -> bool {
         matches!(&self.state, State::Open(open) if open.info.as_ref().is_some_and(|i| i.status.is_dirty()))
+    }
+
+    /// Repository aperto (per la configurazione git del repo nelle Impostazioni).
+    pub fn handle(&self) -> Option<RepoHandle> {
+        match &self.state {
+            State::Open(open) => Some(open.handle.clone()),
+            _ => None,
+        }
+    }
+
+    /// Un'operazione di scrittura è in corso.
+    pub fn is_busy(&self) -> bool {
+        matches!(&self.state, State::Open(open) if open.working.is_busy())
+    }
+
+    /// Finestra "Nuovo branch" da HEAD (menu Repository).
+    pub fn open_new_branch(&mut self) {
+        if let State::Open(open) = &mut self.state {
+            open.branch_dialog = Some(BranchDialog::New {
+                name: String::new(),
+                start: None,
+                checkout: true,
+            });
+        }
+    }
+
+    /// Finestra "Nuovo tag" su HEAD (menu Repository).
+    pub fn open_new_tag(&mut self) {
+        if let State::Open(open) = &mut self.state {
+            open.branch_dialog = Some(BranchDialog::Tag {
+                name: String::new(),
+                message: String::new(),
+                push: true,
+            });
+        }
+    }
+
+    /// Finestra "Aggiungi remote" (menu Repository).
+    pub fn open_add_remote(&mut self) {
+        if let State::Open(open) = &mut self.state {
+            let first = open.info.as_ref().is_some_and(|i| i.refs.remotes.is_empty());
+            open.remote_dialog = Some(RemoteDialog::Add {
+                name: if first { "origin".into() } else { String::new() },
+                url: String::new(),
+                fetch: true,
+            });
+        }
     }
 }

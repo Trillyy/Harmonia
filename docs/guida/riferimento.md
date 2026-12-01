@@ -2,8 +2,8 @@
 
 ## Scorciatoie da tastiera
 
-Su macOS Ctrl corrisponde a Cmd. Le scorciatoie si cambiano in *Aspetto → Scorciatoie da tastiera…*
-(vedi [Personalizzazione](personalizzazione.md#scorciatoie-da-tastiera)).
+Su macOS Ctrl corrisponde a Cmd. Le scorciatoie si cambiano in *Impostazioni → Scorciatoie*
+(vedi [Impostazioni e personalizzazione](personalizzazione.md#scorciatoie)).
 
 | Azione | Predefinito | Tasti funzione |
 |---|---|---|
@@ -19,6 +19,9 @@ Su macOS Ctrl corrisponde a Cmd. Le scorciatoie si cambiano in *Aspetto → Scor
 | Ricerca nel workspace | Ctrl+F | Ctrl+F |
 | Timeline del workspace | Ctrl+T | Shift+F2 |
 | Commit (nella working copy) | Ctrl+Invio | Ctrl+Invio |
+| Impostazioni | Ctrl+, | Ctrl+, |
+| Apri repository | Ctrl+O | Ctrl+O |
+| Esci | Ctrl+Q | Ctrl+Q |
 
 Nella dashboard Fetch, Pull e Push diventano le versioni di massa (Fetch All, Pull All, Push All).
 
@@ -29,6 +32,7 @@ Altri tasti:
 | Command palette | ↑ ↓, Invio, Esc | Scegli, esegui, chiudi |
 | Dashboard | Ctrl+clic, Maiusc+clic | Selezione multipla dei repository |
 | Diff nella working copy | clic, Maiusc+clic | Scegli una riga, un intervallo di righe |
+| Ovunque | Ctrl++, Ctrl+− | Ingrandisci, riduci l'interfaccia (non rimappabili) |
 
 ## Manifest `harmonia.toml`
 

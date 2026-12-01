@@ -10,6 +10,8 @@ strings! {
     bulk_tag => "Tag coordinato", "Coordinated tag";
     bulk_clone_missing => "Clona i mancanti", "Clone missing";
     bulk_run_command => "Esegui comando", "Run command";
+    bulk_add_remote => "Aggiungi remote", "Add remote";
+    bulk_remote_template_note => "Nome del remote e URL. Nell'URL, {repo} diventa il nome della cartella di ogni repo e {name} il suo nome nel workspace. I repo che hanno già un remote con questo nome vengono saltati.", "Remote name and URL. In the URL, {repo} becomes each repo's folder name and {name} its name in the workspace. Repos that already have a remote with this name are skipped.";
 
     // Anteprima per repo
     plan_already_present => "già presente", "already present";
@@ -54,6 +56,14 @@ strings! {
 }
 
 impl Tr {
+    pub fn bulk_label_add_remote(self, name: &str) -> String {
+        choose!(
+            self,
+            format!("Aggiungi remote {name}"),
+            format!("Add remote {name}")
+        )
+    }
+
     pub fn plan_clone_from(self, url: &str) -> String {
         choose!(self, format!("clone da {url}"), format!("clone from {url}"))
     }

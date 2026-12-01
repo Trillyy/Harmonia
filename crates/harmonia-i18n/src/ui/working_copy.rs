@@ -26,6 +26,7 @@ strings! {
     wc_whole_file_only => "File binario, troppo grande o cartella: si gestisce solo per intero", "Binary file, too large or folder: it can only be handled as a whole";
     wc_no_content_diff => "Nessuna differenza di contenuto (solo modalità)", "No content differences (mode only)";
     wc_line_help => "Clic su una riga per sceglierla, Maiusc+clic per un intervallo", "Click a line to choose it, Shift+click for a range";
+    wc_whitespace_whole_file => "«Ignora gli spazi» è attivo: si mettono in stage solo file interi (Impostazioni → Diff).", "“Ignore whitespace” is on: only whole files can be staged (Settings → Diff).";
     wc_empty_selection => "Nessuna modifica nella selezione", "No changes in the selection";
     wc_discard => "Scarta", "Discard";
     wc_unstage_hunk => "Unstage blocco", "Unstage hunk";

@@ -27,6 +27,19 @@ pub enum Command {
     ThemeEditor,
     ThemesFolder,
     FontsFolder,
+    Settings,
+    OpenRepoDialog,
+    CloneDialog,
+    Panel(crate::workspace_panel::PanelRequest),
+    WorkspaceTheme(WorkspaceId, Option<String>),
+    Mode(harmonia_store::ThemeMode),
+    Zoom(crate::menu_bar::Zoom),
+    NewBranch,
+    NewTag,
+    AddRemote,
+    OpenRepoFolder,
+    OpenLogs,
+    About,
 }
 
 #[derive(Debug, Clone)]

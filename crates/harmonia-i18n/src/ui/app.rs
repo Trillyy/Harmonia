@@ -14,6 +14,7 @@ strings! {
     push_no_remote => "Nessun remote configurato.", "No remote configured.";
     push_force => "Forza (--force-with-lease)", "Force (--force-with-lease)";
     push_force_warning => "Sovrascrive il branch remoto: i commit pubblicati da altri e non presenti qui andranno persi. Git lo rifiuta se il remote è cambiato dall'ultimo fetch.", "Overwrites the remote branch: commits pushed by others that are not here will be lost. Git refuses if the remote changed since the last fetch.";
+    push_remote_label => "Remote", "Remote";
     push_forced => "Push forzato", "Force push";
     clone_missing_scope => "Repo del workspace non presenti sul disco", "Workspace repos missing from disk";
 

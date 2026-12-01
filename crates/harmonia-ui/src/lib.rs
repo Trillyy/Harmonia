@@ -4,6 +4,7 @@
 //! fa I/O sul percorso di rendering: Git gira su thread dedicati (fa eccezione la rilettura dei temi, pochi file
 //! TOML, su evento del watcher).
 
+mod browse;
 mod bulk_dialog;
 mod bulk_view;
 mod command_palette;
@@ -14,9 +15,12 @@ mod fonts;
 mod history_view;
 mod icons;
 mod layout;
+mod menu_bar;
+mod prefs;
 mod repo_view;
 mod repo_watch;
 mod search_view;
+mod settings_window;
 mod shortcut_window;
 mod shortcuts;
 mod task;
@@ -34,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Frame, Margin, RichText};
 use harmonia_git::{GitBackend, GixBackend};
-use harmonia_store::{AppDirs, IconSet, Settings, ThemeMode};
+use harmonia_store::{AppDirs, Settings, ThemeMode};
 use harmonia_theme::{Diagnostic, Level, ThemeKind, ThemeSet};
 use harmonia_watch::DirWatcher;
 use harmonia_workspace::model::same_path;
@@ -86,8 +90,6 @@ pub struct HarmoniaApp {
     /// Font installati in egui: si ricostruiscono solo quando cambia la scelta.
     fonts_applied: Option<fonts::FontChoice>,
     font_problems: Vec<String>,
-    /// Font della cartella `fonts/`, letti all'apertura del menu Aspetto.
-    font_list: Option<Vec<String>>,
     /// (id, nome) dei temi, per il menu "Tema del workspace".
     theme_names: Vec<(String, String)>,
     /// Chiave del layout dei pannelli attivo (workspace o `global`).
@@ -97,6 +99,13 @@ pub struct HarmoniaApp {
     /// Azione da scorciatoia arrivata in questo frame (per i pulsanti della toolbar).
     fired: Option<shortcuts::Action>,
     shortcut_window: Option<shortcut_window::ShortcutWindow>,
+    settings_window: Option<settings_window::SettingsWindow>,
+    app_dialog: Option<menu_bar::AppDialog>,
+    /// Repo appena clonato da File → Clona: si apre a clone finito.
+    open_after_clone: Option<PathBuf>,
+    sidebar_visible: bool,
+    /// Zoom applicato al contesto (per riconoscere quello cambiato da tastiera).
+    zoom_applied: f32,
     palette: Option<command_palette::CommandPalette>,
     /// Etichette dei comandi usati di recente dalla palette (solo per la sessione).
     palette_recent: Vec<String>,
@@ -116,7 +125,6 @@ pub struct HarmoniaApp {
     fetch: Option<BulkRun>,
     net_dialog: Option<NetDialog>,
     bulk_dialog: Option<bulk_dialog::BulkDialog>,
-    repo_input: String,
     bench: Option<ScrollBench>,
 }
 
@@ -181,21 +189,20 @@ impl HarmoniaApp {
             theme_editor: None,
             fonts_applied: None,
             font_problems: Vec::new(),
-            font_list: None,
             theme_names: Vec::new(),
             layout_key: None,
             layout_saved: Instant::now(),
             keymap: shortcuts::Keymap::new(&harmonia_store::ShortcutSettings::default()),
             fired: None,
             shortcut_window: None,
+            settings_window: None,
+            app_dialog: None,
+            open_after_clone: None,
+            sidebar_visible: true,
+            zoom_applied: 1.0,
             palette: None,
             palette_recent: Vec::new(),
             palette_preview: None,
-            repo_input: launch
-                .repo
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default(),
             repo: None,
             backend: Arc::new(GixBackend::new()),
             runner: Arc::new(JobRunner::new(settings_workers(&settings))),
@@ -214,10 +221,12 @@ impl HarmoniaApp {
         let mut app = app;
         app.theme_names = theme_names(&app.themes);
         app.keymap = shortcuts::Keymap::new(&app.settings.shortcuts);
+        app.apply_settings(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
         if let Some(path) = app.launch.repo.clone() {
             app.open_repo(&path, &cc.egui_ctx);
         } else if let Some(last) = app.settings.last_workspace.clone().map(WorkspaceId)
+            && app.settings.general.reopen_last_workspace
             && app.workspaces.get(&last).is_some()
         {
             app.select_workspace(&last, &cc.egui_ctx);
@@ -247,6 +256,16 @@ impl HarmoniaApp {
         }
         if std::env::var("HARMONIA_START_VIEW").is_ok_and(|v| v == "shortcuts") {
             app.shortcut_window = Some(shortcut_window::ShortcutWindow::default());
+        }
+        // `HARMONIA_START_VIEW=settings[:sezione]`: finestra Impostazioni aperta su una sezione.
+        if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
+            && let Some(rest) = view.strip_prefix("settings")
+        {
+            let section = rest
+                .strip_prefix(':')
+                .and_then(settings_window::Section::parse)
+                .unwrap_or_default();
+            app.settings_window = Some(settings_window::SettingsWindow::new(section));
         }
         if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
             && let Some(rest) = view.strip_prefix("theme-editor")
@@ -411,9 +430,20 @@ impl HarmoniaApp {
                                         ui.label(RichText::new(tr().remote_ahead(info.behind as usize)));
                                     }
                                 }
-                                None => match &info.remote {
+                                None => match info.remote.clone() {
                                     Some(remote) => {
-                                        ui.checkbox(set_upstream, tr().push_set_upstream(remote, branch));
+                                        ui.checkbox(set_upstream, tr().push_set_upstream(&remote, branch));
+                                        if info.remotes.len() > 1 {
+                                            let mut chosen = remote;
+                                            egui::ComboBox::from_label(tr().push_remote_label())
+                                                .selected_text(chosen.clone())
+                                                .show_ui(ui, |ui| {
+                                                    for r in &info.remotes {
+                                                        ui.selectable_value(&mut chosen, r.clone(), r);
+                                                    }
+                                                });
+                                            info.remote = Some(chosen);
+                                        }
                                     }
                                     None => {
                                         ui.label(tr().push_no_remote());
@@ -610,6 +640,65 @@ impl HarmoniaApp {
         harmonia_theme::install(ctx, light, dark, preference);
     }
 
+    /// Applica le impostazioni che non riguardano il tema: preferenze lette dalle viste, timeout di rete,
+    /// ricerca dei repository, zoom.
+    fn apply_settings(&mut self, ctx: &egui::Context) {
+        prefs::set(prefs::Prefs::from_settings(&self.settings));
+        harmonia_workspace::ops::set_network_timeout(Duration::from_secs(self.settings.network.timeout_secs));
+        self.panel.scan_depth = self.settings.bulk.scan_depth;
+        self.panel.clone_dir = self.settings.bulk.clone_dir.clone();
+        let zoom = self.settings.appearance.zoom.clamp(0.5, 2.5);
+        if (zoom - self.zoom_applied).abs() > f32::EPSILON {
+            ctx.set_zoom_factor(zoom);
+            self.zoom_applied = zoom;
+        }
+    }
+
+    /// Zoom cambiato da tastiera (Ctrl +/−, gestito da egui): lo si salva.
+    fn sync_zoom(&mut self, ctx: &egui::Context) {
+        let current = (ctx.zoom_factor() * 100.0).round() / 100.0;
+        if (current - self.zoom_applied).abs() > 0.001 {
+            self.zoom_applied = current;
+            self.settings.appearance.zoom = current;
+            self.save_settings();
+        }
+    }
+
+    fn show_settings_window(&mut self, ctx: &egui::Context) {
+        let Some(window) = &mut self.settings_window else {
+            return;
+        };
+        let theme = harmonia_theme::current(ctx);
+        let before = self.settings.clone();
+        let env = settings_window::Env {
+            dirs: &self.dirs,
+            themes: &self.themes,
+            font_problems: &self.font_problems,
+            backend: &self.backend,
+            repo: self.repo.as_ref().and_then(repo_view::RepoView::handle),
+        };
+        let mut events = Vec::new();
+        let open = window.show(ctx, &theme, &mut self.settings, &env, &mut events);
+        if !open {
+            self.settings_window = None;
+        }
+        if self.settings != before {
+            if self.settings.appearance != before.appearance {
+                self.apply_theme(ctx);
+            }
+            if self.settings.shortcuts != before.shortcuts {
+                self.keymap = shortcuts::Keymap::new(&self.settings.shortcuts);
+            }
+            self.apply_settings(ctx);
+            self.save_settings();
+        }
+        for event in events {
+            match event {
+                settings_window::Event::OpenThemeEditor => self.open_theme_editor(ctx),
+            }
+        }
+    }
+
     fn reload_themes(&mut self, ctx: &egui::Context) {
         let started = Instant::now();
         self.themes = ThemeSet::with_user_dir(&self.dirs.themes());
@@ -691,7 +780,7 @@ impl HarmoniaApp {
                     )
                     .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull));
                 if run(&r, shortcuts::Action::Pull) {
-                    self.net_dialog = Some(NetDialog::Pull(harmonia_core::repo::PullMode::default()));
+                    self.net_dialog = Some(NetDialog::Pull(prefs::get().pull_mode));
                 }
                 let r = ui
                     .add_enabled(
@@ -732,18 +821,6 @@ impl HarmoniaApp {
                 });
             });
             ui.separator();
-            let input = ui.add(
-                egui::TextEdit::singleline(&mut self.repo_input)
-                    .hint_text(tr().repo_path_hint())
-                    .desired_width(320.0),
-            );
-            let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button(icons::label(icons::Icon::Open, tr().open())).clicked() || enter)
-                && !self.repo_input.trim().is_empty()
-            {
-                let path = PathBuf::from(self.repo_input.trim());
-                self.open_repo(&path, ui.ctx());
-            }
             let can_refresh = self.center != Center::Welcome;
             let r = ui
                 .add_enabled(
@@ -767,111 +844,7 @@ impl HarmoniaApp {
                     Center::Welcome => {}
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.appearance_menu(ui);
-            });
         });
-    }
-
-    fn appearance_menu(&mut self, ui: &mut egui::Ui) {
-        let before = self.settings.appearance.clone();
-        let mut open_editor = false;
-        let menu = ui.menu_button(icons::label(icons::Icon::Appearance, tr().appearance()), |ui| {
-            let a = &mut self.settings.appearance;
-            ui.label(RichText::new(tr().mode()).strong());
-            ui.radio_value(&mut a.mode, ThemeMode::System, tr().mode_system());
-            ui.radio_value(&mut a.mode, ThemeMode::Light, tr().mode_light());
-            ui.radio_value(&mut a.mode, ThemeMode::Dark, tr().mode_dark());
-            ui.separator();
-            theme_combo(
-                ui,
-                tr().light_theme(),
-                &self.themes,
-                ThemeKind::Light,
-                &mut a.light_theme,
-            );
-            theme_combo(
-                ui,
-                tr().dark_theme(),
-                &self.themes,
-                ThemeKind::Dark,
-                &mut a.dark_theme,
-            );
-            ui.separator();
-            ui.label(RichText::new(tr().fonts_and_icons()).strong());
-            let fonts = self
-                .font_list
-                .get_or_insert_with(|| fonts::list(&self.dirs.fonts()));
-            font_combo(ui, tr().font_text(), fonts, &mut a.ui_font);
-            font_combo(ui, tr().font_code(), fonts, &mut a.mono_font);
-            for p in &self.font_problems {
-                ui.label(
-                    RichText::new(p)
-                        .small()
-                        .color(harmonia_theme::current(ui.ctx()).ui.warning),
-                );
-            }
-            if ui
-                .button(tr().open_fonts_folder())
-                .on_hover_text(tr().open_fonts_folder_hint())
-                .clicked()
-            {
-                open_in_file_manager(&self.dirs.fonts());
-                ui.close();
-            }
-            ui.horizontal(|ui| {
-                ui.label(tr().density());
-                for (value, label) in [
-                    (None, tr().from_theme()),
-                    (Some("compact"), tr().density_compact()),
-                    (Some("normal"), tr().density_normal()),
-                    (Some("comfortable"), tr().density_comfortable()),
-                ] {
-                    if ui
-                        .selectable_label(a.density.as_deref() == value, label)
-                        .clicked()
-                    {
-                        a.density = value.map(str::to_owned);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr().icons());
-                ui.selectable_value(&mut a.icons, IconSet::Phosphor, tr().icons_outline());
-                ui.selectable_value(&mut a.icons, IconSet::PhosphorFill, tr().icons_fill());
-                ui.selectable_value(&mut a.icons, IconSet::Symbols, tr().icons_text());
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr().language());
-                ui.selectable_value(&mut a.language, None, tr().language_system());
-                for lang in harmonia_i18n::Lang::ALL {
-                    ui.selectable_value(&mut a.language, Some(lang.code().to_owned()), lang.native_name());
-                }
-            });
-            ui.separator();
-            if ui.button(tr().shortcuts_menu()).clicked() {
-                self.shortcut_window = Some(shortcut_window::ShortcutWindow::default());
-                ui.close();
-            }
-            if ui.button(tr().theme_editor_menu()).clicked() {
-                open_editor = true;
-                ui.close();
-            }
-            if ui.button(tr().open_themes_folder()).clicked() {
-                open_in_file_manager(&self.dirs.themes());
-                ui.close();
-            }
-        });
-        if menu.inner.is_none() {
-            self.font_list = None; // menu chiuso: alla prossima apertura si rilegge la cartella
-        }
-        if self.settings.appearance != before {
-            self.apply_theme(ui.ctx());
-            self.save_settings();
-        }
-        if open_editor {
-            self.open_theme_editor(ui.ctx());
-        }
     }
 
     /// Layout dei pannelli: carica quello del workspace attivo quando cambia; salva le modifiche a mouse
@@ -934,6 +907,9 @@ impl HarmoniaApp {
                     self.open_palette(ctx);
                 }
             }
+            A::Settings => self.open_settings(settings_window::Section::General),
+            A::OpenRepo => self.open_repo_dialog(),
+            A::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
 
@@ -967,6 +943,7 @@ impl HarmoniaApp {
                 A::History | A::WorkingCopy => self.repo.is_some(),
                 A::Search | A::Timeline => self.dashboard.is_some(),
                 A::Palette => false,
+                A::Settings | A::OpenRepo | A::Quit => true,
             };
             if available {
                 let label = match action {
@@ -1019,6 +996,17 @@ impl HarmoniaApp {
                 hint,
             ));
         }
+        if in_repo {
+            items.push(Item::new(C::NewBranch, tr().menu_new_branch(), ""));
+            items.push(Item::new(C::NewTag, tr().menu_new_tag(), ""));
+            items.push(Item::new(C::AddRemote, tr().remote_add(), ""));
+        }
+        items.push(Item::new(C::CloneDialog, tr().menu_clone_repo(), ""));
+        items.push(Item::new(
+            C::Panel(workspace_panel::PanelRequest::NewWorkspace),
+            tr().menu_new_workspace(),
+            "",
+        ));
         items.push(Item::new(C::ShortcutWindow, tr().palette_shortcuts(), ""));
         items.push(Item::new(C::ThemeEditor, tr().palette_theme_editor(), ""));
         items.push(Item::new(C::ThemesFolder, tr().palette_open_themes_folder(), ""));
@@ -1082,7 +1070,67 @@ impl HarmoniaApp {
             C::ThemeEditor => self.open_theme_editor(ctx),
             C::ThemesFolder => open_in_file_manager(&self.dirs.themes()),
             C::FontsFolder => open_in_file_manager(&self.dirs.fonts()),
+            C::Settings => self.open_settings(settings_window::Section::General),
+            C::OpenRepoDialog => self.open_repo_dialog(),
+            C::CloneDialog => {
+                self.app_dialog = Some(menu_bar::AppDialog::Clone {
+                    url: String::new(),
+                    parent: self.settings.bulk.clone_dir.clone().unwrap_or_default(),
+                });
+            }
+            C::Panel(request) => {
+                self.sidebar_visible = true;
+                self.panel.request(request, &self.workspaces);
+            }
+            C::WorkspaceTheme(id, theme) => self.handle_panel(vec![PanelAction::SetTheme(id, theme)], ctx),
+            C::Mode(mode) => {
+                self.settings.appearance.mode = mode;
+                self.save_settings();
+            }
+            C::Zoom(step) => match step {
+                menu_bar::Zoom::In => egui::gui_zoom::zoom_in(ctx),
+                menu_bar::Zoom::Out => egui::gui_zoom::zoom_out(ctx),
+                menu_bar::Zoom::Reset => ctx.set_zoom_factor(1.0),
+            },
+            C::NewBranch => {
+                if let Some(repo) = &mut self.repo {
+                    repo.open_new_branch();
+                }
+            }
+            C::NewTag => {
+                if let Some(repo) = &mut self.repo {
+                    repo.open_new_tag();
+                }
+            }
+            C::AddRemote => {
+                if let Some(repo) = &mut self.repo {
+                    repo.open_add_remote();
+                }
+            }
+            C::OpenRepoFolder => {
+                if let Some(repo) = &self.repo {
+                    open_in_file_manager(repo.path());
+                }
+            }
+            C::OpenLogs => open_in_file_manager(&self.dirs.logs),
+            C::About => self.app_dialog = Some(menu_bar::AppDialog::About),
         }
+    }
+
+    fn open_settings(&mut self, section: settings_window::Section) {
+        if self.settings_window.is_none() {
+            self.settings_window = Some(settings_window::SettingsWindow::new(section));
+        }
+    }
+
+    fn open_repo_dialog(&mut self) {
+        let path = self
+            .repo
+            .as_ref()
+            .and_then(|r| r.path().parent())
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        self.app_dialog = Some(menu_bar::AppDialog::OpenRepo { path });
     }
 
     fn show_shortcut_window(&mut self, ctx: &egui::Context) {
@@ -1154,45 +1202,11 @@ fn settings_workers(settings: &Settings) -> usize {
         .unwrap_or_else(harmonia_workspace::jobs::default_workers)
 }
 
-fn theme_combo(ui: &mut egui::Ui, label: &str, themes: &ThemeSet, kind: ThemeKind, selected: &mut String) {
-    let selected_name = themes
-        .get(selected)
-        .map_or(selected.as_str(), |s| s.name.as_str())
-        .to_owned();
-    ui.horizontal(|ui| {
-        ui.label(label);
-        egui::ComboBox::from_id_salt(label)
-            .selected_text(selected_name)
-            .show_ui(ui, |ui| {
-                for source in themes.iter().filter(|s| themes.kind_of(&s.id) == Some(kind)) {
-                    ui.selectable_value(selected, source.id.clone(), &source.name);
-                }
-            });
-    });
-}
-
 fn theme_names(set: &ThemeSet) -> Vec<(String, String)> {
     set.iter().map(|s| (s.id.clone(), s.name.clone())).collect()
 }
 
-fn font_combo(ui: &mut egui::Ui, label: &str, fonts: &[String], selected: &mut Option<String>) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        egui::ComboBox::from_id_salt(("font", label))
-            .selected_text(selected.as_deref().unwrap_or(tr().from_theme()))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(selected, None, tr().from_theme());
-                for f in fonts {
-                    ui.selectable_value(selected, Some(f.clone()), f);
-                }
-                if fonts.is_empty() {
-                    ui.label(tr().no_fonts());
-                }
-            });
-    });
-}
-
-fn open_in_file_manager(path: &std::path::Path) {
+pub(crate) fn open_in_file_manager(path: &std::path::Path) {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -1253,12 +1267,15 @@ impl HarmoniaApp {
 impl eframe::App for HarmoniaApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sync_layout(ctx);
-        if !self
+        let capturing = self
             .shortcut_window
             .as_ref()
             .is_some_and(shortcut_window::ShortcutWindow::is_capturing)
-            && let Some(action) = self.keymap.consume(ctx)
-        {
+            || self
+                .settings_window
+                .as_ref()
+                .is_some_and(settings_window::SettingsWindow::is_capturing);
+        if !capturing && let Some(action) = self.keymap.consume(ctx) {
             self.handle_shortcut(action, ctx);
         }
         if self.themes_changed.swap(false, Ordering::AcqRel) {
@@ -1278,7 +1295,18 @@ impl eframe::App for HarmoniaApp {
             .as_mut()
             .map(BulkRun::take_completed)
             .unwrap_or_default();
+        self.sync_zoom(ctx);
         for path in fetched {
+            if self
+                .open_after_clone
+                .as_ref()
+                .is_some_and(|p| same_path(p, &path))
+            {
+                self.open_after_clone = None;
+                if path.join(".git").exists() {
+                    self.open_repo(&path, ctx);
+                }
+            }
             if let Some(d) = &mut self.dashboard {
                 d.refresh_repo(&path, ctx);
             }
@@ -1300,11 +1328,21 @@ impl eframe::App for HarmoniaApp {
         self.show_bulk_dialog(&ui.ctx().clone(), &bulk_theme);
         self.show_theme_editor(&ui.ctx().clone());
         self.show_shortcut_window(&ui.ctx().clone());
+        self.show_settings_window(&ui.ctx().clone());
+        self.show_app_dialog(&ui.ctx().clone());
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
             .fill(tokens.panel_bg)
             .inner_margin(Margin::symmetric(8, 6));
+
+        egui::Panel::top("menu_bar")
+            .frame(
+                Frame::new()
+                    .fill(tokens.panel_bg)
+                    .inner_margin(Margin::symmetric(6, 2)),
+            )
+            .show(ui, |ui| self.menu_bar(ui));
 
         egui::Panel::top("toolbar")
             .frame(panel_frame)
@@ -1350,11 +1388,12 @@ impl eframe::App for HarmoniaApp {
                 });
             });
 
+        let mut sidebar_visible = self.sidebar_visible;
         let sidebar_panel = crate::layout::left(ui.ctx(), "sidebar", 220.0)
             .frame(panel_frame)
             .resizable(true)
             .size_range(160.0..=480.0)
-            .show(ui, |ui| {
+            .show_collapsible(ui, &mut sidebar_visible, |ui| {
                 let active_repo = if self.center == Center::Repo {
                     self.repo.as_ref().map(|r| r.path().to_path_buf())
                 } else {
@@ -1377,7 +1416,10 @@ impl eframe::App for HarmoniaApp {
                     repo.sidebar(ui, &theme);
                 }
             });
-        crate::layout::remember_width(ui.ctx(), "sidebar", &sidebar_panel);
+        if let Some(panel) = &sidebar_panel {
+            crate::layout::remember_width(ui.ctx(), "sidebar", panel);
+        }
+        self.sidebar_visible = sidebar_visible;
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.window_bg).inner_margin(Margin::same(16)))

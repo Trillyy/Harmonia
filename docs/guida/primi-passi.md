@@ -3,8 +3,9 @@
 ## La finestra
 
 ```
+  File  Modifica  Visualizza  Repository  Workspace  Aiuto
 ┌──────────────┬──────────────────────────────────────────────────────────┐
-│ WORKSPACE    │ Toolbar: Fetch · Pull · Push · Stash · Bulk ops · Aspetto │
+│ WORKSPACE    │ Toolbar: Fetch · Pull · Push · Stash · Bulk ops · Aggiorna│
 │ ▾ ecommerce  ├──────────────────────────────────────────────────────────┤
 │   gateway    │                                                          │
 │   orders  ↑2 │  Vista centrale: dashboard del workspace                 │
@@ -16,10 +17,18 @@
   Barra di stato: operazioni in corso e notifiche
 ```
 
+- **Barra dei menu**: tutti i comandi, raggruppati.
+  - **File**: nuovo workspace, apri o clona un repository, importa un manifest, esci.
+  - **Modifica**: ricerca, command palette, **Impostazioni** (vedi [Impostazioni](personalizzazione.md)).
+  - **Visualizza**: dashboard, history, working copy, timeline, modalità chiara/scura, zoom, barra laterale.
+  - **Repository**: fetch, pull, push, stash, nuovo branch, nuovo tag, aggiungi remote, apri nella cartella.
+  - **Workspace**: operazioni su tutto il workspace e sui suoi repository.
+  - **Aiuto**: scorciatoie da tastiera, cartella dei log, informazioni.
 - **Barra laterale**: i workspace e, sotto ciascuno, i suoi repository. Un clic sul nome del workspace apre la
-  sua dashboard, un clic su un repository lo apre.
-- **Toolbar**: i comandi agiscono sul repository aperto o, nella dashboard, su tutto il workspace (o sui repo
-  selezionati). A destra c'è il menu **Aspetto**.
+  sua dashboard, un clic su un repository lo apre. Quando un repository è aperto, sotto compaiono i suoi branch,
+  remote, tag e stash.
+- **Toolbar**: i comandi Git più usati. Agiscono sul repository aperto o, nella dashboard, su tutto il workspace
+  (o sui repo selezionati).
 - **Pannelli**: si ridimensionano trascinandone il bordo. Le dimensioni vengono ricordate per ogni workspace.
 
 ## Creare un workspace
@@ -36,14 +45,17 @@ Puoi indicare entrambi o nessuno dei due e aggiungere i repository dopo.
 
 ## Aggiungere e togliere repository
 
-Fai clic con il tasto destro sul nome del workspace:
+Dal menu **Workspace**, o con il tasto destro sul nome del workspace:
 
 - **Aggiungi repo da cartella…**: cerca i repository in una cartella e li aggiunge.
 - **Aggiungi da URL…**: un URL per riga (HTTPS o SSH) e una cartella di destinazione. I repository vengono
   aggiunti e clonati.
+
+Accanto a ogni campo con un percorso c'è **Sfoglia…**, che apre la finestra di sistema per scegliere la cartella
+o il file; il percorso si può anche incollare.
 - **Importa da manifest…**: aggiunge i repository di un `harmonia.toml`. Quelli che non sono ancora sul disco
   si clonano con *Bulk ops → Clona i mancanti*.
-- **Rinomina…**, **Tema del workspace** (vedi [Personalizzazione](personalizzazione.md)) ed
+- **Rinomina…**, **Tema del workspace** (vedi [Impostazioni e personalizzazione](personalizzazione.md)) ed
   **Elimina workspace…**. Eliminare un workspace non tocca i repository sul disco.
 
 Per togliere un repository dal workspace, tasto destro sul repository → **Rimuovi dal workspace**. Anche qui la
@@ -51,8 +63,9 @@ cartella resta dov'è.
 
 ## Aprire un repository singolo
 
-Senza creare un workspace puoi aprire un repository scrivendone il percorso nel campo della toolbar e premendo
-**Apri** (o Invio). Puoi anche avviare Harmonia con il percorso come argomento: `harmonia C:\progetti\orders`.
+Senza creare un workspace puoi aprire un repository da **File → Apri repository…** (Ctrl+O), oppure clonarne
+uno da **File → Clona repository…**: URL e cartella di destinazione, e a clone finito il repository si apre. Puoi
+anche avviare Harmonia con il percorso come argomento: `harmonia C:\progetti\orders`.
 
 ## Command palette
 

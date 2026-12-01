@@ -106,6 +106,31 @@ impl GixBackend {
         Ok(status)
     }
 
+    /// `git fetch --all` o `git fetch <remote>`, con il riepilogo dei ref remoti cambiati.
+    fn fetch_from(
+        &self,
+        handle: &RepoHandle,
+        remote: Option<&str>,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<FetchSummary, GitError> {
+        let repo = Self::repo(handle)?;
+        if repo.remote_names().is_empty() {
+            return Err(GitError::NoRemote);
+        }
+        let before = remote_tips(&repo)?;
+        let dir = handle.work_dir.as_deref().unwrap_or(&handle.git_dir);
+        let args: Vec<&str> = match remote {
+            None => vec!["fetch", "--all", "--progress"],
+            Some(r) => vec!["fetch", "--progress", "--", r],
+        };
+        crate::cli::run(dir, &args, timeout, cancel, progress)?;
+        // Si riapre il repository: i ref scritti dal processo git vanno riletti da disco.
+        let after = remote_tips(&Self::repo(handle)?)?;
+        Ok(compare_tips(&before, &after))
+    }
+
     fn repo(handle: &RepoHandle) -> Result<gix::Repository, GitError> {
         let mut repo = gix::open(&handle.git_dir).map_err(|e| GitError::Open(e.to_string()))?;
         repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
@@ -246,12 +271,13 @@ impl GitBackend for GixBackend {
         diff::commit(&Self::repo(handle)?, id)
     }
 
-    fn file_diff(
+    fn file_diff_with(
         &self,
         handle: &RepoHandle,
         change: &harmonia_core::diff::FileChange,
+        options: &harmonia_core::diff::DiffOptions,
     ) -> Result<harmonia_core::diff::FileDiff, GitError> {
-        diff::file_diff(&Self::repo(handle)?, change)
+        diff::file_diff(&Self::repo(handle)?, change, options)
     }
 
     fn commit_summary(&self, handle: &RepoHandle, id: &Oid) -> Result<CommitSummary, GitError> {
@@ -287,26 +313,29 @@ impl GitBackend for GixBackend {
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<FetchSummary, GitError> {
-        let repo = Self::repo(handle)?;
-        if repo.remote_names().is_empty() {
-            return Err(GitError::NoRemote);
-        }
-        let before = remote_tips(&repo)?;
-        let dir = handle.work_dir.as_deref().unwrap_or(&handle.git_dir);
-        crate::cli::run(dir, &["fetch", "--all", "--progress"], timeout, cancel, progress)?;
-        // Si riapre il repository: i ref scritti dal processo git vanno riletti da disco.
-        let after = remote_tips(&Self::repo(handle)?)?;
-        Ok(compare_tips(&before, &after))
+        self.fetch_from(handle, None, timeout, cancel, progress)
     }
 
-    fn working_patch(
+    fn fetch_remote(
+        &self,
+        handle: &RepoHandle,
+        remote: &str,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<FetchSummary, GitError> {
+        self.fetch_from(handle, Some(remote), timeout, cancel, progress)
+    }
+
+    fn working_patch_with(
         &self,
         handle: &RepoHandle,
         path: &harmonia_core::repo::GitPath,
         staged: bool,
         untracked: bool,
+        options: &harmonia_core::diff::DiffOptions,
     ) -> Result<harmonia_core::patch::FilePatch, GitError> {
-        crate::write::working_patch(handle, path, staged, untracked)
+        crate::write::working_patch(handle, path, staged, untracked, options)
     }
 
     fn stage(&self, handle: &RepoHandle, paths: &[harmonia_core::repo::GitPath]) -> Result<(), GitError> {
@@ -494,6 +523,45 @@ impl GitBackend for GixBackend {
 
     fn create_tag(&self, handle: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError> {
         crate::write::create_tag(handle, name, message)
+    }
+
+    fn checkout_remote_branch(&self, handle: &RepoHandle, remote_branch: &str) -> Result<(), GitError> {
+        crate::write::checkout_remote_branch(handle, remote_branch)
+    }
+
+    fn add_remote(&self, handle: &RepoHandle, name: &str, url: &str) -> Result<(), GitError> {
+        crate::write::add_remote(handle, name, url)
+    }
+
+    fn rename_remote(&self, handle: &RepoHandle, old: &str, new: &str) -> Result<(), GitError> {
+        crate::write::rename_remote(handle, old, new)
+    }
+
+    fn set_remote_url(&self, handle: &RepoHandle, name: &str, url: &str, push: bool) -> Result<(), GitError> {
+        crate::write::set_remote_url(handle, name, url, push)
+    }
+
+    fn remove_remote(&self, handle: &RepoHandle, name: &str) -> Result<(), GitError> {
+        crate::write::remove_remote(handle, name)
+    }
+
+    fn config_get(
+        &self,
+        handle: Option<&RepoHandle>,
+        scope: crate::ConfigScope,
+        key: &str,
+    ) -> Result<Option<String>, GitError> {
+        crate::write::config_get(handle, scope, key)
+    }
+
+    fn config_set(
+        &self,
+        handle: Option<&RepoHandle>,
+        scope: crate::ConfigScope,
+        key: &str,
+        value: &str,
+    ) -> Result<(), GitError> {
+        crate::write::config_set(handle, scope, key, value)
     }
 
     fn push_tag(

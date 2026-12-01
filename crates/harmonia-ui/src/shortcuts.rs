@@ -22,10 +22,13 @@ pub enum Action {
     Search,
     Timeline,
     Palette,
+    Settings,
+    OpenRepo,
+    Quit,
 }
 
 impl Action {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Refresh,
         Self::Fetch,
         Self::Pull,
@@ -38,6 +41,9 @@ impl Action {
         Self::Search,
         Self::Timeline,
         Self::Palette,
+        Self::Settings,
+        Self::OpenRepo,
+        Self::Quit,
     ];
 
     /// Nome nel file delle impostazioni.
@@ -55,6 +61,9 @@ impl Action {
             Self::Search => "search",
             Self::Timeline => "timeline",
             Self::Palette => "palette",
+            Self::Settings => "settings",
+            Self::OpenRepo => "open_repo",
+            Self::Quit => "quit",
         }
     }
 
@@ -73,6 +82,9 @@ impl Action {
             Self::Search => t.action_search(),
             Self::Timeline => t.action_timeline(),
             Self::Palette => t.action_palette(),
+            Self::Settings => t.action_settings(),
+            Self::OpenRepo => t.action_open_repo(),
+            Self::Quit => t.menu_quit(),
         }
     }
 }
@@ -115,6 +127,9 @@ impl Preset {
             (_, A::Search) => "Ctrl+F",
             // Non Ctrl+Shift+P (VS Code): nel preset predefinito è il Push.
             (_, A::Palette) => "Ctrl+K",
+            (_, A::Settings) => "Ctrl+Comma",
+            (_, A::OpenRepo) => "Ctrl+O",
+            (_, A::Quit) => "Ctrl+Q",
             (Self::Default, A::Fetch) => "Ctrl+Shift+F",
             (Self::Default, A::Pull) => "Ctrl+Shift+L",
             (Self::Default, A::Push) => "Ctrl+Shift+P",

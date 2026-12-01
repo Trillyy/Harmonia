@@ -1,0 +1,55 @@
+//! Pulsante «Sfoglia…» accanto ai campi percorso: dialogo nativo del sistema (`rfd`).
+//!
+//! Il dialogo è modale e sincrono: la finestra resta ferma finché è aperto, come in ogni app desktop. Il campo
+//! di testo resta modificabile, per incollare un percorso.
+
+use std::path::Path;
+
+use harmonia_i18n::tr;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Folder,
+    /// File `harmonia.toml` (o un altro `.toml`).
+    Manifest,
+}
+
+/// Disegna il pulsante; se l'utente sceglie qualcosa scrive il percorso in `value` e restituisce `true`.
+pub fn button(ui: &mut egui::Ui, value: &mut String, pick: Pick) -> bool {
+    if !ui.button(tr().browse()).clicked() {
+        return false;
+    }
+    let mut dialog = rfd::FileDialog::new();
+    let current = Path::new(value.trim());
+    if current.is_dir() {
+        dialog = dialog.set_directory(current);
+    } else if let Some(parent) = current.parent().filter(|p| p.is_dir()) {
+        dialog = dialog.set_directory(parent);
+    }
+    let chosen = match pick {
+        Pick::Folder => dialog.pick_folder(),
+        Pick::Manifest => dialog.add_filter("TOML", &["toml"]).pick_file(),
+    };
+    match chosen {
+        Some(path) => {
+            *value = path.display().to_string();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Riga "campo + Sfoglia…".
+pub fn path_row(ui: &mut egui::Ui, value: &mut String, hint: &str, pick: Pick, width: f32) -> bool {
+    ui.horizontal(|ui| {
+        let edited = ui
+            .add(
+                egui::TextEdit::singleline(value)
+                    .hint_text(hint)
+                    .desired_width(width - 90.0),
+            )
+            .changed();
+        button(ui, value, pick) || edited
+    })
+    .inner
+}

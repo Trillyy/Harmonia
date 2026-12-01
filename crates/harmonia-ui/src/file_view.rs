@@ -36,6 +36,7 @@ pub struct FileView {
     blame: Option<Result<Vec<BlameLine>, String>>,
     blame_task: Option<Task<Result<Vec<BlameLine>, String>>>,
     cancel: Cancel,
+    diff_options: harmonia_core::diff::DiffOptions,
 }
 
 impl Drop for FileView {
@@ -60,6 +61,7 @@ impl FileView {
             blame: None,
             blame_task: None,
             cancel: Cancel::default(),
+            diff_options: crate::prefs::get().diff_options(),
         }
     }
 
@@ -92,6 +94,13 @@ impl FileView {
 
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.ensure_loaded(ctx);
+        let options = crate::prefs::get().diff_options();
+        if options != self.diff_options {
+            self.diff_options = options;
+            if let Some(index) = self.selected {
+                self.select_commit(index, ctx);
+            }
+        }
         if let Some(r) = self.history_task.as_ref().and_then(Task::take) {
             self.history_task = None;
             self.history = Some(r);
@@ -118,6 +127,7 @@ impl FileView {
         self.selected = Some(index);
         self.diff = None;
         let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+        let options = self.diff_options;
         let task = Task::spawn("file-commit-diff", ctx, move || {
             let detail = backend.commit(&repo, &fc.commit.id).map_err(|e| e.to_string())?;
             let change = detail
@@ -125,7 +135,9 @@ impl FileView {
                 .iter()
                 .find(|f| f.path == fc.path)
                 .ok_or_else(|| tr().file_not_in_commit().to_owned())?;
-            backend.file_diff(&repo, change).map_err(|e| e.to_string())
+            backend
+                .file_diff_with(&repo, change, &options)
+                .map_err(|e| e.to_string())
         });
         self.diff_task = Some((index, task));
     }

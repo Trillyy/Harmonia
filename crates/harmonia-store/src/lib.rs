@@ -118,6 +118,8 @@ pub struct AppearanceSettings {
     pub icons: IconSet,
     /// Lingua dell'interfaccia (`it`, `en`). `None` = quella del sistema.
     pub language: Option<String>,
+    /// Ingrandimento dell'interfaccia (1.0 = 100%).
+    pub zoom: f32,
 }
 
 /// Set di icone dell'interfaccia.
@@ -144,6 +146,7 @@ impl Default for AppearanceSettings {
             density: None,
             icons: IconSet::default(),
             language: None,
+            zoom: 1.0,
         }
     }
 }
@@ -185,10 +188,111 @@ pub struct JobSettings {
     pub max_concurrency: Option<usize>,
 }
 
+/// Comportamento generale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralSettings {
+    /// All'avvio riapre l'ultimo workspace (altrimenti la schermata iniziale).
+    pub reopen_last_workspace: bool,
+    /// Date sempre come data e ora invece di "3 min fa".
+    pub absolute_dates: bool,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self {
+            reopen_last_workspace: true,
+            absolute_dates: false,
+        }
+    }
+}
+
+/// Valori predefiniti delle operazioni Git.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitSettings {
+    /// Pull: `merge`, `rebase` o `ff-only`.
+    pub pull_mode: String,
+    /// Sign-off attivo di default nei commit.
+    pub signoff: bool,
+    /// Lunghezza dell'oggetto del commit oltre cui compare un avviso.
+    pub subject_limit: usize,
+}
+
+impl Default for GitSettings {
+    fn default() -> Self {
+        Self {
+            pull_mode: "merge".into(),
+            signoff: false,
+            subject_limit: 72,
+        }
+    }
+}
+
+/// Opzioni del diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiffSettings {
+    /// Confronta le righe ignorando gli spazi (solo visualizzazione).
+    pub ignore_whitespace: bool,
+    /// Righe invariate mostrate intorno a ogni modifica.
+    pub context_lines: u32,
+}
+
+impl Default for DiffSettings {
+    fn default() -> Self {
+        Self {
+            ignore_whitespace: false,
+            context_lines: 3,
+        }
+    }
+}
+
+/// Rete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkSettings {
+    /// Timeout di fetch, pull, push e clone, per repo.
+    pub timeout_secs: u64,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self { timeout_secs: 300 }
+    }
+}
+
+/// Operazioni di massa e import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BulkSettings {
+    /// «Salta i repo con modifiche locali» attivo di default.
+    pub skip_dirty: bool,
+    /// Livelli di sottocartelle esaminati quando si cercano repository in una cartella.
+    pub scan_depth: usize,
+    /// Cartella proposta per i clone.
+    pub clone_dir: Option<String>,
+}
+
+impl Default for BulkSettings {
+    fn default() -> Self {
+        Self {
+            skip_dirty: true,
+            scan_depth: 4,
+            clone_dir: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
+    pub git: GitSettings,
+    pub diff: DiffSettings,
+    pub network: NetworkSettings,
+    pub bulk: BulkSettings,
     pub jobs: JobSettings,
     /// Workspace aperto all'ultima chiusura (id).
     pub last_workspace: Option<String>,

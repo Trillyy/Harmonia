@@ -12,6 +12,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::model::same_path;
 use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manifest, scan};
 
+use crate::browse::Pick;
 use crate::task::Task;
 
 /// Cosa l'app deve fare dopo un'interazione con il pannello.
@@ -75,14 +76,46 @@ struct ImportResult {
     unreadable: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct WorkspacePanel {
     dialog: Option<Dialog>,
     job: Option<Task<Result<ImportResult, String>>>,
     message: Option<(String, bool)>,
+    /// Livelli di sottocartelle esaminati dalla ricerca dei repository (impostazioni).
+    pub scan_depth: usize,
+    /// Cartella proposta per i clone (impostazioni).
+    pub clone_dir: Option<String>,
 }
 
-fn run_import(target: Target, folder: String, manifest_path: String) -> Result<ImportResult, String> {
+impl Default for WorkspacePanel {
+    fn default() -> Self {
+        Self {
+            dialog: None,
+            job: None,
+            message: None,
+            scan_depth: scan::DEFAULT_DEPTH,
+            clone_dir: None,
+        }
+    }
+}
+
+/// Finestre del pannello aperte da fuori (barra dei menu).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PanelRequest {
+    NewWorkspace,
+    AddFolder(WorkspaceId),
+    AddUrls(WorkspaceId),
+    Import(WorkspaceId),
+    Rename(WorkspaceId),
+    Delete(WorkspaceId),
+}
+
+fn run_import(
+    target: Target,
+    folder: String,
+    manifest_path: String,
+    depth: usize,
+) -> Result<ImportResult, String> {
     let mut result = ImportResult {
         target,
         repos: Vec::new(),
@@ -103,7 +136,7 @@ fn run_import(target: Target, folder: String, manifest_path: String) -> Result<I
         if !root.is_dir() {
             return Err(tr().ws_not_a_folder(folder));
         }
-        let found = scan::find_repos(&root, scan::DEFAULT_DEPTH, &Cancel::default());
+        let found = scan::find_repos(&root, depth, &Cancel::default());
         result.unreadable = found.unreadable.len();
         for path in found.repos {
             if !result.repos.iter().any(|r| same_path(&r.path, &path)) {
@@ -117,9 +150,40 @@ fn run_import(target: Target, folder: String, manifest_path: String) -> Result<I
 impl WorkspacePanel {
     fn start(&mut self, target: Target, folder: String, manifest: String, ctx: &egui::Context) {
         self.message = None;
+        let depth = self.scan_depth;
         self.job = Some(Task::spawn("workspace-import", ctx, move || {
-            run_import(target, folder, manifest)
+            run_import(target, folder, manifest, depth)
         }));
+    }
+
+    /// Apre una finestra del pannello (dalla barra dei menu).
+    pub fn request(&mut self, request: PanelRequest, list: &WorkspaceList) {
+        let clone_dir = self.clone_dir.clone().unwrap_or_default();
+        self.dialog = Some(match request {
+            PanelRequest::NewWorkspace => Dialog::New {
+                name: String::new(),
+                folder: String::new(),
+                manifest: String::new(),
+            },
+            PanelRequest::AddFolder(ws) => Dialog::AddFolder {
+                ws,
+                folder: String::new(),
+            },
+            PanelRequest::AddUrls(ws) => Dialog::AddUrls {
+                ws,
+                folder: clone_dir,
+                urls: String::new(),
+            },
+            PanelRequest::Import(ws) => Dialog::Import {
+                ws,
+                manifest: String::new(),
+            },
+            PanelRequest::Rename(ws) => {
+                let name = list.get(&ws).map(|w| w.name.clone()).unwrap_or_default();
+                Dialog::Rename { ws, name }
+            }
+            PanelRequest::Delete(ws) => Dialog::Delete { ws },
+        });
     }
 
     /// Applica i risultati dei lavori in background alla lista.
@@ -238,7 +302,7 @@ impl WorkspacePanel {
                         if ui.button(tr().ws_add_url()).clicked() {
                             self.dialog = Some(Dialog::AddUrls {
                                 ws: ws.id.clone(),
-                                folder: String::new(),
+                                folder: self.clone_dir.clone().unwrap_or_default(),
                                 urls: String::new(),
                             });
                             ui.close();
@@ -320,7 +384,7 @@ impl WorkspacePanel {
         let mut close = false;
         let mut actions = Vec::new();
         let mut start: Option<(Target, String, String)> = None;
-        let path_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
+        let text_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
             ui.label(label);
             ui.add(
                 egui::TextEdit::singleline(value)
@@ -328,6 +392,11 @@ impl WorkspacePanel {
                     .desired_width(420.0),
             );
         };
+        let path_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, pick: Pick| {
+            ui.label(label);
+            crate::browse::path_row(ui, value, hint, pick, 430.0);
+        };
+        let depth = self.scan_depth;
         let modal = egui::Modal::new(egui::Id::unique("workspace-dialog")).show(ctx, |ui| {
             ui.set_width(440.0);
             match dialog {
@@ -337,9 +406,21 @@ impl WorkspacePanel {
                     manifest,
                 } => {
                     ui.heading(tr().ws_new());
-                    path_field(ui, tr().ws_name(), name, tr().ws_name_hint());
-                    path_field(ui, tr().ws_scan_folder(), folder, tr().ws_scan_folder_hint());
-                    path_field(ui, tr().ws_manifest_optional(), manifest, tr().ws_manifest_hint());
+                    text_field(ui, tr().ws_name(), name, tr().ws_name_hint());
+                    path_field(
+                        ui,
+                        tr().ws_scan_folder(),
+                        folder,
+                        tr().ws_scan_folder_hint(),
+                        Pick::Folder,
+                    );
+                    path_field(
+                        ui,
+                        tr().ws_manifest_optional(),
+                        manifest,
+                        tr().ws_manifest_hint(),
+                        Pick::Manifest,
+                    );
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let ok = !name.trim().is_empty() || !manifest.trim().is_empty();
@@ -365,8 +446,8 @@ impl WorkspacePanel {
                 }
                 Dialog::AddFolder { ws, folder } => {
                     ui.heading(tr().ws_add_folder_title());
-                    ui.label(RichText::new(tr().ws_scan_depth(scan::DEFAULT_DEPTH)).small());
-                    path_field(ui, tr().ws_folder(), folder, tr().ws_folder_hint());
+                    ui.label(RichText::new(tr().ws_scan_depth(depth)).small());
+                    path_field(ui, tr().ws_folder(), folder, tr().ws_folder_hint(), Pick::Folder);
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
@@ -385,7 +466,13 @@ impl WorkspacePanel {
                 }
                 Dialog::AddUrls { ws, folder, urls } => {
                     ui.heading(tr().ws_add_url_title());
-                    path_field(ui, tr().ws_destination(), folder, tr().ws_destination_hint());
+                    path_field(
+                        ui,
+                        tr().ws_destination(),
+                        folder,
+                        tr().ws_destination_hint(),
+                        Pick::Folder,
+                    );
                     ui.label(tr().ws_urls_label());
                     ui.add(
                         egui::TextEdit::multiline(urls)
@@ -426,7 +513,13 @@ impl WorkspacePanel {
                 }
                 Dialog::Import { ws, manifest } => {
                     ui.heading(tr().ws_import_title());
-                    path_field(ui, tr().ws_manifest_file(), manifest, tr().ws_manifest_hint());
+                    path_field(
+                        ui,
+                        tr().ws_manifest_file(),
+                        manifest,
+                        tr().ws_manifest_hint(),
+                        Pick::Manifest,
+                    );
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled(!manifest.trim().is_empty(), egui::Button::new(tr().ws_import()))

@@ -94,6 +94,8 @@ pub struct WorkingCopyView {
     job: Option<WriteJob>,
     message: Option<(String, bool)>,
     confirm: Option<Confirm>,
+    /// Opzioni con cui è stata letta la patch mostrata.
+    diff_options: harmonia_core::diff::DiffOptions,
 }
 
 impl WorkingCopyView {
@@ -114,7 +116,8 @@ impl WorkingCopyView {
             body: String::new(),
             amend: false,
             commit_requested: false,
-            signoff: false,
+            signoff: crate::prefs::get().signoff,
+            diff_options: crate::prefs::get().diff_options(),
             amend_task: None,
             job: None,
             message: None,
@@ -161,9 +164,11 @@ impl WorkingCopyView {
             return;
         }
         let (backend, repo, s) = (Arc::clone(&self.backend), self.repo.clone(), sel.clone());
+        self.diff_options = crate::prefs::get().diff_options();
+        let options = self.diff_options;
         let task = Task::spawn("working-patch", ctx, move || {
             backend
-                .working_patch(&repo, &s.path, s.staged, s.untracked)
+                .working_patch_with(&repo, &s.path, s.staged, s.untracked, &options)
                 .map_err(|e| e.to_string())
         });
         if self.selected.as_ref() != Some(&sel) {
@@ -173,6 +178,16 @@ impl WorkingCopyView {
         }
         self.selected = Some(sel.clone());
         self.patch_task = Some((sel, task));
+    }
+
+    /// Opzioni del diff cambiate nelle impostazioni: si rilegge il file selezionato.
+    pub fn check_options(&mut self, ctx: &egui::Context) {
+        if crate::prefs::get().diff_options() != self.diff_options
+            && let Some(sel) = self.selected.clone()
+            && !sel.conflicted
+        {
+            self.select(sel, ctx);
+        }
     }
 
     /// Ricarica il diff del file selezionato (dopo una scrittura o un cambiamento esterno).
@@ -602,7 +617,7 @@ impl WorkingCopyView {
                 .desired_width(f32::INFINITY),
         );
         let len = self.subject.chars().count();
-        if len > 72 {
+        if len > crate::prefs::get().subject_limit {
             ui.label(
                 RichText::new(tr().wc_subject_too_long(len))
                     .small()
@@ -747,7 +762,16 @@ impl WorkingCopyView {
             ui.label(RichText::new(tr().wc_no_content_diff()).color(muted));
             return;
         }
-        ui.label(RichText::new(tr().wc_line_help()).small().color(muted));
+        if self.diff_options.ignore_whitespace {
+            // La patch senza spazi non corrisponde al file: niente staging per blocchi o righe.
+            ui.label(
+                RichText::new(tr().wc_whitespace_whole_file())
+                    .small()
+                    .color(muted),
+            );
+        } else {
+            ui.label(RichText::new(tr().wc_line_help()).small().color(muted));
+        }
         self.patch_rows(ui, theme, &patch, &sel, busy, ctx);
     }
 
@@ -831,6 +855,7 @@ impl WorkingCopyView {
         let gutter = num_w * 2.0 + 40.0;
         let mut clicked: Option<((usize, usize), bool)> = None;
         let mut hunk_action: Option<(usize, PatchTarget)> = None;
+        let partial = !self.diff_options.ignore_whitespace;
 
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -847,7 +872,8 @@ impl WorkingCopyView {
                                     ui.set_min_height(row_h);
                                     ui.label(RichText::new(header).monospace().color(muted));
                                     ui.add_space(12.0);
-                                    if sel.staged {
+                                    if !partial {
+                                    } else if sel.staged {
                                         if ui
                                             .add_enabled(
                                                 !busy,
@@ -895,7 +921,7 @@ impl WorkingCopyView {
                                 );
                                 let galley = ui.fonts_mut(|f| f.layout_job(job));
                                 let width = (gutter + 8.0 + galley.size().x).max(min_w);
-                                let sense = if line.kind == LineKind::Context {
+                                let sense = if line.kind == LineKind::Context || !partial {
                                     Sense::hover()
                                 } else {
                                     Sense::click()

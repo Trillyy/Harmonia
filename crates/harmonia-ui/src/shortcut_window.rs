@@ -22,112 +22,114 @@ impl ShortcutWindow {
     /// Restituisce `false` quando la finestra va chiusa. Modifica `settings` sul posto.
     pub fn show(&mut self, ctx: &egui::Context, theme: &Theme, settings: &mut ShortcutSettings) -> bool {
         let mut open = true;
-        if let Some(action) = self.capturing {
-            self.capture(ctx, action, settings);
-        }
-        let map = Keymap::new(settings);
         egui::Window::new(tr().shortcuts_title())
             .id(egui::Id::unique("shortcut-window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(560.0)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Preset");
-                    let current = Preset::parse(&settings.preset);
-                    egui::ComboBox::from_id_salt("shortcut-preset")
-                        .selected_text(current.label())
-                        .show_ui(ui, |ui| {
-                            for p in Preset::ALL {
-                                if ui.selectable_label(p == current, p.label()).clicked() {
-                                    settings.preset = p.key().into();
-                                }
-                            }
-                        });
-                    if !settings.overrides.is_empty()
-                        && ui
-                            .button(tr().shortcuts_reset_all())
-                            .on_hover_text(tr().shortcuts_reset_all_hint())
-                            .clicked()
-                    {
-                        settings.overrides.clear();
-                    }
-                });
-                ui.add_space(6.0);
-                let conflicts = map.conflicts();
-                egui::Grid::new("shortcut-grid")
-                    .num_columns(4)
-                    .striped(true)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        for a in Action::ALL {
-                            ui.label(a.label());
-                            let in_conflict = map
-                                .binding(a)
-                                .is_some_and(|b| conflicts.iter().any(|(k, _)| *k == b));
-                            let text = if self.capturing == Some(a) {
-                                RichText::new(tr().shortcuts_capturing())
-                                    .italics()
-                                    .color(theme.ui.accent)
-                            } else {
-                                match map.binding(a) {
-                                    Some(s) => RichText::new(ctx.format_shortcut(&s)).monospace().color(
-                                        if in_conflict {
-                                            theme.ui.warning
-                                        } else {
-                                            theme.ui.text_strong
-                                        },
-                                    ),
-                                    None => RichText::new("—").color(theme.ui.text_muted),
-                                }
-                            };
-                            ui.label(text);
-                            ui.horizontal(|ui| {
-                                if ui.small_button(tr().shortcuts_change()).clicked() {
-                                    self.capturing = Some(a);
-                                }
-                                if map.binding(a).is_some()
-                                    && ui.small_button(tr().shortcuts_none()).clicked()
-                                {
-                                    settings.overrides.insert(a.key().into(), String::new());
-                                }
-                                if settings.overrides.contains_key(a.key())
-                                    && ui
-                                        .small_button("Preset")
-                                        .on_hover_text(tr().shortcuts_back_to_preset())
-                                        .clicked()
-                                {
-                                    settings.overrides.remove(a.key());
-                                }
-                            });
-                            ui.end_row();
-                        }
-                    });
-                if !conflicts.is_empty() {
-                    ui.add_space(6.0);
-                    for (k, actions) in &conflicts {
-                        let names: Vec<&str> = actions.iter().map(|a| a.label()).collect();
-                        ui.label(
-                            RichText::new(
-                                tr().shortcuts_conflict(&ctx.format_shortcut(k), &names.join(", ")),
-                            )
-                            .small()
-                            .color(theme.ui.warning),
-                        );
-                    }
-                }
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(tr().shortcuts_footer())
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
-            });
+            .show(ctx, |ui| self.contents(ui, theme, settings));
         if !open {
             self.capturing = None;
         }
         open
+    }
+
+    /// Preset, elenco delle azioni con la loro scorciatoia e conflitti; usato anche nelle Impostazioni.
+    pub fn contents(&mut self, ui: &mut egui::Ui, theme: &Theme, settings: &mut ShortcutSettings) {
+        let ctx = ui.ctx().clone();
+        if let Some(action) = self.capturing {
+            self.capture(&ctx, action, settings);
+        }
+        let map = Keymap::new(settings);
+        ui.horizontal(|ui| {
+            ui.label("Preset");
+            let current = Preset::parse(&settings.preset);
+            egui::ComboBox::from_id_salt("shortcut-preset")
+                .selected_text(current.label())
+                .show_ui(ui, |ui| {
+                    for p in Preset::ALL {
+                        if ui.selectable_label(p == current, p.label()).clicked() {
+                            settings.preset = p.key().into();
+                        }
+                    }
+                });
+            if !settings.overrides.is_empty()
+                && ui
+                    .button(tr().shortcuts_reset_all())
+                    .on_hover_text(tr().shortcuts_reset_all_hint())
+                    .clicked()
+            {
+                settings.overrides.clear();
+            }
+        });
+        ui.add_space(6.0);
+        let conflicts = map.conflicts();
+        egui::Grid::new("shortcut-grid")
+            .num_columns(4)
+            .striped(true)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                for a in Action::ALL {
+                    ui.label(a.label());
+                    let in_conflict = map
+                        .binding(a)
+                        .is_some_and(|b| conflicts.iter().any(|(k, _)| *k == b));
+                    let text = if self.capturing == Some(a) {
+                        RichText::new(tr().shortcuts_capturing())
+                            .italics()
+                            .color(theme.ui.accent)
+                    } else {
+                        match map.binding(a) {
+                            Some(s) => {
+                                RichText::new(ctx.format_shortcut(&s))
+                                    .monospace()
+                                    .color(if in_conflict {
+                                        theme.ui.warning
+                                    } else {
+                                        theme.ui.text_strong
+                                    })
+                            }
+                            None => RichText::new("—").color(theme.ui.text_muted),
+                        }
+                    };
+                    ui.label(text);
+                    ui.horizontal(|ui| {
+                        if ui.small_button(tr().shortcuts_change()).clicked() {
+                            self.capturing = Some(a);
+                        }
+                        if map.binding(a).is_some() && ui.small_button(tr().shortcuts_none()).clicked() {
+                            settings.overrides.insert(a.key().into(), String::new());
+                        }
+                        if settings.overrides.contains_key(a.key())
+                            && ui
+                                .small_button("Preset")
+                                .on_hover_text(tr().shortcuts_back_to_preset())
+                                .clicked()
+                        {
+                            settings.overrides.remove(a.key());
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        if !conflicts.is_empty() {
+            ui.add_space(6.0);
+            for (k, actions) in &conflicts {
+                let names: Vec<&str> = actions.iter().map(|a| a.label()).collect();
+                ui.label(
+                    RichText::new(tr().shortcuts_conflict(&ctx.format_shortcut(k), &names.join(", ")))
+                        .small()
+                        .color(theme.ui.warning),
+                );
+            }
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(tr().shortcuts_footer())
+                .small()
+                .color(theme.ui.text_muted),
+        );
     }
 
     /// Prende il primo tasto premuto (non un modificatore da solo) e lo assegna; Esc annulla.

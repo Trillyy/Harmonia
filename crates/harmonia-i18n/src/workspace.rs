@@ -30,6 +30,7 @@ strings! {
     out_conflicts_to_resolve => "conflitti da risolvere", "conflicts to resolve";
     out_nothing_staged => "niente in stage", "nothing staged";
     out_tag_exists => "tag già presente", "tag already exists";
+    out_remote_exists => "remote già presente", "remote already exists";
     out_created_no_remote => "creato (nessun remote: non pubblicato)", "created (no remote: not pushed)";
     out_no_url => "nessun URL", "no URL";
     out_folder_exists => "cartella già presente", "folder already exists";
@@ -40,6 +41,26 @@ strings! {
 }
 
 impl Tr {
+    pub fn out_remote_added(self, url: &str) -> String {
+        choose!(self, format!("aggiunto: {url}"), format!("added: {url}"))
+    }
+
+    pub fn out_remote_added_fetched(self, url: &str) -> String {
+        choose!(
+            self,
+            format!("aggiunto e scaricato: {url}"),
+            format!("added and fetched: {url}")
+        )
+    }
+
+    pub fn out_remote_fetch_failed(self, url: &str, e: impl std::fmt::Display) -> String {
+        choose!(
+            self,
+            format!("aggiunto ({url}), ma il fetch non è riuscito: {e}"),
+            format!("added ({url}), but the fetch failed: {e}")
+        )
+    }
+
     pub fn out_published_as(self, remote: &str, branch: &str) -> String {
         choose!(
             self,

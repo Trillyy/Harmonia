@@ -10,10 +10,10 @@ grafo, diff, staging per righe, commit, branch, merge, rebase e risoluzione dei 
 1. [Installazione](installazione.md)
 2. [Primi passi](primi-passi.md): workspace, repository, layout della finestra
 3. [Dashboard](dashboard.md): stato dei repository, filtri, ricerca e timeline
-4. [Repository](repository.md): history, commit, branch, tag, stash, merge e rebase
+4. [Repository](repository.md): history, commit, branch, remote, tag, stash, merge e rebase
 5. [Working copy](working-copy.md): staging, commit, scarto delle modifiche, conflitti
 6. [Operazioni di massa](operazioni-di-massa.md): fetch, pull, push, branch, commit, tag e comandi su più repo
-7. [Personalizzazione](personalizzazione.md): temi, editor dei temi, font, lingua, scorciatoie
+7. [Impostazioni e personalizzazione](personalizzazione.md): impostazioni, temi, editor dei temi, font, lingua, scorciatoie
 8. [Riferimento](riferimento.md): scorciatoie, manifest `harmonia.toml`, file e cartelle
 
 ## In breve

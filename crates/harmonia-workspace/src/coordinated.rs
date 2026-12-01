@@ -18,7 +18,7 @@ use harmonia_git::{GitBackend, GitError};
 use crate::bulk::{Outcome, RepoOp};
 use crate::command::{self, CommandError};
 use crate::model::RepoEntry;
-use crate::ops::FETCH_TIMEOUT;
+use crate::ops::network_timeout;
 
 /// Timeout dei comandi personalizzati (build e test possono essere lunghi).
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -189,7 +189,7 @@ pub fn pull_all_op(backend: Arc<dyn GitBackend>, mode: PullMode, skip_dirty: boo
             return Ok(Outcome::Skipped(tr().out_local_changes().into()));
         }
         Ok(outcome(
-            b.pull(repo, mode, FETCH_TIMEOUT, cancel, progress)
+            b.pull(repo, mode, network_timeout(), cancel, progress)
                 .map(|()| tr().out_updated().into()),
         ))
     })
@@ -222,7 +222,7 @@ pub fn push_all_op(backend: Arc<dyn GitBackend>, set_upstream: bool) -> Arc<Repo
             None => tr().out_published().into(),
         };
         Ok(outcome(
-            b.push(repo, &options, FETCH_TIMEOUT, cancel, progress)
+            b.push(repo, &options, network_timeout(), cancel, progress)
                 .map(|()| text),
         ))
     })
@@ -273,7 +273,7 @@ pub fn tag_op(
             return Ok(Outcome::Ok(tr().out_created_no_remote().into()));
         };
         Ok(
-            match b.push_tag(repo, remote, &name, FETCH_TIMEOUT, cancel, progress) {
+            match b.push_tag(repo, remote, &name, network_timeout(), cancel, progress) {
                 Ok(()) => Outcome::Ok(tr().out_tag_pushed(remote)),
                 Err(e) => Outcome::Failed(tr().out_tag_push_failed(e)),
             },
@@ -298,7 +298,7 @@ pub fn clone_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
                         url,
                         &entry.path,
                         entry.branch.as_deref(),
-                        FETCH_TIMEOUT,
+                        network_timeout(),
                         cancel,
                         progress,
                     )
@@ -306,6 +306,47 @@ pub fn clone_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
             )
         },
     )
+}
+
+/// URL di un remote da un modello: `{repo}` = nome della cartella del repo, `{name}` = nome nel workspace.
+pub fn remote_url(template: &str, entry: &RepoEntry) -> String {
+    let folder = entry
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    template
+        .trim()
+        .replace("{repo}", &folder)
+        .replace("{name}", &entry.name())
+}
+
+/// Aggiunge lo stesso remote (URL dal modello) dove non esiste; eventualmente ne fa il fetch.
+pub fn add_remote_op(
+    backend: Arc<dyn GitBackend>,
+    name: String,
+    url_template: String,
+    fetch: bool,
+) -> Arc<RepoOp<String>> {
+    with_repo(backend, move |b, repo, entry, cancel, progress| {
+        if names(b, repo)?.remotes.contains(&name) {
+            return Ok(Outcome::Skipped(tr().out_remote_exists().into()));
+        }
+        let url = remote_url(&url_template, entry);
+        if let Err(e) = b.add_remote(repo, &name, &url) {
+            return Ok(Outcome::Failed(e.to_string()));
+        }
+        if !fetch {
+            return Ok(Outcome::Ok(tr().out_remote_added(&url)));
+        }
+        Ok(
+            match b.fetch_remote(repo, &name, network_timeout(), cancel, progress) {
+                Ok(_) => Outcome::Ok(tr().out_remote_added_fetched(&url)),
+                Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
+                Err(e) => Outcome::Failed(tr().out_remote_fetch_failed(&url, e)),
+            },
+        )
+    })
 }
 
 /// Comando personalizzato: esito `Ok` con l'output se termina con codice 0, altrimenti `Failed` con l'output.

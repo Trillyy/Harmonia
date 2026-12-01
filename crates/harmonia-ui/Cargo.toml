@@ -19,6 +19,7 @@ harmonia-syntax.workspace = true
 harmonia-theme.workspace = true
 harmonia-workspace.workspace = true
 harmonia-watch.workspace = true
+rfd.workspace = true
 tracing.workspace = true
 
 [lints]

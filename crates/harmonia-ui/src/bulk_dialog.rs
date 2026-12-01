@@ -28,10 +28,11 @@ pub enum BulkKind {
     Tag,
     Clone,
     Command,
+    AddRemote,
 }
 
 impl BulkKind {
-    pub const MENU: [BulkKind; 9] = [
+    pub const MENU: [BulkKind; 10] = [
         Self::CreateBranch,
         Self::Checkout,
         Self::DeleteBranch,
@@ -40,6 +41,7 @@ impl BulkKind {
         Self::Commit,
         Self::Tag,
         Self::Clone,
+        Self::AddRemote,
         Self::Command,
     ];
 
@@ -54,6 +56,7 @@ impl BulkKind {
             Self::Tag => tr().bulk_tag(),
             Self::Clone => tr().bulk_clone_missing(),
             Self::Command => tr().bulk_run_command(),
+            Self::AddRemote => tr().bulk_add_remote(),
         }
     }
 
@@ -88,6 +91,8 @@ pub struct BulkDialog {
     push_tag: bool,
     command: String,
     recent_commands: Vec<String>,
+    url_template: String,
+    fetch_after: bool,
 }
 
 /// Operazione pronta da avviare.
@@ -110,14 +115,16 @@ impl BulkDialog {
             message: String::new(),
             checkout: true,
             missing: MissingBranch::Skip,
-            skip_dirty: true,
+            skip_dirty: crate::prefs::get().skip_dirty,
             force: false,
-            pull_mode: PullMode::Merge,
+            pull_mode: crate::prefs::get().pull_mode,
             set_upstream: true,
-            signoff: false,
+            signoff: crate::prefs::get().signoff,
             push_tag: true,
             command: recent_commands.first().cloned().unwrap_or_default(),
             recent_commands,
+            url_template: String::new(),
+            fetch_after: true,
         }
     }
 
@@ -133,6 +140,12 @@ impl BulkDialog {
             BulkKind::Tag => crate::repo_view::valid_branch_name(&self.name),
             BulkKind::Commit => !self.message.trim().is_empty(),
             BulkKind::Command => !self.command.trim().is_empty(),
+            BulkKind::AddRemote => {
+                let n = self.name.trim();
+                crate::repo_view::valid_branch_name(n)
+                    && !n.contains('/')
+                    && !self.url_template.trim().is_empty()
+            }
             BulkKind::PullAll | BulkKind::PushAll | BulkKind::Clone => true,
         }
     }
@@ -265,6 +278,13 @@ impl BulkDialog {
                     Plan::Run(tr().plan_tag_on(&s.branch(), &push.unwrap_or_default()))
                 }
             }
+            BulkKind::AddRemote => {
+                if s.names.remotes.iter().any(|r| r == name) {
+                    Plan::Skip(tr().out_remote_exists().into())
+                } else {
+                    Plan::Run(coordinated::remote_url(&self.url_template, entry))
+                }
+            }
             BulkKind::Clone | BulkKind::Command => Plan::Unknown,
         }
     }
@@ -351,6 +371,21 @@ impl BulkDialog {
             BulkKind::Clone => {
                 ui.label(RichText::new(tr().bulk_clone_note()).small());
             }
+            BulkKind::AddRemote => {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.name)
+                        .hint_text("upstream")
+                        .desired_width(400.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.url_template)
+                        .hint_text("git@github.com:mio-fork/{repo}.git")
+                        .desired_width(400.0)
+                        .font(egui::TextStyle::Monospace),
+                );
+                ui.label(RichText::new(tr().bulk_remote_template_note()).small());
+                ui.checkbox(&mut self.fetch_after, tr().remote_fetch_after());
+            }
             BulkKind::Command => {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.command)
@@ -417,6 +452,16 @@ impl BulkDialog {
             BulkKind::Clone => (
                 tr().clone_label().to_owned(),
                 coordinated::clone_op(backend),
+                None,
+            ),
+            BulkKind::AddRemote => (
+                tr().bulk_label_add_remote(&name),
+                coordinated::add_remote_op(
+                    backend,
+                    name,
+                    self.url_template.trim().to_owned(),
+                    self.fetch_after,
+                ),
                 None,
             ),
             BulkKind::Command => {

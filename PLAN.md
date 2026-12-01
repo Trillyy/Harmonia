@@ -445,6 +445,17 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 - [x] Documentazione utente — guida in italiano in `docs/guida/` (installazione, primi passi, dashboard, repository, working copy, operazioni di massa, personalizzazione, riferimento con scorciatoie, manifest, file e cartelle, problemi comuni), verificata sul codice; `README.md` alla radice. Versione inglese da fare se servirà
 - [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
 
+### M7 — Rifinitura dell'interfaccia
+- [x] Remote multipli. Backend: `add_remote`, `rename_remote`, `set_remote_url` (anche URL di push separato), `remove_remote`, `fetch_remote` (un solo remote), `checkout_remote_branch` (`git switch --track`, non ambiguo con più remote), `config_get`/`config_set`. UI: «+» su REMOTES, menu contestuale (fetch, URL, rinomina, rimuovi con conferma), checkout e merge dei branch remoti, scelta del remote nel Push. Operazione di massa «Aggiungi remote» con URL da modello (`{repo}`, `{name}`) e anteprima
+- [x] Working copy solo come scheda: tolta la sezione WORKING COPY dalla barra laterale; schede History / Working copy con icone
+- [x] Finestra Impostazioni (Ctrl+,) a sezioni: Generale (lingua, avvio, date), Aspetto (ex menu Aspetto, + zoom), Git (identità globale e del repo, merge tool, pull/sign-off predefiniti, limite dell'oggetto), Diff (ignora spazi, righe di contesto), Rete e job (timeout, operazioni contemporanee), Operazioni di massa («salta modificati», profondità di scansione, cartella dei clone), Scorciatoie, Avanzate (cartelle, ripristino). **Deciso:** le costanti diventano impostazioni con gli stessi valori predefiniti; le viste le leggono da `prefs` (un `Arc` dietro un `RwLock`, letto per frame), il timeout di rete sta in `harmonia_workspace::ops` (atomico) perché lo usano le operazioni di dominio. **Scartato:** «a capo delle righe lunghe» nei diff, che richiede righe ad altezza variabile e romperebbe la lista virtualizzata (diff grandi più lenti)
+- [x] Barra dei menu (File, Modifica, Visualizza, Repository, Workspace, Aiuto). Le voci producono gli stessi `Command` della palette. Toolbar alleggerita: tolti il campo del percorso (ora File → Apri repository…, Ctrl+O) e il menu Aspetto. Nuove azioni rimappabili: Impostazioni, Apri repository, Esci. Zoom con Ctrl +/− (quello di egui) salvato nelle impostazioni
+- [x] Dialoghi nativi «Sfoglia…» per i percorsi (`rfd` 0.18, MIT; su Linux portale XDG). Richiede Rust 1.92: MSRV del workspace portata da 1.90 a 1.92
+- [x] Proposte aggiuntive: Clona repository dal menu File (si apre a clone finito), Nuovo tag sul singolo repo, barra laterale nascondibile, Informazioni su Harmonia
+- [ ] Audit dei test di fine milestone (§7): operazioni sui remote nel backend, `add_remote_op` con errori parziali, impostazioni lette da un `settings.toml` vecchio, diff con spazi ignorati e contesti diversi (patch di staging comprese)
+
+> Misure M7: primo frame 178–202 ms (invariato).
+
 ### Dopo la 1.0 (backlog)
 - Aggiornamento automatico — **rimandato in M6** (non serve per la 1.0). Da decidere quando lo si riprende: endpoint degli aggiornamenti (es. release GitHub), chiave di firma, controllo automatico o manuale. Candidato: `cargo-packager-updater`, compatibile con i pacchetti attuali
 - Integrazione GitHub/GitLab/Azure DevOps (PR, CI status per repo nella dashboard)

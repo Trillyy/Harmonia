@@ -332,7 +332,10 @@ fn user_guide_example_inherits_through_two_levels() {
     assert_eq!(t.ui.accent, accent);
     assert_eq!(t.ui.selection_bg, parse_hex("#ff9e6440").unwrap());
     assert_eq!(t.graph.lanes.len(), 4);
-    assert_eq!(t.graph.lanes[0], nord.graph.lanes[0], "$blue della palette di nord");
+    assert_eq!(
+        t.graph.lanes[0], nord.graph.lanes[0],
+        "$blue della palette di nord"
+    );
     assert_eq!(t.graph.lanes[3], accent);
     // Il resto viene da nord (che a sua volta cambia la palette di harmonia-dark).
     assert_eq!(t.diff.syntax_theme, "Nord");

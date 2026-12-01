@@ -8,7 +8,9 @@ use std::sync::Arc;
 use gix::bstr::ByteSlice;
 use gix::diff::blob::{Algorithm, Diff, InternedInput};
 use harmonia_core::Oid;
-use harmonia_core::diff::{CommitDetail, DiffContent, Edit, FileChange, FileDiff, Signature, unified_rows};
+use harmonia_core::diff::{
+    CommitDetail, DiffContent, DiffOptions, Edit, FileChange, FileDiff, Signature, unified_rows_with,
+};
 use harmonia_core::repo::{Change, GitPath};
 
 use super::oid;
@@ -151,7 +153,11 @@ fn is_binary(data: &[u8]) -> bool {
     data[..data.len().min(BINARY_PROBE)].contains(&0)
 }
 
-pub(super) fn file_diff(repo: &gix::Repository, change: &FileChange) -> Result<FileDiff, GitError> {
+pub(super) fn file_diff(
+    repo: &gix::Repository,
+    change: &FileChange,
+    options: &DiffOptions,
+) -> Result<FileDiff, GitError> {
     let path = change.path.clone();
     let done = |content| {
         Ok(FileDiff {
@@ -182,7 +188,25 @@ pub(super) fn file_diff(repo: &gix::Repository, change: &FileChange) -> Result<F
 
     let old_text: Arc<str> = String::from_utf8_lossy(old.as_deref().unwrap_or_default()).into();
     let new_text: Arc<str> = String::from_utf8_lossy(new.as_deref().unwrap_or_default()).into();
-    let input = InternedInput::new(&*old_text, &*new_text);
+    // Con "ignora gli spazi" si confrontano righe senza spazi, ma si mostrano quelle originali: la
+    // normalizzazione è riga per riga, quindi gli indici delle modifiche restano validi.
+    let normalized = |text: &str| -> String {
+        text.split_inclusive('\n')
+            .map(|l| {
+                let mut n: String = l.chars().filter(|c| !c.is_whitespace()).collect();
+                if l.ends_with('\n') {
+                    n.push('\n');
+                }
+                n
+            })
+            .collect()
+    };
+    let (old_cmp, new_cmp) = if options.ignore_whitespace {
+        (normalized(&old_text).into(), normalized(&new_text).into())
+    } else {
+        (Arc::clone(&old_text), Arc::clone(&new_text))
+    };
+    let input = InternedInput::new(&*old_cmp, &*new_cmp);
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     // Sposta i blocchi ambigui sui confini più leggibili (come l'"indent heuristic" di git).
     diff.postprocess_lines(&input);
@@ -196,7 +220,8 @@ pub(super) fn file_diff(repo: &gix::Repository, change: &FileChange) -> Result<F
 
     let old_lines: Vec<&str> = old_text.split_inclusive('\n').collect();
     let new_lines: Vec<&str> = new_text.split_inclusive('\n').collect();
-    let (rows, additions, deletions, truncated) = unified_rows(&old_lines, &new_lines, &edits);
+    let (rows, additions, deletions, truncated) =
+        unified_rows_with(&old_lines, &new_lines, &edits, options.context.clamp(1, 10));
     Ok(FileDiff {
         path,
         content: DiffContent::Text {

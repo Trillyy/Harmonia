@@ -50,17 +50,42 @@ Dal dettaglio di un commit o dalla working copy, con un file selezionato:
 
 Harmonia rifiuta i nomi che git non accetta (spazi, `..`, `~`, `^`, `:` e simili) prima ancora di provarci.
 
+## Remote
+
+La sezione **REMOTES** della barra laterale elenca i remote del repository, ciascuno con i suoi branch. Un
+repository può avere più remote: per esempio `origin` per il tuo fork e `upstream` per il progetto originale.
+
+- **+** accanto a *REMOTES* (o **Repository → Aggiungi remote…**): nome e URL del nuovo remote. Con *Fetch dopo
+  l'aggiunta* Harmonia ne scarica subito i branch.
+- Tasto destro su un remote:
+  - **Fetch di questo remote**: scarica le novità solo da quel remote;
+  - **Modifica URL…**: URL di fetch e, se serve, un URL di push diverso (vuoto = uguale a quello di fetch);
+  - **Rinomina…**;
+  - **Rimuovi…**: toglie il remote e i suoi branch remoti. I branch locali che lo seguivano restano, ma senza
+    upstream.
+- Doppio clic su un branch remoto, o tasto destro → **Checkout (crea branch locale)**: crea il branch locale che
+  lo segue e ci passa. Dal tasto destro anche *Nuovo branch da qui…* e *Merge nel branch corrente*.
+
+Per aggiungere lo stesso remote a tutti i repository di un workspace c'è l'operazione di massa
+[Aggiungi remote](operazioni-di-massa.md#aggiungi-remote).
+
+## Nuovo tag
+
+**Repository → Nuovo tag…** crea un tag sul commit corrente: con un messaggio il tag è annotato, senza è leggero.
+Con *Pubblica il tag sul remote* viene inviato anche a `origin` (o al primo remote).
+
 ## Fetch, pull e push
 
 Dalla toolbar, con un repository aperto:
 
 - **Fetch** (Ctrl+Shift+F): scarica le novità da tutti i remote senza toccare i tuoi file.
-- **Pull** (Ctrl+Shift+L): integra le novità del remote nel branch corrente. Puoi scegliere tra
+- **Pull** (Ctrl+Shift+L): integra le novità del remote nel branch corrente. La modalità proposta si sceglie
+  nelle [Impostazioni](personalizzazione.md#git). Puoi scegliere tra
   - *Merge*: crea un commit di merge se le storie sono divergenti;
   - *Rebase*: riapplica i tuoi commit locali sopra quelli remoti;
   - *Solo fast-forward*: aggiorna solo se non ci sono commit locali, altrimenti non tocca nulla.
 - **Push** (Ctrl+Shift+P): pubblica il branch corrente. Se il branch non ha ancora un upstream, Harmonia lo
-  imposta. **Forza** usa `--force-with-lease`: sovrascrive il branch remoto, ma git rifiuta l'operazione se
+  imposta; con più remote scegli su quale. **Forza** usa `--force-with-lease`: sovrascrive il branch remoto, ma git rifiuta l'operazione se
   qualcun altro lo ha aggiornato dopo il tuo ultimo fetch.
 
 L'avanzamento compare nella barra di stato. Se l'autenticazione non riesce, Harmonia mostra il messaggio di git:

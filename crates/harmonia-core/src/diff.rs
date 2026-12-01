@@ -100,6 +100,24 @@ impl FileDiff {
     pub const MAX_ROWS: usize = 100_000;
 }
 
+/// Opzioni di calcolo e presentazione di un diff (impostazioni dell'utente).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffOptions {
+    /// Righe invariate attorno a ogni modifica.
+    pub context: u32,
+    /// Le righe che differiscono solo per spazi non contano come modificate (`git diff -w`).
+    pub ignore_whitespace: bool,
+}
+
+impl Default for DiffOptions {
+    fn default() -> Self {
+        Self {
+            context: FileDiff::CONTEXT,
+            ignore_whitespace: false,
+        }
+    }
+}
+
 /// Un blocco di modifica: righe `before` del vecchio testo sostituite dalle righe `after` del nuovo (0-based).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
@@ -120,7 +138,16 @@ fn range_header(start: u32, len: u32) -> String {
 /// Costruisce le righe di un diff unificato da una lista di modifiche ordinate, con [`FileDiff::CONTEXT`] righe
 /// di contesto e blocchi vicini fusi (come `git diff`). Restituisce righe, aggiunte, rimozioni e troncamento.
 pub fn unified_rows(old: &[&str], new: &[&str], edits: &[Edit]) -> (Vec<DiffRow>, u32, u32, bool) {
-    let ctx = FileDiff::CONTEXT;
+    unified_rows_with(old, new, edits, FileDiff::CONTEXT)
+}
+
+/// Come [`unified_rows`], con `ctx` righe di contesto.
+pub fn unified_rows_with(
+    old: &[&str],
+    new: &[&str],
+    edits: &[Edit],
+    ctx: u32,
+) -> (Vec<DiffRow>, u32, u32, bool) {
     let (mut rows, mut additions, mut deletions) = (Vec::new(), 0, 0);
     let len = |v: &[&str]| u32::try_from(v.len()).unwrap_or(u32::MAX);
     let (old_len, new_len) = (len(old), len(new));

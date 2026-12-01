@@ -44,6 +44,8 @@ strings! {
     action_search => "Ricerca nel workspace", "Search the workspace";
     action_timeline => "Timeline del workspace", "Workspace timeline";
     action_palette => "Command palette", "Command palette";
+    action_settings => "Impostazioni", "Settings";
+    action_open_repo => "Apri repository", "Open repository";
     preset_default => "Predefinito (Ctrl+…)", "Default (Ctrl+…)";
     preset_function_keys => "Tasti funzione (F5–F9)", "Function keys (F5–F9)";
 

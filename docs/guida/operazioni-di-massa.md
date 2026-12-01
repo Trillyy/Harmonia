@@ -1,7 +1,8 @@
 # Operazioni di massa
 
 Le operazioni di massa agiscono su più repository del workspace in una volta. Si avviano dalla dashboard: dalla
-toolbar (**Fetch All**, **Pull All**, **Push All**) o dal menu **Bulk ops**, oppure dalla command palette.
+toolbar (**Fetch All**, **Pull All**, **Push All**), dal menu **Bulk ops** o da **Workspace → Operazioni di
+massa**, oppure dalla command palette.
 
 Agiscono sui repository **selezionati** nella dashboard (Ctrl+clic, Maiusc+clic) o, senza selezione, su tutto
 il workspace. I repository che non sono presenti sul disco vengono saltati.
@@ -66,6 +67,19 @@ Crea lo stesso tag sul commit corrente di ogni repository. Con un messaggio il t
 ## Clona i mancanti
 
 Clona i repository del workspace che hanno un URL (da manifest o aggiunti da URL) ma non sono ancora sul disco.
+
+## Aggiungi remote
+
+Aggiunge lo stesso remote a ogni repository: per esempio `upstream` che punta al progetto originale, o il remote
+del tuo fork. Indica il nome del remote e un modello dell'URL, dove `{repo}` diventa il nome della cartella di
+ogni repository e `{name}` il suo nome nel workspace:
+
+```
+git@github.com:mio-fork/{repo}.git
+```
+
+L'anteprima mostra l'URL risolto per ogni repository. I repository che hanno già un remote con quel nome vengono
+saltati. Con *Fetch dopo l'aggiunta* Harmonia ne scarica subito i branch.
 
 ## Esegui comando
 

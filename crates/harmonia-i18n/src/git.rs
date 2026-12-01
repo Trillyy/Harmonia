@@ -8,6 +8,7 @@ strings! {
     err_no_remote => "nessun remote configurato", "no remote configured";
     err_cancelled => "operazione annullata", "operation cancelled";
     err_bare_repo => "operazione non disponibile in un repository bare", "not available in a bare repository";
+    err_config_needs_repo => "la configurazione del repository richiede un repository aperto", "repository configuration needs an open repository";
     err_bisect_terminal => "bisect: continua da terminale", "bisect: continue from the terminal";
     err_merge_cannot_skip => "un merge non si può saltare: continua o annulla", "a merge cannot be skipped: continue or abort";
     err_invalid_destination => "destinazione non valida", "invalid destination";

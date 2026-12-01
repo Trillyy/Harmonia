@@ -13,7 +13,7 @@ mod write;
 use std::path::{Path, PathBuf};
 
 use harmonia_core::Oid;
-use harmonia_core::diff::{CommitDetail, FileChange, FileDiff};
+use harmonia_core::diff::{CommitDetail, DiffOptions, FileChange, FileDiff};
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
@@ -23,6 +23,15 @@ use harmonia_core::repo::{
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
 use harmonia_i18n::tr;
+
+/// Ambito della configurazione di git.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigScope {
+    /// `~/.gitconfig`: vale per tutti i repository dell'utente.
+    Global,
+    /// `.git/config` del repository.
+    Local,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
@@ -127,6 +136,19 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         path: &GitPath,
         staged: bool,
         untracked: bool,
+    ) -> Result<FilePatch, GitError> {
+        self.working_patch_with(repo, path, staged, untracked, &DiffOptions::default())
+    }
+
+    /// Come [`Self::working_patch`], con righe di contesto e spazi ignorati a scelta. Con
+    /// `ignore_whitespace` la patch non corrisponde al contenuto reale: serve solo a mostrarla.
+    fn working_patch_with(
+        &self,
+        repo: &RepoHandle,
+        path: &GitPath,
+        staged: bool,
+        untracked: bool,
+        options: &DiffOptions,
     ) -> Result<FilePatch, GitError>;
 
     /// Aggiunge all'index (anche cancellazioni e file non tracciati).
@@ -170,6 +192,35 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// Crea un tag su HEAD: annotato se c'è un messaggio, leggero altrimenti.
     fn create_tag(&self, repo: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError>;
+
+    /// Crea un branch locale che segue il branch remoto (`origin/x` → `x`) e ci passa. Con più remote che hanno
+    /// lo stesso branch, `checkout x` sarebbe ambiguo: qui il remote è esplicito.
+    fn checkout_remote_branch(&self, repo: &RepoHandle, remote_branch: &str) -> Result<(), GitError>;
+
+    // --- Remote e configurazione ---
+
+    fn add_remote(&self, repo: &RepoHandle, name: &str, url: &str) -> Result<(), GitError>;
+    fn rename_remote(&self, repo: &RepoHandle, old: &str, new: &str) -> Result<(), GitError>;
+    /// Cambia l'URL di fetch (`push = false`) o quello di push, se diverso.
+    fn set_remote_url(&self, repo: &RepoHandle, name: &str, url: &str, push: bool) -> Result<(), GitError>;
+    /// **Distruttivo**: rimuove il remote, i suoi branch remoti e il tracking dei branch locali collegati.
+    fn remove_remote(&self, repo: &RepoHandle, name: &str) -> Result<(), GitError>;
+    /// Valore di una chiave di configurazione in un ambito (`None` se non impostata lì). `repo` serve per
+    /// l'ambito locale; per quello globale può mancare.
+    fn config_get(
+        &self,
+        repo: Option<&RepoHandle>,
+        scope: ConfigScope,
+        key: &str,
+    ) -> Result<Option<String>, GitError>;
+    /// Imposta una chiave; con `value` vuoto la rimuove dall'ambito.
+    fn config_set(
+        &self,
+        repo: Option<&RepoHandle>,
+        scope: ConfigScope,
+        key: &str,
+        value: &str,
+    ) -> Result<(), GitError>;
 
     // --- Integrazione di commit e conflitti ---
 
@@ -235,6 +286,16 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     // --- Rete ---
 
+    /// Come [`Self::fetch`], ma solo dal remote indicato.
+    fn fetch_remote(
+        &self,
+        repo: &RepoHandle,
+        remote: &str,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<FetchSummary, GitError>;
+
     /// Pubblica un tag sul remote indicato.
     fn push_tag(
         &self,
@@ -283,7 +344,17 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn commit(&self, repo: &RepoHandle, id: &Oid) -> Result<CommitDetail, GitError>;
 
     /// Diff di un file di un commit (vedi [`GitBackend::commit`]).
-    fn file_diff(&self, repo: &RepoHandle, change: &FileChange) -> Result<FileDiff, GitError>;
+    fn file_diff(&self, repo: &RepoHandle, change: &FileChange) -> Result<FileDiff, GitError> {
+        self.file_diff_with(repo, change, &DiffOptions::default())
+    }
+
+    /// Come [`Self::file_diff`], con le opzioni dell'utente.
+    fn file_diff_with(
+        &self,
+        repo: &RepoHandle,
+        change: &FileChange,
+        options: &DiffOptions,
+    ) -> Result<FileDiff, GitError>;
 
     /// Visita la history di tutti i ref, dal più recente, consegnando i commit a blocchi a `sink`.
     fn log(

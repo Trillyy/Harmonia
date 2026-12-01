@@ -53,6 +53,7 @@ pub struct DetailView {
     cache: VecDeque<(HighlightKey, Option<Arc<Highlighted>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
     pub file_request: Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
+    diff_options: harmonia_core::diff::DiffOptions,
 }
 
 impl DetailView {
@@ -70,6 +71,7 @@ impl DetailView {
             highlight_task: None,
             cache: VecDeque::new(),
             file_request: None,
+            diff_options: crate::prefs::get().diff_options(),
         }
     }
 
@@ -103,8 +105,11 @@ impl DetailView {
         self.highlights = (None, None);
         self.highlight_task = None;
         let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+        let options = self.diff_options;
         let task = Task::spawn("file-diff", ctx, move || {
-            backend.file_diff(&repo, &change).map_err(|e| e.to_string())
+            backend
+                .file_diff_with(&repo, &change, &options)
+                .map_err(|e| e.to_string())
         });
         self.diff_task = Some(Pending {
             key: (id, index),
@@ -163,6 +168,14 @@ impl DetailView {
 
     /// Ritira i risultati dei lavori in background.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        // Opzioni del diff cambiate nelle impostazioni: si ricalcola il file mostrato.
+        let options = crate::prefs::get().diff_options();
+        if options != self.diff_options {
+            self.diff_options = options;
+            if let Some(index) = self.file {
+                self.select_file(index, ctx);
+            }
+        }
         if let Some((id, result)) = self.commit_task.as_ref().and_then(Task::take) {
             self.commit_task = None;
             if Some(id) == self.commit_id {

@@ -11,8 +11,20 @@ use harmonia_git::{GitBackend, GitError};
 use crate::bulk::{Outcome, RepoOp};
 use crate::model::RepoEntry;
 
-/// Timeout di un fetch per repo.
+/// Timeout predefinito delle operazioni di rete (fetch, pull, push, clone) per repo.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
+
+static NETWORK_TIMEOUT_SECS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(FETCH_TIMEOUT.as_secs());
+
+/// Timeout delle operazioni di rete scelto nelle impostazioni (vale per tutte le operazioni successive).
+pub fn set_network_timeout(timeout: Duration) {
+    NETWORK_TIMEOUT_SECS.store(timeout.as_secs().max(10), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn network_timeout() -> Duration {
+    Duration::from_secs(NETWORK_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed))
+}
 
 fn open(
     backend: &dyn GitBackend,
@@ -47,7 +59,7 @@ pub fn fetch_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<FetchSummary>> {
                 Ok(h) => h,
                 Err(o) => return retype(o),
             };
-            match backend.fetch(&handle, FETCH_TIMEOUT, cancel, progress) {
+            match backend.fetch(&handle, network_timeout(), cancel, progress) {
                 Ok(summary) => Outcome::Ok(summary),
                 Err(GitError::NoRemote) => Outcome::Skipped(tr().out_no_remote().into()),
                 Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
@@ -154,7 +166,7 @@ pub fn pull_op(backend: Arc<dyn GitBackend>, mode: harmonia_core::repo::PullMode
             };
             network_outcome(
                 backend
-                    .pull(&handle, mode, FETCH_TIMEOUT, cancel, progress)
+                    .pull(&handle, mode, network_timeout(), cancel, progress)
                     .map(|()| tr().out_updated().into()),
             )
         },
@@ -174,7 +186,7 @@ pub fn push_op(
             };
             network_outcome(
                 backend
-                    .push(&handle, &options, FETCH_TIMEOUT, cancel, progress)
+                    .push(&handle, &options, network_timeout(), cancel, progress)
                     .map(|()| tr().out_published().into()),
             )
         },
