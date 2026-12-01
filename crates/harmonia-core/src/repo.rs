@@ -1,0 +1,243 @@
+//! Stato di un repository: HEAD, file modificati, riferimenti.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::Oid;
+
+/// Repository aperto. Dati puri: il backend ne tiene in cache la rappresentazione interna.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RepoHandle {
+    /// Cartella `.git` (o la cartella del repo, se bare).
+    pub git_dir: PathBuf,
+    /// Working tree; `None` per i repo bare.
+    pub work_dir: Option<PathBuf>,
+}
+
+impl RepoHandle {
+    /// Nome da mostrare: la cartella della working tree o del repo bare.
+    pub fn display_name(&self) -> String {
+        let dir = self.work_dir.as_deref().unwrap_or(&self.git_dir);
+        dir.file_name()
+            .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
+    }
+}
+
+/// Path relativo alla radice del repo, con `/` come separatore.
+///
+/// Git tratta i path come byte: qui si conservano esatti (servono per stage/discard) e si convertono
+/// in testo solo per la visualizzazione.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GitPath(Box<[u8]>);
+
+impl GitPath {
+    pub fn new(bytes: impl Into<Box<[u8]>>) -> Self {
+        Self(bytes.into())
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Testo per la UI (sequenze non UTF-8 sostituite).
+    pub fn display(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(&self.0)
+    }
+
+    /// Ultimo componente del path.
+    pub fn file_name(&self) -> std::borrow::Cow<'_, str> {
+        let start = self.0.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
+        String::from_utf8_lossy(&self.0[start..])
+    }
+}
+
+impl fmt::Debug for GitPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.display())
+    }
+}
+
+/// Tipo di modifica di un file, rispetto a HEAD (lato index) o all'index (lato working tree).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Added,
+    Modified,
+    Deleted,
+    Renamed {
+        from: GitPath,
+    },
+    Copied {
+        from: GitPath,
+    },
+    /// Cambio di tipo (file ↔ symlink ↔ submodule).
+    TypeChange,
+    /// Mai aggiunto all'index.
+    Untracked,
+}
+
+impl Change {
+    /// Lettera stile `git status --short`.
+    pub fn letter(&self) -> char {
+        match self {
+            Self::Added => 'A',
+            Self::Modified => 'M',
+            Self::Deleted => 'D',
+            Self::Renamed { .. } => 'R',
+            Self::Copied { .. } => 'C',
+            Self::TypeChange => 'T',
+            Self::Untracked => '?',
+        }
+    }
+}
+
+/// Stato di un file nella working copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileStatus {
+    pub path: GitPath,
+    /// Modifica già nell'index (staged), rispetto a HEAD.
+    pub staged: Option<Change>,
+    /// Modifica nella working tree non ancora nell'index.
+    pub unstaged: Option<Change>,
+    /// In conflitto (merge, rebase, cherry-pick…).
+    pub conflicted: bool,
+}
+
+/// Operazione lasciata a metà nel repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InProgress {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+    Bisect,
+    /// `git am`.
+    ApplyMailbox,
+}
+
+/// Branch remoto seguito da un branch locale, con divergenza.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upstream {
+    /// Nome breve, es. `origin/main`.
+    pub name: String,
+    /// `None` se il ref di tracking non esiste (mai fatto fetch, o branch remoto cancellato).
+    pub divergence: Option<Divergence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Divergence {
+    /// Commit locali non presenti sull'upstream.
+    pub ahead: u32,
+    /// Commit dell'upstream non presenti in locale.
+    pub behind: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Head {
+    /// HEAD punta a un branch con almeno un commit.
+    Branch { name: String, target: Oid },
+    /// HEAD punta a un branch senza commit (repo appena creato).
+    Unborn { name: String },
+    /// HEAD staccato su un commit.
+    Detached(Oid),
+}
+
+impl Head {
+    pub fn branch_name(&self) -> Option<&str> {
+        match self {
+            Self::Branch { name, .. } | Self::Unborn { name } => Some(name),
+            Self::Detached(_) => None,
+        }
+    }
+}
+
+/// Stato della working copy, prodotto da `GitBackend::status`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoStatus {
+    pub head: Head,
+    pub upstream: Option<Upstream>,
+    pub in_progress: Option<InProgress>,
+    /// Ordinati per path.
+    pub files: Vec<FileStatus>,
+}
+
+impl RepoStatus {
+    pub fn is_dirty(&self) -> bool {
+        !self.files.is_empty()
+    }
+
+    pub fn conflicts(&self) -> usize {
+        self.files.iter().filter(|f| f.conflicted).count()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalBranch {
+    /// Nome breve (`feature/x`).
+    pub name: String,
+    pub target: Oid,
+    pub is_head: bool,
+    pub upstream: Option<Upstream>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteBranch {
+    pub remote: String,
+    /// Nome senza il remote (`main` per `origin/main`).
+    pub name: String,
+    pub target: Oid,
+}
+
+impl RemoteBranch {
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.remote, self.name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tag {
+    pub name: String,
+    /// Commit a cui punta (già sbucciato se il tag è annotato).
+    pub target: Oid,
+    pub annotated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stash {
+    /// `n` di `stash@{n}`.
+    pub index: usize,
+    pub message: String,
+    pub target: Oid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    pub name: String,
+    pub fetch_url: Option<String>,
+    pub push_url: Option<String>,
+}
+
+/// Tutti i riferimenti del repository, ordinati per nome (stash per indice).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Refs {
+    pub local: Vec<LocalBranch>,
+    pub remote: Vec<RemoteBranch>,
+    pub tags: Vec<Tag>,
+    pub stashes: Vec<Stash>,
+    pub remotes: Vec<Remote>,
+}
+
+/// Richiesta di annullamento condivisa tra chi avvia un'operazione e chi la esegue.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}

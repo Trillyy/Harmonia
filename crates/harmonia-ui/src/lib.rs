@@ -1,9 +1,11 @@
 //! Applicazione egui di Harmonia.
 //!
 //! Regole (PLAN.md §2.3, §4.2): i widget leggono colori e tipografia solo da `harmonia_theme::current`; la UI non
-//! fa I/O sul percorso di rendering (fa eccezione, solo in M0, la rilettura dei temi su evento del watcher).
+//! fa I/O sul percorso di rendering: Git gira su thread dedicati (fa eccezione la rilettura dei temi, pochi file
+//! TOML, su evento del watcher).
 
 mod history_view;
+mod repo_view;
 mod theme_preview;
 
 use std::path::PathBuf;
@@ -13,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Frame, Margin, RichText};
+use harmonia_git::{GitBackend, GixBackend};
 use harmonia_store::{AppDirs, Settings, ThemeMode};
 use harmonia_theme::{Diagnostic, Level, ThemeKind, ThemeSet};
 use harmonia_watch::DirWatcher;
@@ -38,7 +41,8 @@ pub struct HarmoniaApp {
     _themes_watcher: Option<DirWatcher>,
     launch: LaunchOptions,
     frames: u64,
-    history: Option<history_view::HistoryView>,
+    backend: Arc<dyn GitBackend>,
+    repo: Option<repo_view::RepoView>,
     repo_input: String,
     bench: Option<ScrollBench>,
 }
@@ -105,16 +109,22 @@ impl HarmoniaApp {
                 .as_ref()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default(),
-            history: launch
-                .repo
-                .as_deref()
-                .map(|p| history_view::HistoryView::open(p, &cc.egui_ctx)),
+            repo: None,
+            backend: Arc::new(GixBackend::new()),
             bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
             frames: 0,
         };
         app.apply_theme(&cc.egui_ctx);
+        let mut app = app;
+        if let Some(path) = app.launch.repo.clone() {
+            app.open_repo(&path, &cc.egui_ctx);
+        }
         app
+    }
+
+    fn open_repo(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+        self.repo = Some(repo_view::RepoView::open(path, Arc::clone(&self.backend), ctx));
     }
 
     fn apply_theme(&self, ctx: &egui::Context) {
@@ -161,7 +171,16 @@ impl HarmoniaApp {
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.button("Apri").clicked() || enter) && !self.repo_input.trim().is_empty() {
                 let path = PathBuf::from(self.repo_input.trim());
-                self.history = Some(history_view::HistoryView::open(&path, ui.ctx()));
+                self.open_repo(&path, ui.ctx());
+            }
+            let can_refresh = self.repo.is_some();
+            let refresh = ui
+                .add_enabled(can_refresh, egui::Button::new("Aggiorna"))
+                .on_hover_text("F5")
+                .clicked()
+                || ui.input(|i| i.key_pressed(egui::Key::F5));
+            if refresh && let Some(repo) = &mut self.repo {
+                repo.refresh(ui.ctx());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.appearance_menu(ui);
@@ -240,7 +259,9 @@ fn log_diagnostics(diags: &[Diagnostic]) {
 
 impl HarmoniaApp {
     fn bench_step(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        let (Some(bench), Some(history)) = (&mut self.bench, &mut self.history) else {
+        let (Some(bench), Some(history)) =
+            (&mut self.bench, self.repo.as_mut().and_then(|r| r.history_mut()))
+        else {
             return;
         };
         if let Some(cpu) = frame.info().cpu_usage {
@@ -277,6 +298,9 @@ impl eframe::App for HarmoniaApp {
         if self.themes_changed.swap(false, Ordering::AcqRel) {
             self.reload_themes(ctx);
         }
+        if let Some(repo) = &mut self.repo {
+            repo.poll(ctx);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -295,11 +319,16 @@ impl eframe::App for HarmoniaApp {
             .frame(panel_frame)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let status = self.history.as_ref().map_or_else(
-                        || "Nessun job in corso".to_owned(),
-                        history_view::HistoryView::status,
-                    );
-                    ui.label(RichText::new(status).color(tokens.text_muted).small());
+                    match &self.repo {
+                        Some(repo) => repo.status_bar(ui, &theme),
+                        None => {
+                            ui.label(
+                                RichText::new("Nessun repository aperto")
+                                    .color(tokens.text_muted)
+                                    .small(),
+                            );
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!("Tema: {}", theme.name))
@@ -322,20 +351,25 @@ impl eframe::App for HarmoniaApp {
                         .small()
                         .strong(),
                 );
-                ui.add_space(4.0);
                 ui.label(RichText::new("Nessun workspace").color(tokens.text_muted));
                 ui.add_space(12.0);
-                for section in ["BRANCHES", "REMOTES", "TAGS", "STASH"] {
-                    ui.label(RichText::new(section).color(tokens.text_muted).small().strong());
-                    ui.add_space(8.0);
+                match &self.repo {
+                    Some(repo) => repo.sidebar(ui, &theme),
+                    None => {
+                        ui.label(
+                            RichText::new("Apri un repository dalla toolbar")
+                                .color(tokens.text_muted)
+                                .small(),
+                        );
+                    }
                 }
             });
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.window_bg).inner_margin(Margin::same(16)))
             .show(ui, |ui| {
-                if let Some(history) = &mut self.history {
-                    history.show(ui, &theme);
+                if let Some(repo) = &mut self.repo {
+                    repo.show_center(ui, &theme);
                     return;
                 }
                 ui.heading("Harmonia");

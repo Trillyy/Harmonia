@@ -18,13 +18,13 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme) {
             ui.horizontal(|ui| {
                 let s = &theme.status;
                 for (text, color) in [
-                    ("✔ clean", s.ok),
+                    ("clean", s.ok),
                     ("* dirty", s.dirty),
                     ("↑2", s.ahead),
                     ("↓3", s.behind),
-                    ("⚠ conflict", s.conflict),
+                    ("conflict", s.conflict),
                 ] {
-                    ui.label(RichText::new(text).color(color).strong());
+                    ui.label(RichText::new(text).monospace().color(color).strong());
                 }
             });
 

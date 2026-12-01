@@ -3,7 +3,10 @@
 use std::time::{Duration, Instant};
 
 use harmonia_core::history::{CommitOrder, LoadState};
+use std::sync::Arc;
+
 use harmonia_git::history::HistoryLoader;
+use harmonia_git::{GitBackend, GixBackend, LogQuery};
 
 fn main() {
     let Some(path) = std::env::args_os().nth(1) else {
@@ -18,7 +21,23 @@ fn main() {
             std::process::exit(2);
         });
     let started = Instant::now();
-    let loader = HistoryLoader::spawn(path.as_ref(), order, || {});
+    let backend: Arc<dyn GitBackend> = Arc::new(GixBackend::new());
+    let repo = match backend.open(path.as_ref()) {
+        Ok(repo) => repo,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    let loader = HistoryLoader::spawn(
+        backend,
+        repo,
+        LogQuery {
+            order,
+            ..LogQuery::default()
+        },
+        || {},
+    );
     loop {
         std::thread::sleep(Duration::from_millis(5));
         let h = loader

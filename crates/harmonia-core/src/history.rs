@@ -131,3 +131,35 @@ impl History {
             + self.graph.heap_bytes()
     }
 }
+
+/// Etichette da mostrare accanto ai commit: HEAD, branch locali e remoti, tag, ultimo stash.
+pub fn ref_labels(refs: &crate::repo::Refs, head: &crate::repo::Head) -> HashMap<Oid, Vec<RefLabel>> {
+    use crate::RefKind;
+    let mut labels: HashMap<Oid, Vec<RefLabel>> = HashMap::new();
+    let mut add = |target: Oid, name: String, kind: RefKind, is_head: bool| {
+        labels
+            .entry(target)
+            .or_default()
+            .push(RefLabel { name, kind, is_head });
+    };
+    for b in &refs.local {
+        add(b.target, b.name.clone(), RefKind::LocalBranch, b.is_head);
+    }
+    for b in &refs.remote {
+        add(b.target, b.full_name(), RefKind::RemoteBranch, false);
+    }
+    for t in &refs.tags {
+        add(t.target, t.name.clone(), RefKind::Tag, false);
+    }
+    if let Some(s) = refs.stashes.first() {
+        add(s.target, "stash".into(), RefKind::Stash, false);
+    }
+    if let crate::repo::Head::Detached(target) = head {
+        add(*target, "HEAD".into(), RefKind::Head, true);
+    }
+    for list in labels.values_mut() {
+        // HEAD prima, poi locali, remoti, tag, stash.
+        list.sort_by(|a, b| (!a.is_head, a.kind as u8, &a.name).cmp(&(!b.is_head, b.kind as u8, &b.name)));
+    }
+    labels
+}

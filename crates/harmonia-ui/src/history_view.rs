@@ -3,13 +3,15 @@
 //! Si disegnano solo le righe visibili (`ScrollArea::show_rows`); il grafo della finestra visibile viene
 //! dal layout incrementale di `harmonia-core` senza ricalcoli. Colori e font arrivano solo dal tema.
 
-use std::path::Path;
+use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use harmonia_core::graph::{Anchor, EdgeKind};
 use harmonia_core::history::{CommitOrder, History, LoadState};
+use harmonia_core::repo::RepoHandle;
 use harmonia_core::{RefKind, RefLabel};
 use harmonia_git::history::HistoryLoader;
+use harmonia_git::{GitBackend, LogQuery};
 use harmonia_theme::Theme;
 
 #[derive(Debug)]
@@ -32,9 +34,13 @@ const GRAPH_PAD: f32 = 6.0;
 const MAX_GRAPH_COLS: f32 = 40.0;
 
 impl HistoryView {
-    pub fn open(path: &Path, ctx: &egui::Context) -> Self {
+    pub fn open(backend: Arc<dyn GitBackend>, repo: RepoHandle, ctx: &egui::Context) -> Self {
         let ctx = ctx.clone();
-        let loader = HistoryLoader::spawn(path, commit_order(), move || ctx.request_repaint());
+        let query = LogQuery {
+            order: commit_order(),
+            ..LogQuery::default()
+        };
+        let loader = HistoryLoader::spawn(backend, repo, query, move || ctx.request_repaint());
         Self {
             loader,
             selected: None,

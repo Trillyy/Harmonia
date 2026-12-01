@@ -211,6 +211,10 @@ Principi:
 
 ### 4.3 Interfacce chiave (bozza)
 
+> **Deciso in M1:** il trait è **sincrono** (`crates/harmonia-git/src/lib.rs`). Concorrenza, code e annullamento
+> stanno nel JobRunner; le operazioni lunghe ricevono un `Cancel` e consegnano i risultati a blocchi (callback).
+> Così il trait resta usabile come `dyn GitBackend` e testabile senza runtime async. La bozza sotto è storica.
+
 ```rust
 pub trait GitBackend: Send + Sync {
     fn status(&self, repo: &RepoHandle) -> Result<RepoStatus>;
@@ -351,10 +355,10 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 - [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
 
 ### M1 — Repo singolo in sola lettura (2–3 settimane)
-- [ ] Apri repo, `RepoStatus` (branch, ahead/behind, file modificati)
-- [ ] History con paginazione + **grafo commit** (algoritmo lane assignment) virtualizzato
+- [x] Apri repo, `RepoStatus` (branch, ahead/behind, file modificati)
+- [x] History con paginazione + **grafo commit** (algoritmo lane assignment) virtualizzato
 - [ ] Dettaglio commit + diff con syntax highlight
-- [ ] Sidebar branch/remote/tag/stash
+- [x] Sidebar branch/remote/tag/stash
 - [ ] File watcher → refresh automatico
 
 ### M2 — Workspace e dashboard (2 settimane)
@@ -463,7 +467,7 @@ Il generatore di repo fixture viene costruito al primo audit che ne ha bisogno, 
 1. ~~`git init`, creazione della cargo workspace e dei crate vuoti (M0).~~ Fatto.
 2. ~~Spike tecnico: grafo commit in egui su un repo grande con `gix`, **già colorato tramite token di tema**.~~
    Fatto, esito sotto.
-3. Definire i tipi di `harmonia-core`, il trait `GitBackend` e il modello token di `harmonia-theme`.
+3. ~~Definire i tipi di `harmonia-core`, il trait `GitBackend` e il modello token di `harmonia-theme`.~~ Fatto.
 4. Avviare M1.
 
 ### Esito dello spike del grafo (dicembre 2026)

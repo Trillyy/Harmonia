@@ -4,6 +4,7 @@
 
 pub mod graph;
 pub mod history;
+pub mod repo;
 
 use std::fmt;
 
