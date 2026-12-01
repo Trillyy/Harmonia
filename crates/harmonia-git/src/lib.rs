@@ -9,6 +9,8 @@ pub mod history;
 
 use std::path::{Path, PathBuf};
 
+use harmonia_core::Oid;
+use harmonia_core::diff::{CommitDetail, FileChange, FileDiff};
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::repo::{Cancel, Head, Refs, RepoHandle, RepoStatus};
 
@@ -69,6 +71,16 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// Branch locali (con upstream e ahead/behind), remoti, tag, stash e remote configurati.
     fn refs(&self, repo: &RepoHandle) -> Result<Refs, GitError>;
+
+    /// Per ogni path (relativo alla working tree) dice se è escluso da `.gitignore`, `info/exclude` o
+    /// `core.excludesFile`, anche quando è dentro una cartella esclusa. Serve a filtrare gli eventi del file watcher.
+    fn ignored(&self, repo: &RepoHandle, paths: &[PathBuf]) -> Result<Vec<bool>, GitError>;
+
+    /// Metadati di un commit e file cambiati rispetto al primo genitore (rename riconosciuti).
+    fn commit(&self, repo: &RepoHandle, id: &Oid) -> Result<CommitDetail, GitError>;
+
+    /// Diff di un file di un commit (vedi [`GitBackend::commit`]).
+    fn file_diff(&self, repo: &RepoHandle, change: &FileChange) -> Result<FileDiff, GitError>;
 
     /// Visita la history di tutti i ref, dal più recente, consegnando i commit a blocchi a `sink`.
     fn log(

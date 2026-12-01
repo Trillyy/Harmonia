@@ -1,5 +1,6 @@
 //! [`GitBackend`] in sola lettura con `gix`.
 
+mod diff;
 mod log;
 mod refs;
 mod status;
@@ -119,6 +120,42 @@ impl GitBackend for GixBackend {
 
     fn refs(&self, handle: &RepoHandle) -> Result<Refs, GitError> {
         refs::refs(&Self::repo(handle)?)
+    }
+
+    fn commit(&self, handle: &RepoHandle, id: &Oid) -> Result<harmonia_core::diff::CommitDetail, GitError> {
+        diff::commit(&Self::repo(handle)?, id)
+    }
+
+    fn file_diff(
+        &self,
+        handle: &RepoHandle,
+        change: &harmonia_core::diff::FileChange,
+    ) -> Result<harmonia_core::diff::FileDiff, GitError> {
+        diff::file_diff(&Self::repo(handle)?, change)
+    }
+
+    fn ignored(&self, handle: &RepoHandle, paths: &[std::path::PathBuf]) -> Result<Vec<bool>, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());
+        let index = repo.index_or_empty().map_err(|e| err(&e))?;
+        let mut excludes = repo
+            .excludes(
+                &index,
+                None,
+                gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+            )
+            .map_err(|e| err(&e))?;
+        paths
+            .iter()
+            .map(|p| {
+                let is_dir = handle.work_dir.as_ref().is_some_and(|w| w.join(p).is_dir());
+                let mode = is_dir.then_some(gix::index::entry::Mode::DIR);
+                excludes
+                    .at_path(p, mode)
+                    .map(|platform| platform.is_excluded())
+                    .map_err(|e| err(&e))
+            })
+            .collect()
     }
 
     fn log(

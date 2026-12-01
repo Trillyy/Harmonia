@@ -14,6 +14,8 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "crate zbus non mantenuto via accesskit Linux, upstream" },
     { id = "RUSTSEC-2026-0371", reason = "crate zbus non mantenuto via accesskit Linux, upstream" },
     { id = "RUSTSEC-2026-0372", reason = "crate zbus non mantenuto via accesskit Linux, upstream" },
+    # syntect usa bincode solo per leggere le definizioni di sintassi incorporate nel binario (non input esterno).
+    { id = "RUSTSEC-2025-0141", reason = "bincode non mantenuto via syntect, nessuna alternativa upstream" },
 ]
 
 [licenses]

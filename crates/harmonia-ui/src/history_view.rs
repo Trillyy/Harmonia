@@ -23,6 +23,12 @@ pub struct HistoryView {
 }
 
 impl HistoryView {
+    /// Commit selezionato nella lista, se c'è.
+    pub fn selected_commit(&self) -> Option<harmonia_core::Oid> {
+        let h = self.read();
+        self.selected.and_then(|i| h.rows.get(i)).map(|r| r.id)
+    }
+
     pub fn is_loading(&self) -> bool {
         matches!(self.read().state, LoadState::Loading)
     }
@@ -316,7 +322,7 @@ fn thousands(n: usize) -> String {
 }
 
 /// `AAAA-MM-GG hh:mm` (UTC). Il fuso locale arriverà con la formattazione definitiva delle date.
-fn format_date(secs: i64) -> String {
+pub(crate) fn format_date(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     // Algoritmo civil_from_days (Howard Hinnant).

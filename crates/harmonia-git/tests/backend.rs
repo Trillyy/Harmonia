@@ -1,0 +1,440 @@
+//! `GixBackend` contro repository reali creati con la CLI `git`: lo stato letto deve coincidere con quello di git.
+
+#![allow(clippy::unwrap_used)] // anche negli helper dei test, non solo nelle funzioni #[test].
+
+mod fixture;
+
+use std::collections::BTreeMap;
+
+use fixture::Fixture;
+use harmonia_core::diff::{DiffContent, DiffRow, LineKind};
+use harmonia_core::history::CommitOrder;
+use harmonia_core::repo::{Cancel, Change, Divergence, Head, InProgress};
+use harmonia_git::{GitBackend, GitError, LogEvent, LogQuery};
+
+/// Stato dei file come mappa `path → (staged, unstaged, conflitto)` con le lettere di `git status --short`.
+fn status_map(
+    backend: &impl GitBackend,
+    handle: &harmonia_core::repo::RepoHandle,
+) -> BTreeMap<String, String> {
+    let status = backend.status(handle).unwrap();
+    status
+        .files
+        .iter()
+        .map(|f| {
+            let l = |c: &Option<Change>| c.as_ref().map_or(' ', Change::letter);
+            let flags = if f.conflicted {
+                "UU".to_owned()
+            } else {
+                format!("{}{}", l(&f.staged), l(&f.unstaged))
+            };
+            (f.path.display().trim_end_matches('/').to_owned(), flags)
+        })
+        .collect()
+}
+
+#[test]
+fn status_matches_git_short_status() {
+    let fx = Fixture::new();
+    fx.init("r");
+    for f in ["b.txt", "c.txt", "rename-me.txt"] {
+        fx.write(&format!("r/{f}"), &format!("{f}\nriga 2\nriga 3\n"));
+    }
+    fx.commit_all("r", "base");
+
+    fx.write("r/new.txt", "nuovo\n");
+    fx.git("r", &["add", "new.txt"]);
+    fx.write("r/b.txt", "b.txt\nstaged\nriga 3\n");
+    fx.git("r", &["add", "b.txt"]);
+    fx.write("r/b.txt", "b.txt\nstaged\nanche non staged\n");
+    std::fs::remove_file(fx.path("r/c.txt")).unwrap();
+    fx.git("r", &["mv", "rename-me.txt", "renamed.txt"]);
+    fx.write("r/loose.txt", "u\n");
+    fx.write("r/untracked-dir/inner.txt", "u\n");
+
+    let (backend, handle) = fx.open("r");
+    let ours = status_map(&backend, &handle);
+    let expected: BTreeMap<String, String> = [
+        ("b.txt", "MM"),
+        ("c.txt", " D"),
+        ("loose.txt", " ?"),
+        ("new.txt", "A "),
+        ("renamed.txt", "R "),
+        ("untracked-dir", " ?"),
+    ]
+    .into_iter()
+    .map(|(p, s)| (p.to_owned(), s.to_owned()))
+    .collect();
+    assert_eq!(ours, expected);
+
+    // Il rename conosce l'origine.
+    let status = backend.status(&handle).unwrap();
+    let renamed = status
+        .files
+        .iter()
+        .find(|f| f.path.display() == "renamed.txt")
+        .unwrap();
+    assert!(matches!(&renamed.staged, Some(Change::Renamed { from }) if from.display() == "rename-me.txt"));
+    assert!(status.is_dirty());
+    assert_eq!(
+        status.head,
+        Head::Branch {
+            name: "main".into(),
+            target: fx.rev("r", "HEAD")
+        }
+    );
+}
+
+#[test]
+fn merge_conflict_is_reported() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/f.txt", "base\n");
+    fx.commit_all("r", "base");
+    fx.git("r", &["checkout", "-q", "-b", "other"]);
+    fx.write("r/f.txt", "other\n");
+    fx.commit_all("r", "other");
+    fx.git("r", &["checkout", "-q", "main"]);
+    fx.write("r/f.txt", "main\n");
+    fx.commit_all("r", "main");
+    assert!(
+        !fx.git_raw("r", &["merge", "other"]).status.success(),
+        "il merge deve andare in conflitto"
+    );
+
+    let (backend, handle) = fx.open("r");
+    let status = backend.status(&handle).unwrap();
+    assert_eq!(status.in_progress, Some(InProgress::Merge));
+    assert_eq!(status.conflicts(), 1);
+    assert_eq!(
+        status_map(&backend, &handle).get("f.txt").map(String::as_str),
+        Some("UU")
+    );
+}
+
+#[test]
+fn head_states() {
+    let fx = Fixture::new();
+    fx.init("r");
+    let (backend, handle) = fx.open("r");
+    assert_eq!(
+        backend.head(&handle).unwrap(),
+        Head::Unborn { name: "main".into() }
+    );
+
+    fx.write("r/a.txt", "1\n");
+    let first = fx.commit_all("r", "uno");
+    fx.write("r/a.txt", "2\n");
+    fx.commit_all("r", "due");
+    fx.git("r", &["checkout", "-q", "--detach", "HEAD~1"]);
+    assert_eq!(backend.head(&handle).unwrap(), Head::Detached(first));
+
+    // Path in una sottocartella: si risale al repository; una cartella qualunque non è un repo.
+    fx.write("r/sub/dir/x.txt", "x\n");
+    assert_eq!(
+        backend.open(&fx.path("r/sub/dir")).unwrap().git_dir,
+        handle.git_dir
+    );
+    let outside = fx.path("not-a-repo");
+    std::fs::create_dir_all(&outside).unwrap();
+    assert!(matches!(backend.open(&outside), Err(GitError::NotARepository(_))));
+}
+
+#[test]
+fn refs_upstream_tags_and_stashes() {
+    let fx = Fixture::new();
+    fx.git("", &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    fx.git("", &["clone", "-q", "remote.git", "work"]);
+    fx.git("work", &["config", "core.autocrlf", "false"]);
+    fx.write("work/a.txt", "a\n");
+    fx.commit_all("work", "init");
+    fx.git("work", &["push", "-q", "origin", "main"]);
+    fx.git("work", &["tag", "-a", "v1.0", "-m", "release"]);
+    fx.git("work", &["tag", "light"]);
+
+    // Un altro clone pubblica un commit: `work` sarà indietro di 1.
+    fx.git("", &["clone", "-q", "remote.git", "other"]);
+    fx.write("other/x.txt", "x\n");
+    fx.commit_all("other", "remoto");
+    fx.git("other", &["push", "-q", "origin", "main"]);
+    // `work` va avanti di 2.
+    for i in 0..2 {
+        fx.write("work/a.txt", &format!("a{i}\n"));
+        fx.commit_all("work", &format!("locale {i}"));
+    }
+    fx.git("work", &["fetch", "-q"]);
+    fx.git("work", &["branch", "feature"]);
+    fx.write("work/a.txt", "stash 1\n");
+    fx.git("work", &["stash", "push", "-q", "-m", "primo"]);
+    fx.write("work/a.txt", "stash 2\n");
+    fx.git("work", &["stash", "push", "-q", "-m", "secondo"]);
+
+    let (backend, handle) = fx.open("work");
+    let refs = backend.refs(&handle).unwrap();
+
+    let names: Vec<_> = refs.local.iter().map(|b| (b.name.as_str(), b.is_head)).collect();
+    assert_eq!(names, [("feature", false), ("main", true)]);
+    let main = refs.local.iter().find(|b| b.name == "main").unwrap();
+    let upstream = main.upstream.as_ref().unwrap();
+    assert_eq!(upstream.name, "origin/main");
+    assert_eq!(upstream.divergence, Some(Divergence { ahead: 2, behind: 1 }));
+    assert!(
+        refs.local
+            .iter()
+            .find(|b| b.name == "feature")
+            .unwrap()
+            .upstream
+            .is_none()
+    );
+
+    // `origin/HEAD` non è un branch.
+    let remote: Vec<_> = refs.remote.iter().map(|b| b.full_name()).collect();
+    assert_eq!(remote, ["origin/main"]);
+    assert_eq!(refs.remotes.len(), 1);
+    assert!(
+        refs.remotes[0]
+            .fetch_url
+            .as_deref()
+            .is_some_and(|u| u.contains("remote.git"))
+    );
+
+    let tags: Vec<_> = refs.tags.iter().map(|t| (t.name.as_str(), t.annotated)).collect();
+    assert_eq!(tags, [("light", false), ("v1.0", true)]);
+    let first_commit = fx.rev("work", "v1.0^{commit}");
+    assert!(
+        refs.tags.iter().all(|t| t.target == first_commit),
+        "i tag annotati puntano al commit, non all'oggetto tag"
+    );
+
+    let stashes: Vec<_> = refs
+        .stashes
+        .iter()
+        .map(|s| (s.index, s.message.ends_with("secondo")))
+        .collect();
+    assert_eq!(stashes, [(0, true), (1, false)], "stash@{{0}} è il più recente");
+
+    // Lo status vede la stessa divergenza.
+    let status = backend.status(&handle).unwrap();
+    assert_eq!(
+        status.upstream.and_then(|u| u.divergence),
+        Some(Divergence { ahead: 2, behind: 1 })
+    );
+}
+
+#[test]
+fn ignored_follows_gitignore_including_nested_paths() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/.gitignore", "build/\n*.log\n!keep.log\n");
+    fx.write("r/build/out/obj.o", "x");
+    fx.write("r/src/main.rs", "fn main() {}\n");
+    let (backend, handle) = fx.open("r");
+    let paths = [
+        "build",
+        "build/out/obj.o",
+        "app.log",
+        "keep.log",
+        "src/main.rs",
+        "nuovo.txt",
+    ];
+    let ignored = backend.ignored(&handle, &paths.map(Into::into)).unwrap();
+    assert_eq!(ignored, [true, true, true, false, false, false]);
+}
+
+#[test]
+fn commit_detail_and_file_diff() {
+    let fx = Fixture::new();
+    fx.init("r");
+    let lines: String = (1..=20).map(|i| format!("riga {i}\n")).collect();
+    fx.write("r/doc.txt", &lines);
+    fx.write(
+        "r/old-name.txt",
+        "contenuto che si sposta\nseconda riga\nterza riga\n",
+    );
+    fx.write("r/gone.txt", "addio\n");
+    let root = fx.commit_all("r", "radice");
+
+    fx.write(
+        "r/doc.txt",
+        &lines.replace("riga 2\n", "riga DUE\n").replace("riga 18\n", ""),
+    );
+    fx.git("r", &["mv", "old-name.txt", "new-name.txt"]);
+    std::fs::remove_file(fx.path("r/gone.txt")).unwrap();
+    fx.write("r/bin.dat", "\0\x01\x02binario");
+    let head = fx.commit_all("r", "modifiche\n\ncorpo del messaggio");
+
+    let (backend, handle) = fx.open("r");
+    let root_detail = backend.commit(&handle, &root).unwrap();
+    assert!(root_detail.parents.is_empty());
+    assert!(
+        root_detail
+            .files
+            .iter()
+            .all(|f| f.change == Change::Added && f.old.is_none())
+    );
+
+    let detail = backend.commit(&handle, &head).unwrap();
+    assert_eq!(detail.parents, [root]);
+    assert_eq!(detail.message, "modifiche\n\ncorpo del messaggio\n");
+    assert_eq!(
+        (detail.author.name.as_str(), detail.author.email.as_str()),
+        ("Ada", "ada@example.com")
+    );
+    assert_eq!(detail.author.offset_seconds, 3600);
+    let files: Vec<_> = detail
+        .files
+        .iter()
+        .map(|f| (f.path.display().into_owned(), f.change.letter()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("bin.dat".into(), 'A'),
+            ("doc.txt".into(), 'M'),
+            ("gone.txt".into(), 'D'),
+            ("new-name.txt".into(), 'R')
+        ]
+    );
+
+    // Diff testuale: stesso contenuto e stesse intestazioni di `git show`.
+    let doc = detail
+        .files
+        .iter()
+        .find(|f| f.path.display() == "doc.txt")
+        .unwrap();
+    let diff = backend.file_diff(&handle, doc).unwrap();
+    let DiffContent::Text {
+        rows,
+        additions,
+        deletions,
+        truncated,
+    } = &diff.content
+    else {
+        panic!("atteso un diff testuale: {:?}", diff.content)
+    };
+    assert_eq!((*additions, *deletions, *truncated), (1, 2, false));
+    let ours: Vec<String> = rows
+        .iter()
+        .map(|r| match r {
+            DiffRow::Hunk(h) => h.clone(),
+            DiffRow::Line(l) => {
+                let p = match l.kind {
+                    LineKind::Context => ' ',
+                    LineKind::Added => '+',
+                    LineKind::Removed => '-',
+                };
+                format!("{p}{}", l.text)
+            }
+        })
+        .collect();
+    let git = fx.git(
+        "r",
+        &[
+            "show",
+            "--format=",
+            "--no-color",
+            "--diff-algorithm=histogram",
+            "HEAD",
+            "--",
+            "doc.txt",
+        ],
+    );
+    let git: Vec<String> = git
+        .lines()
+        .skip_while(|l| !l.starts_with("@@"))
+        .map(|l| {
+            if l.starts_with("@@") {
+                l.split(" @@").next().unwrap().to_owned() + " @@"
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    assert_eq!(ours, git);
+    assert!(
+        diff.old_text.is_some() && diff.new_text.is_some(),
+        "testi completi per l'highlighting"
+    );
+
+    let bin = detail
+        .files
+        .iter()
+        .find(|f| f.path.display() == "bin.dat")
+        .unwrap();
+    assert!(matches!(
+        backend.file_diff(&handle, bin).unwrap().content,
+        DiffContent::Binary { .. }
+    ));
+    let gone = detail
+        .files
+        .iter()
+        .find(|f| f.path.display() == "gone.txt")
+        .unwrap();
+    let gone_diff = backend.file_diff(&handle, gone).unwrap();
+    assert!(
+        matches!(&gone_diff.content, DiffContent::Text { rows, .. } if rows[0] == DiffRow::Hunk("@@ -1 +0,0 @@".into()))
+    );
+}
+
+#[test]
+fn log_streams_children_before_parents_and_can_be_cancelled() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/a.txt", "0\n");
+    fx.commit_all("r", "base");
+    fx.git("r", &["checkout", "-q", "-b", "feature"]);
+    for i in 0..3 {
+        fx.write("r/f.txt", &format!("{i}\n"));
+        fx.commit_all("r", &format!("feature {i}"));
+    }
+    fx.git("r", &["checkout", "-q", "main"]);
+    for i in 0..3 {
+        fx.write("r/a.txt", &format!("main {i}\n"));
+        fx.commit_all("r", &format!("main {i}"));
+    }
+    fx.git("r", &["merge", "-q", "--no-ff", "-m", "merge", "feature"]);
+    let (backend, handle) = fx.open("r");
+
+    for order in [
+        CommitOrder::Auto,
+        CommitOrder::Topo,
+        CommitOrder::GitDate,
+        CommitOrder::Date,
+    ] {
+        let mut commits = Vec::new();
+        let mut started = None;
+        let query = LogQuery {
+            order,
+            first_batch: 2,
+            batch: 3,
+        };
+        let outcome = backend
+            .log(&handle, &query, &Cancel::default(), &mut |e| match e {
+                LogEvent::Started { order } => started = Some(order),
+                LogEvent::Batch(b) => commits.extend(b),
+            })
+            .unwrap();
+        assert!(!outcome.cancelled);
+        assert_eq!(commits.len(), 8, "{order:?}");
+        if order == CommitOrder::Auto {
+            assert_eq!(started, Some(CommitOrder::Topo), "repo piccolo → topo-order");
+        }
+        if order != CommitOrder::Date {
+            // Ordini topologici: ogni genitore dopo tutti i suoi figli.
+            let pos: BTreeMap<_, _> = commits.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+            for (i, c) in commits.iter().enumerate() {
+                assert!(
+                    c.parents.iter().all(|p| pos[&p.id] > i),
+                    "{order:?}: genitore prima del figlio"
+                );
+            }
+        }
+    }
+
+    let cancel = Cancel::default();
+    cancel.cancel();
+    let outcome = backend
+        .log(&handle, &LogQuery::default(), &cancel, &mut |_| {})
+        .unwrap();
+    assert!(outcome.cancelled);
+}

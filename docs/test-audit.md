@@ -2,6 +2,34 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M1 — 2026-12-01
+
+Esito: **36 test** (17 nuovi), tutti verdi. Costruito il generatore di repo fixture
+(`crates/harmonia-git/tests/fixture/`): crea repository con la CLI `git`, isolata dalla configurazione
+dell'utente e di sistema, con identità, date e `core.autocrlf` fissi.
+
+### Aggiunti
+
+| Area | Test | Perché |
+|---|---|---|
+| `GixBackend` (`tests/backend.rs`, 7) | status confrontato con `git status --short` (staged+non staged, cancellato, rename con origine, non tracciati e cartelle), conflitto di merge e operazione in corso, HEAD (senza commit, staccato, apertura da sottocartella, non-repo), refs (upstream con ahead/behind, `origin/HEAD` escluso, tag annotati sbucciati al commit, ordine degli stash, remote), `ignored` (cartelle ignorate, negazioni), dettaglio commit (radice, rename, cancellazione, binario, fuso dell'autore) e diff identico a `git show`, log (figli prima dei genitori in tutti gli ordini topologici, `Auto` → topo su repo piccolo, annullamento) | È la base di tutto ciò che Harmonia mostra e, da M3, di ciò che scrive |
+| `unified_rows` (`harmonia-core/tests/unified_diff.rs`, 6) | contesto, fusione dei blocchi vicini, intestazioni `0,0` per file aggiunti/cancellati, bordi del file, numeri di riga, CRLF | Algoritmo non banale; il formato delle intestazioni aveva già un bug trovato confrontando con git |
+| `harmonia-syntax` (3) | intervalli dentro la riga e su confini UTF-8 con CRLF, accenti ed emoji (Rust, TS, TSX, TOML); file sconosciuti o enormi; tema di sintassi inesistente | La UI taglia il testo con quegli intervalli: un errore sarebbe un panic |
+| Watcher (`repo_watch`, 1) | classificazione degli eventi di `.git` (ref, index, lock, objects, log…) | Regole facili da rompere, effetti invisibili (refresh mancati o a raffica) |
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| Viste egui (dettaglio, sidebar, status bar), `Task`, `ref_labels` | Glue e rendering; verificati con screenshot su repo di prova (conflitto, HEAD staccato, upstream, diff TS) |
+| Watcher end-to-end (eventi reali del filesystem) | Dipendente dai tempi del SO, instabile in CI; verificato a mano (file normale → status, 200 file ignorati → niente, commit → ricarica completa) |
+| Prestazioni | Misurate con gli example `history_bench`, `repo_bench`, `highlight_bench`; i benchmark `criterion` arriveranno con M6 |
+
+### Da rivedere al prossimo audit (fine M2)
+
+- JobRunner: concorrenza limitata, annullamento, errori parziali su più repo (fixture con 5–10 repo e remote bare).
+- Manifest `harmonia.toml` e scansione delle cartelle.
+
 ## Audit M0 + spike del grafo — 2026-12-01
 
 Copertura misurata a mano (`cargo llvm-cov` non installato). Esito: **19 test**, tutti verdi.

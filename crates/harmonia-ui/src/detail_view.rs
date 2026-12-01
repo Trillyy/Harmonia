@@ -1,0 +1,584 @@
+//! Dettaglio del commit selezionato: metadati, file cambiati e diff con syntax highlighting.
+//!
+//! Tre passi in background, ognuno mostrato appena pronto: dettaglio commit → diff del file → colori di sintassi.
+//! Le risposte arrivate tardi (selezione cambiata nel frattempo) vengono scartate. L'highlighting ha una cache
+//! per blob e tema di sintassi: tornare su un file già visto è immediato.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Color32, FontId, RichText, Sense, Stroke, vec2};
+use harmonia_core::Oid;
+use harmonia_core::diff::{
+    CommitDetail, DiffContent, DiffLine, DiffRow, FileChange, FileDiff, LineKind, Signature,
+};
+use harmonia_core::repo::{Change, RepoHandle};
+use harmonia_git::GitBackend;
+use harmonia_syntax::Highlighted;
+use harmonia_theme::Theme;
+
+use crate::task::Task;
+
+/// Risultati di highlighting tenuti in memoria (blob × tema di sintassi).
+const HIGHLIGHT_CACHE: usize = 32;
+/// Caratteri massimi disegnati per riga del diff (righe minificate).
+const MAX_LINE_CHARS: usize = 2000;
+
+type HighlightKey = (Oid, String);
+type Highlights = (Option<Arc<Highlighted>>, Option<Arc<Highlighted>>);
+/// Esito di un lavoro di highlighting: un risultato per lato (vecchio/nuovo) mancante in cache.
+type HighlightResults = Vec<(HighlightKey, Option<Highlighted>)>;
+
+#[derive(Debug)]
+struct Pending<T> {
+    /// Richiesta a cui risponde: se non è più quella corrente, il risultato si scarta.
+    key: (Oid, usize),
+    task: Task<T>,
+}
+
+#[derive(Debug)]
+pub struct DetailView {
+    backend: Arc<dyn GitBackend>,
+    repo: RepoHandle,
+    commit_id: Option<Oid>,
+    commit: Option<Result<Arc<CommitDetail>, String>>,
+    commit_task: Option<Task<(Oid, Result<CommitDetail, String>)>>,
+    file: Option<usize>,
+    diff: Option<Result<Arc<FileDiff>, String>>,
+    diff_task: Option<Pending<Result<FileDiff, String>>>,
+    highlights: Highlights,
+    highlight_task: Option<Pending<HighlightResults>>,
+    cache: VecDeque<(HighlightKey, Option<Arc<Highlighted>>)>,
+}
+
+impl DetailView {
+    pub fn new(backend: Arc<dyn GitBackend>, repo: RepoHandle) -> Self {
+        Self {
+            backend,
+            repo,
+            commit_id: None,
+            commit: None,
+            commit_task: None,
+            file: None,
+            diff: None,
+            diff_task: None,
+            highlights: (None, None),
+            highlight_task: None,
+            cache: VecDeque::new(),
+        }
+    }
+
+    /// Mostra il commit `id` (nessun lavoro se è già quello mostrato).
+    pub fn select_commit(&mut self, id: Oid, ctx: &egui::Context) {
+        if self.commit_id == Some(id) {
+            return;
+        }
+        self.commit_id = Some(id);
+        self.commit = None;
+        self.file = None;
+        self.diff = None;
+        self.diff_task = None;
+        self.highlights = (None, None);
+        self.highlight_task = None;
+        let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+        self.commit_task = Some(Task::spawn("commit-detail", ctx, move || {
+            (id, backend.commit(&repo, &id).map_err(|e| e.to_string()))
+        }));
+    }
+
+    fn select_file(&mut self, index: usize, ctx: &egui::Context) {
+        let (Some(id), Some(Ok(commit))) = (self.commit_id, &self.commit) else {
+            return;
+        };
+        let Some(change) = commit.files.get(index).cloned() else {
+            return;
+        };
+        self.file = Some(index);
+        self.diff = None;
+        self.highlights = (None, None);
+        self.highlight_task = None;
+        let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+        let task = Task::spawn("file-diff", ctx, move || {
+            backend.file_diff(&repo, &change).map_err(|e| e.to_string())
+        });
+        self.diff_task = Some(Pending {
+            key: (id, index),
+            task,
+        });
+    }
+
+    fn current_key(&self) -> Option<(Oid, usize)> {
+        Some((self.commit_id?, self.file?))
+    }
+
+    fn cached(&self, key: &HighlightKey) -> Option<Option<Arc<Highlighted>>> {
+        self.cache.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    fn start_highlight(
+        &mut self,
+        diff: &FileDiff,
+        change: &FileChange,
+        syntax_theme: &str,
+        ctx: &egui::Context,
+    ) {
+        let path = diff.path.display().into_owned();
+        let sides = [
+            (change.old, diff.old_text.clone()),
+            (change.new, diff.new_text.clone()),
+        ];
+        let mut todo = Vec::new();
+        let mut results: [Option<Arc<Highlighted>>; 2] = [None, None];
+        for (i, (blob, text)) in sides.into_iter().enumerate() {
+            let (Some(blob), Some(text)) = (blob, text) else {
+                continue;
+            };
+            let key = (blob, syntax_theme.to_owned());
+            match self.cached(&key) {
+                Some(hit) => results[i] = hit,
+                None => todo.push((i, key, text)),
+            }
+        }
+        let [old, new] = results;
+        self.highlights = (old, new);
+        if todo.is_empty() {
+            return;
+        }
+        let Some(request) = self.current_key() else { return };
+        let task = Task::spawn("highlight", ctx, move || {
+            todo.into_iter()
+                .map(|(_, key, text)| {
+                    let h = harmonia_syntax::highlight(&text, &path, &key.1);
+                    (key, h)
+                })
+                .collect()
+        });
+        self.highlight_task = Some(Pending { key: request, task });
+    }
+
+    /// Ritira i risultati dei lavori in background.
+    pub fn poll(&mut self, ctx: &egui::Context) {
+        if let Some((id, result)) = self.commit_task.as_ref().and_then(Task::take) {
+            self.commit_task = None;
+            if Some(id) == self.commit_id {
+                let has_files = result.as_ref().is_ok_and(|c| !c.files.is_empty());
+                self.commit = Some(result.map(Arc::new));
+                if has_files {
+                    self.select_file(0, ctx);
+                }
+            }
+        }
+        if let Some(pending) = &self.diff_task
+            && let Some(result) = pending.task.take()
+        {
+            let key = pending.key;
+            self.diff_task = None;
+            if Some(key) == self.current_key() {
+                let diff = result.map(Arc::new);
+                if let (Ok(d), Some(Ok(commit))) = (&diff, &self.commit) {
+                    let (d, change) = (Arc::clone(d), commit.files[key.1].clone());
+                    let syntax_theme = harmonia_theme::current(ctx).diff.syntax_theme.clone();
+                    self.start_highlight(&d, &change, &syntax_theme, ctx);
+                }
+                self.diff = Some(diff);
+            }
+        }
+        if let Some(pending) = &self.highlight_task
+            && let Some(results) = pending.task.take()
+        {
+            let current = Some(pending.key) == self.current_key();
+            self.highlight_task = None;
+            for (key, h) in results {
+                let h = h.map(Arc::new);
+                if current && let (Some(Ok(commit)), Some(i)) = (&self.commit, self.file) {
+                    let change = &commit.files[i];
+                    if change.old == Some(key.0) {
+                        self.highlights.0.clone_from(&h);
+                    }
+                    if change.new == Some(key.0) {
+                        self.highlights.1.clone_from(&h);
+                    }
+                }
+                self.cache.push_back((key, h));
+                if self.cache.len() > HIGHLIGHT_CACHE {
+                    self.cache.pop_front();
+                }
+            }
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let muted = theme.ui.text_muted;
+        let commit = match &self.commit {
+            None => {
+                ui.label(RichText::new("Caricamento del commit…").color(muted));
+                return;
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
+                return;
+            }
+            Some(Ok(c)) => Arc::clone(c),
+        };
+
+        let mut clicked_file = None;
+        egui::Panel::left("detail_meta")
+            .resizable(true)
+            .default_size(340.0)
+            .size_range(220.0..=700.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme.ui.panel_bg)
+                    .inner_margin(egui::Margin::same(8)),
+            )
+            .show(ui, |ui| {
+                commit_meta(ui, theme, &commit);
+                ui.separator();
+                clicked_file = file_list(ui, theme, &commit, self.file);
+            });
+        if let Some(i) = clicked_file
+            && Some(i) != self.file
+        {
+            self.select_file(i, ui.ctx());
+        }
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(theme.ui.window_bg)
+                    .inner_margin(egui::Margin::same(0)),
+            )
+            .show(ui, |ui| match &self.diff {
+                None if self.file.is_some() => {
+                    ui.label(RichText::new("Calcolo del diff…").color(muted));
+                }
+                None => {
+                    ui.label(RichText::new("Nessun file cambiato").color(muted));
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(e.as_str()).color(theme.ui.error));
+                }
+                Some(Ok(diff)) => diff_view(ui, theme, diff, &self.highlights),
+            });
+    }
+}
+
+fn format_signature(s: &Signature) -> String {
+    let local = crate::history_view::format_date(s.time + i64::from(s.offset_seconds));
+    let (sign, off) = if s.offset_seconds < 0 {
+        ('-', -s.offset_seconds)
+    } else {
+        ('+', s.offset_seconds)
+    };
+    format!("{local} {sign}{:02}{:02}", off / 3600, off % 3600 / 60)
+}
+
+fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
+    let muted = theme.ui.text_muted;
+    let (subject, body) = c.message.split_once('\n').unwrap_or((&c.message, ""));
+    ui.label(RichText::new(subject.trim()).strong().color(theme.ui.text_strong));
+    let body = body.trim();
+    if !body.is_empty() {
+        egui::ScrollArea::vertical()
+            .id_salt("message_body")
+            .max_height(120.0)
+            .show(ui, |ui| {
+                ui.label(RichText::new(body).color(theme.ui.text));
+            });
+    }
+    ui.add_space(4.0);
+    egui::Grid::new("commit_meta")
+        .num_columns(2)
+        .spacing(vec2(8.0, 2.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new("SHA").color(muted).small());
+            ui.horizontal(|ui| {
+                let sha = c.id.to_string();
+                ui.label(
+                    RichText::new(&sha[..sha.len().min(12)])
+                        .monospace()
+                        .color(theme.ui.text),
+                );
+                if ui.small_button("Copia").on_hover_text(&sha).clicked() {
+                    ui.ctx().copy_text(sha);
+                }
+            });
+            ui.end_row();
+            ui.label(RichText::new("Autore").color(muted).small());
+            ui.label(RichText::new(format!("{} <{}>", c.author.name, c.author.email)).color(theme.ui.text))
+                .on_hover_text(format_signature(&c.author));
+            ui.end_row();
+            ui.label(RichText::new("Data").color(muted).small());
+            ui.label(RichText::new(format_signature(&c.author)).color(theme.ui.text));
+            ui.end_row();
+            if c.committer.name != c.author.name || c.committer.email != c.author.email {
+                ui.label(RichText::new("Committer").color(muted).small());
+                ui.label(RichText::new(&c.committer.name).color(theme.ui.text))
+                    .on_hover_text(format_signature(&c.committer));
+                ui.end_row();
+            }
+            ui.label(RichText::new("Genitori").color(muted).small());
+            let parents: Vec<String> = c.parents.iter().map(|p| p.short(8)).collect();
+            ui.label(
+                RichText::new(if parents.is_empty() {
+                    "—".into()
+                } else {
+                    parents.join("  ")
+                })
+                .monospace()
+                .color(theme.ui.text),
+            );
+            ui.end_row();
+        });
+    if c.parents.len() > 1 {
+        ui.label(
+            RichText::new("Merge: i file sono confrontati con il primo genitore")
+                .color(muted)
+                .small(),
+        );
+    }
+}
+
+/// Lista virtualizzata dei file; restituisce l'indice cliccato.
+fn file_list(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail, selected: Option<usize>) -> Option<usize> {
+    ui.label(
+        RichText::new(format!("FILE  {}", c.files.len()))
+            .small()
+            .strong()
+            .color(theme.ui.text_muted),
+    );
+    let row_h = ui.spacing().interact_size.y;
+    let mut clicked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("detail_files")
+        .auto_shrink(false)
+        .show_rows(ui, row_h, c.files.len(), |ui, range| {
+            for i in range {
+                let f = &c.files[i];
+                let color = match f.change {
+                    Change::Added | Change::Renamed { .. } | Change::Copied { .. } => theme.status.ok,
+                    Change::Deleted => theme.diff.colors.removed_fg,
+                    Change::Modified | Change::TypeChange | Change::Untracked => theme.status.dirty,
+                };
+                let mut job = LayoutJob::default();
+                let font = FontId::monospace(theme.typography.size);
+                job.append(
+                    &format!("{} ", f.change.letter()),
+                    0.0,
+                    TextFormat::simple(font, color),
+                );
+                job.append(
+                    &f.path.display(),
+                    0.0,
+                    TextFormat::simple(FontId::proportional(theme.typography.size), theme.ui.text),
+                );
+                let response = ui.add(egui::Button::selectable(selected == Some(i), job).truncate());
+                let mut tip = f.path.display().into_owned();
+                if let Change::Renamed { from } | Change::Copied { from } = &f.change {
+                    tip = format!("{} → {tip}", from.display());
+                }
+                if response.on_hover_text(tip).clicked() {
+                    clicked = Some(i);
+                }
+            }
+        });
+    clicked
+}
+
+/// Testo di una riga con i colori di sintassi (tab espansi a 4 spazi, riga tagliata se lunghissima).
+fn line_job(
+    text: &str,
+    spans: Option<&[harmonia_syntax::Span]>,
+    default: Color32,
+    font: &FontId,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let push = |piece: &str, color: Color32, job: &mut LayoutJob| {
+        if !piece.is_empty() {
+            job.append(
+                &piece.replace('\t', "    "),
+                0.0,
+                TextFormat::simple(font.clone(), color),
+            );
+        }
+    };
+    let text = match text.char_indices().nth(MAX_LINE_CHARS) {
+        Some((cut, _)) => &text[..cut],
+        None => text,
+    };
+    let mut pos = 0;
+    for span in spans.unwrap_or_default() {
+        let (start, end) = (span.range.start.min(text.len()), span.range.end.min(text.len()));
+        if start < pos || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+            continue;
+        }
+        push(&text[pos..start], default, &mut job);
+        push(&text[start..end], span.color, &mut job);
+        pos = end;
+    }
+    push(&text[pos..], default, &mut job);
+    job
+}
+
+fn spans_for<'a>(line: &DiffLine, highlights: &'a Highlights) -> Option<&'a [harmonia_syntax::Span]> {
+    let side = |h: &'a Option<Arc<Highlighted>>, no: Option<u32>| {
+        let h = h.as_ref()?;
+        h.lines
+            .get(usize::try_from(no?.checked_sub(1)?).ok()?)
+            .map(Vec::as_slice)
+    };
+    match line.kind {
+        LineKind::Removed => side(&highlights.0, line.old_no),
+        LineKind::Added => side(&highlights.1, line.new_no),
+        LineKind::Context => side(&highlights.1, line.new_no).or_else(|| side(&highlights.0, line.old_no)),
+    }
+}
+
+fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) {
+    let muted = theme.ui.text_muted;
+    let rows = match &diff.content {
+        DiffContent::Text {
+            rows,
+            additions,
+            deletions,
+            truncated,
+        } => {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(diff.path.display())
+                        .strong()
+                        .color(theme.ui.text_strong),
+                );
+                ui.label(
+                    RichText::new(format!("+{additions}"))
+                        .monospace()
+                        .color(theme.diff.colors.added_fg),
+                );
+                ui.label(
+                    RichText::new(format!("-{deletions}"))
+                        .monospace()
+                        .color(theme.diff.colors.removed_fg),
+                );
+                if *truncated {
+                    ui.label(
+                        RichText::new(format!("diff troncato a {} righe", FileDiff::MAX_ROWS))
+                            .color(theme.ui.warning),
+                    );
+                }
+            });
+            rows
+        }
+        DiffContent::Binary { old_size, new_size } => {
+            let size = |s: &Option<u64>| s.map_or("—".to_owned(), |n| format!("{n} byte"));
+            ui.label(
+                RichText::new(format!("File binario: {} → {}", size(old_size), size(new_size))).color(muted),
+            );
+            return;
+        }
+        DiffContent::TooLarge { size } => {
+            ui.label(
+                RichText::new(format!(
+                    "File troppo grande per il diff ({} MB)",
+                    size / (1024 * 1024)
+                ))
+                .color(muted),
+            );
+            return;
+        }
+        DiffContent::Submodule { old, new } => {
+            let id = |o: &Option<Oid>| o.map_or("—".to_owned(), |o| o.short(10));
+            ui.label(
+                RichText::new(format!("Submodule: {} → {}", id(old), id(new)))
+                    .monospace()
+                    .color(theme.ui.text),
+            );
+            return;
+        }
+    };
+    if rows.is_empty() {
+        ui.label(RichText::new("Nessuna differenza di contenuto (solo modalità o rename)").color(muted));
+        return;
+    }
+
+    let font = FontId::monospace(theme.typography.size);
+    let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();
+    let digits = rows.len().max(9999).to_string().len();
+    #[allow(clippy::cast_precision_loss)]
+    let num_w = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * digits as f32;
+    // Colonne: [n. vecchio] 8 [n. nuovo] 8 | 8 [segno] 8 [testo]
+    let old_right = num_w + 8.0;
+    let new_right = old_right + 8.0 + num_w;
+    let separator = new_right + 8.0;
+    let sign_x = separator + 12.0;
+    let gutter_w = sign_x + 12.0;
+
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        egui::ScrollArea::both()
+            .id_salt("diff")
+            .auto_shrink(false)
+            .show_rows(ui, row_h, rows.len(), |ui, range| {
+                let min_w = ui.available_width();
+                for row in &rows[range] {
+                    let (bg, job, sign, nums) = match row {
+                        DiffRow::Hunk(header) => {
+                            let mut job = LayoutJob::default();
+                            job.append(header, 0.0, TextFormat::simple(font.clone(), muted));
+                            (theme.ui.code_bg, job, ' ', (None, None))
+                        }
+                        DiffRow::Line(line) => {
+                            let (bg, sign) = match line.kind {
+                                LineKind::Added => (theme.diff.colors.added_bg, '+'),
+                                LineKind::Removed => (theme.diff.colors.removed_bg, '-'),
+                                LineKind::Context => (Color32::TRANSPARENT, ' '),
+                            };
+                            let job = line_job(&line.text, spans_for(line, highlights), theme.ui.text, &font);
+                            (bg, job, sign, (line.old_no, line.new_no))
+                        }
+                    };
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                    let width = (gutter_w + 8.0 + galley.size().x).max(min_w);
+                    let (rect, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    painter.rect_filled(rect, 0.0, bg);
+                    let cy = rect.center().y;
+                    let num = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+                    painter.text(
+                        egui::pos2(rect.left() + old_right, cy),
+                        egui::Align2::RIGHT_CENTER,
+                        num(nums.0),
+                        font.clone(),
+                        muted,
+                    );
+                    painter.text(
+                        egui::pos2(rect.left() + new_right, cy),
+                        egui::Align2::RIGHT_CENTER,
+                        num(nums.1),
+                        font.clone(),
+                        muted,
+                    );
+                    let sign_color = match sign {
+                        '+' => theme.diff.colors.added_fg,
+                        '-' => theme.diff.colors.removed_fg,
+                        _ => muted,
+                    };
+                    painter.text(
+                        egui::pos2(rect.left() + sign_x, cy),
+                        egui::Align2::CENTER_CENTER,
+                        sign,
+                        font.clone(),
+                        sign_color,
+                    );
+                    painter.vline(
+                        rect.left() + separator,
+                        rect.y_range(),
+                        Stroke::new(1.0, theme.ui.border),
+                    );
+                    let text_pos = egui::pos2(rect.left() + gutter_w, cy - galley.size().y / 2.0);
+                    painter.galley(text_pos, galley, theme.ui.text);
+                }
+            });
+    });
+}

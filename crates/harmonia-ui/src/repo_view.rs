@@ -3,7 +3,7 @@
 //! Sequenza: `open` (pochi ms) → in parallelo history (streaming) e status + refs. Nessuna I/O sul thread UI.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{CollapsingHeader, RichText};
@@ -11,36 +11,10 @@ use harmonia_core::repo::{Change, Divergence, FileStatus, Head, InProgress, Refs
 use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
 
+use crate::detail_view::DetailView;
 use crate::history_view::HistoryView;
-
-/// Lavoro eseguito su un thread a parte; il risultato si ritira con [`Task::take`].
-#[derive(Debug)]
-struct Task<T> {
-    slot: Arc<Mutex<Option<T>>>,
-}
-
-impl<T: Send + 'static> Task<T> {
-    fn spawn(name: &str, ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
-        let slot = Arc::new(Mutex::new(None));
-        let (out, ctx) = (Arc::clone(&slot), ctx.clone());
-        let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
-            let value = work();
-            *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
-            ctx.request_repaint();
-        });
-        if let Err(error) = spawned {
-            tracing::error!(%error, name, "avvio di un thread fallito");
-        }
-        Self { slot }
-    }
-
-    fn take(&self) -> Option<T> {
-        self.slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-    }
-}
+use crate::repo_watch::{self, RepoWatch};
+use crate::task::Task;
 
 #[derive(Debug)]
 struct RepoInfo {
@@ -55,9 +29,15 @@ type InfoResult = Result<RepoInfo, String>;
 struct OpenRepo {
     handle: RepoHandle,
     history: HistoryView,
+    detail: DetailView,
     info: Option<RepoInfo>,
     info_error: Option<String>,
     refreshing: Option<Task<InfoResult>>,
+    /// Una richiesta di refresh è arrivata mentre un altro era in corso: va ripetuto a fine lettura.
+    refresh_again: bool,
+    /// Il watcher si avvia in background (su Linux l'aggiunta ricorsiva delle watch può richiedere tempo).
+    watch_starting: Option<Task<RepoWatch>>,
+    watch: Option<RepoWatch>,
 }
 
 #[derive(Debug)]
@@ -87,6 +67,11 @@ fn load_info(backend: &dyn GitBackend, repo: &RepoHandle) -> InfoResult {
     })
 }
 
+fn spawn_info(backend: &Arc<dyn GitBackend>, handle: &RepoHandle, ctx: &egui::Context) -> Task<InfoResult> {
+    let (backend, handle) = (Arc::clone(backend), handle.clone());
+    Task::spawn("repo-status", ctx, move || load_info(backend.as_ref(), &handle))
+}
+
 impl RepoView {
     pub fn open(path: &Path, backend: Arc<dyn GitBackend>, ctx: &egui::Context) -> Self {
         let task = {
@@ -108,20 +93,45 @@ impl RepoView {
             State::Opening(task) => match task.take() {
                 Some(Ok(handle)) => {
                     let history = HistoryView::open(Arc::clone(&self.backend), handle.clone(), ctx);
+                    let detail = DetailView::new(Arc::clone(&self.backend), handle.clone());
                     let mut open = OpenRepo {
                         handle,
                         history,
+                        detail,
                         info: None,
                         info_error: None,
                         refreshing: None,
+                        refresh_again: false,
+                        watch_starting: None,
+                        watch: None,
                     };
-                    open.refreshing = Some(self.spawn_info(&open.handle, ctx));
+                    open.refreshing = Some(spawn_info(&self.backend, &open.handle, ctx));
+                    let (backend, repo, ctx2) = (Arc::clone(&self.backend), open.handle.clone(), ctx.clone());
+                    open.watch_starting = Some(Task::spawn("repo-watch", ctx, move || {
+                        RepoWatch::start(backend, repo, &ctx2)
+                    }));
                     self.state = State::Open(Box::new(open));
                 }
                 Some(Err(e)) => self.state = State::Failed(e),
                 None => {}
             },
             State::Open(open) => {
+                if let Some(watch) = open.watch_starting.as_ref().and_then(Task::take) {
+                    open.watch_starting = None;
+                    open.watch = Some(watch);
+                }
+                let requested = open.watch.as_ref().map_or(0, RepoWatch::take);
+                if requested & repo_watch::FULL != 0 {
+                    tracing::debug!("riferimenti cambiati: ricarico la history");
+                    open.history = HistoryView::open(Arc::clone(&self.backend), open.handle.clone(), ctx);
+                }
+                if requested != 0 {
+                    open.refresh_again = true;
+                }
+                if let Some(id) = open.history.selected_commit() {
+                    open.detail.select_commit(id, ctx);
+                }
+                open.detail.poll(ctx);
                 if let Some(result) = open.refreshing.as_ref().and_then(Task::take) {
                     open.refreshing = None;
                     match result {
@@ -132,24 +142,20 @@ impl RepoView {
                         Err(e) => open.info_error = Some(e),
                     }
                 }
+                if open.refresh_again && open.refreshing.is_none() {
+                    open.refresh_again = false;
+                    open.refreshing = Some(spawn_info(&self.backend, &open.handle, ctx));
+                }
             }
             State::Failed(_) => {}
         }
     }
 
-    fn spawn_info(&self, handle: &RepoHandle, ctx: &egui::Context) -> Task<InfoResult> {
-        let (backend, handle) = (Arc::clone(&self.backend), handle.clone());
-        Task::spawn("repo-status", ctx, move || load_info(backend.as_ref(), &handle))
-    }
-
     /// Rilegge status e riferimenti (la history resta quella caricata).
     pub fn refresh(&mut self, ctx: &egui::Context) {
-        let task = match &self.state {
-            State::Open(open) if open.refreshing.is_none() => self.spawn_info(&open.handle, ctx),
-            _ => return,
-        };
         if let State::Open(open) = &mut self.state {
-            open.refreshing = Some(task);
+            open.refresh_again = true;
+            ctx.request_repaint();
         }
     }
 
@@ -170,7 +176,23 @@ impl RepoView {
             State::Failed(e) => {
                 ui.label(RichText::new(e.as_str()).color(theme.ui.error));
             }
-            State::Open(open) => open.history.show(ui, theme),
+            State::Open(open) => {
+                if open.history.selected_commit().is_some() {
+                    let height = ui.available_height();
+                    egui::Panel::bottom("commit_detail")
+                        .resizable(true)
+                        .default_size(height * 0.5)
+                        .size_range(120.0..=height * 0.85)
+                        .frame(egui::Frame::new().fill(theme.ui.window_bg))
+                        .show(ui, |ui| {
+                            // Il contenuto (pannelli annidati) non chiede altezza: senza questo il pannello si
+                            // restringe al minimo invece di mantenere la dimensione scelta.
+                            ui.set_min_height(ui.available_height());
+                            open.detail.show(ui, theme);
+                        });
+                }
+                open.history.show(ui, theme);
+            }
         }
     }
 

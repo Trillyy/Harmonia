@@ -1,0 +1,17 @@
+[package]
+name = "harmonia-syntax"
+description = "Syntax highlighting dei diff (syntect), con colori dal tema di sintassi scelto dal tema UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+egui.workspace = true
+syntect.workspace = true
+two-face.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

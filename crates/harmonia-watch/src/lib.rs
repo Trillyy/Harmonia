@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use notify_debouncer_full::{Config, DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
 
 pub use notify::Error;
 
@@ -16,7 +16,7 @@ pub use notify::Error;
 ///
 /// Il watcher resta attivo finché il valore non viene rilasciato.
 pub struct DirWatcher {
-    _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+    _debouncer: Debouncer<RecommendedWatcher, NoCache>,
     root: PathBuf,
 }
 
@@ -35,25 +35,32 @@ impl DirWatcher {
         debounce: Duration,
         mut on_change: impl FnMut(Vec<PathBuf>) + Send + 'static,
     ) -> Result<Self, Error> {
-        let mut debouncer = new_debouncer(debounce, None, move |result: DebounceEventResult| match result {
-            Ok(events) => {
-                let mut paths: Vec<PathBuf> = events
-                    .into_iter()
-                    .filter(|e| !e.kind.is_access())
-                    .flat_map(|e| e.event.paths)
-                    .collect();
-                paths.sort();
-                paths.dedup();
-                if !paths.is_empty() {
-                    on_change(paths);
+        // `NoCache`: la cache dei file-id (default su Windows/macOS) scansiona l'intero albero all'avvio,
+        // `node_modules` compreso, e serve solo a riconoscere i rename, che qui non usiamo.
+        let config = Config::default().with_timeout(debounce);
+        let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(
+            config,
+            move |result: DebounceEventResult| match result {
+                Ok(events) => {
+                    let mut paths: Vec<PathBuf> = events
+                        .into_iter()
+                        .filter(|e| !e.kind.is_access())
+                        .flat_map(|e| e.event.paths)
+                        .collect();
+                    paths.sort();
+                    paths.dedup();
+                    if !paths.is_empty() {
+                        on_change(paths);
+                    }
                 }
-            }
-            Err(errors) => {
-                for error in errors {
-                    tracing::warn!(%error, "errore del file watcher");
+                Err(errors) => {
+                    for error in errors {
+                        tracing::warn!(%error, "errore del file watcher");
+                    }
                 }
-            }
-        })?;
+            },
+            NoCache,
+        )?;
         let mode = if recursive {
             RecursiveMode::Recursive
         } else {

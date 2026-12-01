@@ -4,8 +4,11 @@
 //! fa I/O sul percorso di rendering: Git gira su thread dedicati (fa eccezione la rilettura dei temi, pochi file
 //! TOML, su evento del watcher).
 
+mod detail_view;
 mod history_view;
 mod repo_view;
+mod repo_watch;
+mod task;
 mod theme_preview;
 
 use std::path::PathBuf;

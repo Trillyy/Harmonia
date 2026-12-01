@@ -152,7 +152,7 @@ combinazioni testo/sfondo poco leggibili.
 | Cache | `redb` (o SQLite via `rusqlite`) | Cache del grafo/indice di ricerca cross-repo |
 | Errori | `thiserror` (librerie), `anyhow` (app) | Standard |
 | Logging | `tracing` + `tracing-subscriber` (file rotanti) | Diagnostica |
-| Syntax highlight diff | `syntect` | Diff colorati per linguaggio, tema abbinato al tema UI |
+| Syntax highlight diff | `syntect` (regex oniguruma) + `two-face` | Diff colorati per linguaggio, tema abbinato al tema UI; sintassi di `bat` per coprire TS/TOML/Dockerfile |
 | Temi | Crate dedicato `harmonia-theme`: token → `egui::Visuals`/`Style` + token di dominio; hot-reload via `notify` | Personalizzazione profonda senza toccare i widget |
 | Icone | SVG via `egui_extras` (`resvg`), tinta dal tema | Set di icone sostituibile |
 | Test | `tempfile`, `insta` (snapshot), `rstest` | Repo fixture generati al volo |
@@ -306,8 +306,8 @@ Principi:
 |---|---|---|
 | Processi `git` CLI per fetch/pull/push | Su Windows avviare un processo costa ~10–30 ms; con molti repo si somma | Solo per operazioni di rete (già lente per natura); mai per status/log |
 | Status con `git2` su working tree grandi (Windows) | Può richiedere secondi | Status via `gix` (o `git status --porcelain=v2` con fsmonitor), `git2` escluso dallo status |
-| `syntect` su diff grandi | Highlighting lento (decine di ms per migliaia di righe) | Solo righe visibili, in background, cache per blob; oltre una soglia diff senza colori |
-| File watcher su molti repo | Molti handle e raffiche di eventi | Debounce, esclusione dei path ignorati, pausa dei watcher dei workspace non attivi |
+| `syntect` su diff grandi | Highlighting lento (decine di ms per migliaia di righe) | In background, cache per blob, oltre 1 MB / 20.000 righe diff senza colori. **Misurato in M1**: con regex in puro Rust 76–230 µs/riga, con oniguruma 25–34 µs/riga. **Deciso**: oniguruma + sintassi di `bat` (`two-face`: TypeScript, TOML, Dockerfile…); TS a regime 64–81 µs/riga, +~20 ms al primo uso di un linguaggio |
+| File watcher su molti repo | Molti handle e raffiche di eventi | Debounce 300 ms, eventi di `.git` classificati, eventi della working tree filtrati con `.gitignore` (fatto in M1); niente cache dei file-id (scansionerebbe l'albero). Da fare: pausa dei workspace non attivi, watch manuali che saltano le cartelle ignorate su Linux (inotify) |
 | Ricerca e timeline cross-repo | Scansione di tutta la history di N repo | Indice incrementale in cache (`redb`), aggiornato dopo i fetch |
 | Due backend Git (`gix` + `git2`) | Binario più grande, compilazione più lenta (non runtime) | Accettabile; `git2` rimovibile quando `gix` copre le scritture |
 | Avvio di `wgpu` | Inizializzazione GPU può costare 100–300 ms | **Misurato in M0** (Windows 11, RTX 5060, release): primo frame `glow` ~170 ms, `wgpu` 360–490 ms. Scelto `glow` come default; `wgpu` resta feature opzionale (`--features wgpu`, `HARMONIA_RENDERER=wgpu`) |
@@ -357,9 +357,10 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 ### M1 — Repo singolo in sola lettura (2–3 settimane)
 - [x] Apri repo, `RepoStatus` (branch, ahead/behind, file modificati)
 - [x] History con paginazione + **grafo commit** (algoritmo lane assignment) virtualizzato
-- [ ] Dettaglio commit + diff con syntax highlight
+- [x] Dettaglio commit + diff con syntax highlight
 - [x] Sidebar branch/remote/tag/stash
-- [ ] File watcher → refresh automatico
+- [x] File watcher → refresh automatico
+- [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
 
 ### M2 — Workspace e dashboard (2 settimane)
 - [ ] Modello `Workspace`, persistenza, CRUD da UI
