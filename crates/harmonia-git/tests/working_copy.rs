@@ -1,0 +1,510 @@
+//! Scritture sulla working copy: stage/unstage/discard di file, hunk e singole righe, commit, branch.
+//! Ogni verifica legge lo stato risultante con git stesso (`git show :file` per l'index, il file per la working tree).
+
+#![allow(clippy::unwrap_used)]
+
+mod fixture;
+
+use std::collections::BTreeSet;
+
+use fixture::Fixture;
+use harmonia_core::diff::LineKind;
+use harmonia_core::patch::{Direction, FilePatch, HunkSelection};
+use harmonia_core::repo::{CommitOptions, GitPath, PatchTarget};
+use harmonia_git::{GitBackend, GitError};
+
+fn gp(p: &str) -> GitPath {
+    GitPath::new(p.as_bytes().to_vec())
+}
+
+fn lines(n: usize) -> String {
+    (1..=n).map(|i| format!("riga {i}\n")).collect()
+}
+
+/// Indici (in `hunk.lines`) delle righe modificate il cui testo contiene `needle`.
+fn pick(patch: &FilePatch, hunk: usize, needle: &str) -> BTreeSet<usize> {
+    patch.hunks[hunk]
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.kind != LineKind::Context && String::from_utf8_lossy(&l.content).contains(needle))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn index_content(fx: &Fixture, repo: &str, path: &str) -> String {
+    fx.git(repo, &["show", &format!(":{path}")])
+}
+
+/// Repo con `doc.txt` di 12 righe committato e poi modificato in tre punti dello stesso blocco.
+fn modified_repo(fx: &Fixture) {
+    fx.init("r");
+    fx.write("r/doc.txt", &lines(12));
+    fx.commit_all("r", "base");
+    let changed = lines(12)
+        .replace("riga 3\n", "riga TRE\n")
+        .replace("riga 5\n", "riga CINQUE\n")
+        .replace("riga 8\n", "riga 8\nriga nuova\n");
+    fx.write("r/doc.txt", &changed);
+}
+
+#[test]
+fn stage_unstage_and_discard_single_lines() {
+    let fx = Fixture::new();
+    modified_repo(&fx);
+    let (b, h) = fx.open("r");
+    let doc = gp("doc.txt");
+
+    // Stage solo della modifica a riga 3.
+    let unstaged = b.working_patch(&h, &doc, false, false).unwrap();
+    assert_eq!(
+        unstaged.hunks.len(),
+        1,
+        "le tre modifiche sono vicine: un solo blocco"
+    );
+    let sel = vec![(
+        0,
+        HunkSelection::Lines(
+            pick(&unstaged, 0, "3")
+                .union(&pick(&unstaged, 0, "TRE"))
+                .copied()
+                .collect(),
+        ),
+    )];
+    let patch = unstaged.select(&sel, Direction::Forward).unwrap();
+    b.apply_patch(&h, patch, PatchTarget::Stage).unwrap();
+    assert_eq!(
+        index_content(&fx, "r", "doc.txt"),
+        lines(12).replace("riga 3\n", "riga TRE\n")
+    );
+
+    // Ora stage anche della riga aggiunta, poi unstage della sola riga 3.
+    let unstaged = b.working_patch(&h, &doc, false, false).unwrap();
+    let sel = vec![(0, HunkSelection::Lines(pick(&unstaged, 0, "nuova")))];
+    b.apply_patch(
+        &h,
+        unstaged.select(&sel, Direction::Forward).unwrap(),
+        PatchTarget::Stage,
+    )
+    .unwrap();
+    let staged = b.working_patch(&h, &doc, true, false).unwrap();
+    let sel = vec![(
+        0,
+        HunkSelection::Lines(
+            pick(&staged, 0, "3")
+                .union(&pick(&staged, 0, "TRE"))
+                .copied()
+                .collect(),
+        ),
+    )];
+    b.apply_patch(
+        &h,
+        staged.select(&sel, Direction::Reverse).unwrap(),
+        PatchTarget::Unstage,
+    )
+    .unwrap();
+    assert_eq!(
+        index_content(&fx, "r", "doc.txt"),
+        lines(12).replace("riga 8\n", "riga 8\nriga nuova\n")
+    );
+
+    // Discard della sola modifica a riga 5 nel file: le altre restano.
+    let unstaged = b.working_patch(&h, &doc, false, false).unwrap();
+    let hunk = unstaged
+        .hunks
+        .iter()
+        .position(|h| h.lines.iter().any(|l| l.content == b"riga CINQUE"))
+        .unwrap();
+    let sel = vec![(
+        hunk,
+        HunkSelection::Lines(
+            pick(&unstaged, hunk, "5")
+                .union(&pick(&unstaged, hunk, "CINQUE"))
+                .copied()
+                .collect(),
+        ),
+    )];
+    b.apply_patch(
+        &h,
+        unstaged.select(&sel, Direction::Reverse).unwrap(),
+        PatchTarget::Discard,
+    )
+    .unwrap();
+    let file = std::fs::read_to_string(fx.path("r/doc.txt")).unwrap();
+    assert_eq!(
+        file,
+        lines(12)
+            .replace("riga 3\n", "riga TRE\n")
+            .replace("riga 8\n", "riga 8\nriga nuova\n")
+    );
+}
+
+#[test]
+fn whole_hunks_across_several_blocks() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/doc.txt", &lines(40));
+    fx.commit_all("r", "base");
+    fx.write(
+        "r/doc.txt",
+        &lines(40)
+            .replace("riga 2\n", "")
+            .replace("riga 20\n", "riga 20\nx\ny\n")
+            .replace("riga 38\n", "Z\n"),
+    );
+    let (b, h) = fx.open("r");
+    let unstaged = b.working_patch(&h, &gp("doc.txt"), false, false).unwrap();
+    assert_eq!(unstaged.hunks.len(), 3);
+    // Stage del secondo e del terzo blocco: le posizioni dei blocchi successivi devono restare coerenti.
+    let patch = unstaged
+        .select(
+            &[(1, HunkSelection::All), (2, HunkSelection::All)],
+            Direction::Forward,
+        )
+        .unwrap();
+    b.apply_patch(&h, patch, PatchTarget::Stage).unwrap();
+    assert_eq!(
+        index_content(&fx, "r", "doc.txt"),
+        lines(40)
+            .replace("riga 20\n", "riga 20\nx\ny\n")
+            .replace("riga 38\n", "Z\n")
+    );
+    // Unstage del solo terzo blocco dal diff in stage.
+    let staged = b.working_patch(&h, &gp("doc.txt"), true, false).unwrap();
+    let patch = staged
+        .select(&[(1, HunkSelection::All)], Direction::Reverse)
+        .unwrap();
+    b.apply_patch(&h, patch, PatchTarget::Unstage).unwrap();
+    assert_eq!(
+        index_content(&fx, "r", "doc.txt"),
+        lines(40).replace("riga 20\n", "riga 20\nx\ny\n")
+    );
+}
+
+#[test]
+fn crlf_worktree_with_autocrlf() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.git("r", &["config", "core.autocrlf", "true"]);
+    fx.write("r/win.txt", &lines(6).replace('\n', "\r\n"));
+    fx.commit_all("r", "base");
+    fx.write(
+        "r/win.txt",
+        &lines(6)
+            .replace("riga 2\n", "DUE\n")
+            .replace("riga 5\n", "CINQUE\n")
+            .replace('\n', "\r\n"),
+    );
+    let (b, h) = fx.open("r");
+    let unstaged = b.working_patch(&h, &gp("win.txt"), false, false).unwrap();
+    let sel = vec![(
+        0,
+        HunkSelection::Lines(
+            pick(&unstaged, 0, "2")
+                .union(&pick(&unstaged, 0, "DUE"))
+                .copied()
+                .collect(),
+        ),
+    )];
+    b.apply_patch(
+        &h,
+        unstaged.select(&sel, Direction::Forward).unwrap(),
+        PatchTarget::Stage,
+    )
+    .unwrap();
+    // Nell'index le righe restano LF.
+    assert_eq!(
+        index_content(&fx, "r", "win.txt"),
+        lines(6).replace("riga 2\n", "DUE\n")
+    );
+    // Discard dell'altra modifica: il file resta CRLF.
+    let unstaged = b.working_patch(&h, &gp("win.txt"), false, false).unwrap();
+    b.apply_patch(
+        &h,
+        unstaged
+            .select(&[(0, HunkSelection::All)], Direction::Reverse)
+            .unwrap(),
+        PatchTarget::Discard,
+    )
+    .unwrap();
+    let file = std::fs::read_to_string(fx.path("r/win.txt")).unwrap();
+    assert_eq!(file, lines(6).replace("riga 2\n", "DUE\n").replace('\n', "\r\n"));
+}
+
+#[test]
+fn missing_final_newline_and_partial_new_or_deleted_files() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/end.txt", "a\nb");
+    fx.write("r/gone.txt", "uno\ndue\ntre\n");
+    fx.commit_all("r", "base");
+    fx.write("r/end.txt", "a\nb\nc\n");
+    std::fs::remove_file(fx.path("r/gone.txt")).unwrap();
+    fx.write("r/new.txt", "x\ny\nz");
+    let (b, h) = fx.open("r");
+
+    let end = b.working_patch(&h, &gp("end.txt"), false, false).unwrap();
+    b.apply_patch(
+        &h,
+        end.select(&[(0, HunkSelection::All)], Direction::Forward)
+            .unwrap(),
+        PatchTarget::Stage,
+    )
+    .unwrap();
+    assert_eq!(index_content(&fx, "r", "end.txt"), "a\nb\nc\n");
+
+    // Stage di una sola riga di un file nuovo (non tracciato): nell'index entra solo quella.
+    let new = b.working_patch(&h, &gp("new.txt"), false, true).unwrap();
+    let sel = vec![(0, HunkSelection::Lines(pick(&new, 0, "y")))];
+    b.apply_patch(
+        &h,
+        new.select(&sel, Direction::Forward).unwrap(),
+        PatchTarget::Stage,
+    )
+    .unwrap();
+    assert_eq!(index_content(&fx, "r", "new.txt"), "y\n");
+
+    // Stage di parte di una cancellazione: il file resta nell'index con le righe non scelte.
+    let gone = b.working_patch(&h, &gp("gone.txt"), false, false).unwrap();
+    let sel = vec![(0, HunkSelection::Lines(pick(&gone, 0, "due")))];
+    b.apply_patch(
+        &h,
+        gone.select(&sel, Direction::Forward).unwrap(),
+        PatchTarget::Stage,
+    )
+    .unwrap();
+    assert_eq!(index_content(&fx, "r", "gone.txt"), "uno\ntre\n");
+}
+
+#[test]
+fn file_level_operations_with_special_names() {
+    let fx = Fixture::new();
+    fx.init("r");
+    let (b, h) = fx.open("r");
+    // Repo senza commit: unstage deve togliere le voci dall'index.
+    fx.write("r/[a]+(b).txt", "glob\n");
+    fx.write("r/a.txt", "non deve essere toccato\n");
+    b.stage(&h, &[gp("[a]+(b).txt")]).unwrap();
+    let staged = fx.git("r", &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged.trim(), "[a]+(b).txt", "il nome non è un pattern");
+    b.unstage(&h, &[gp("[a]+(b).txt")]).unwrap();
+    assert!(
+        fx.git("r", &["diff", "--cached", "--name-only"])
+            .trim()
+            .is_empty()
+    );
+
+    b.stage(&h, &[gp("[a]+(b).txt"), gp("a.txt")]).unwrap();
+    b.create_commit(&h, "#123 primo commit\n\ncorpo", CommitOptions::default())
+        .unwrap();
+    assert_eq!(
+        fx.git("r", &["log", "-1", "--format=%B"]).trim(),
+        "#123 primo commit\n\ncorpo",
+        "righe con # conservate"
+    );
+
+    // Modifica + discard; cancellazione + stage; file e cartelle non tracciati + rimozione.
+    fx.write("r/a.txt", "modificato\n");
+    b.discard(&h, &[gp("a.txt")]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fx.path("r/a.txt")).unwrap(),
+        "non deve essere toccato\n"
+    );
+    std::fs::remove_file(fx.path("r/[a]+(b).txt")).unwrap();
+    b.stage(&h, &[gp("[a]+(b).txt")]).unwrap();
+    assert_eq!(
+        fx.git("r", &["diff", "--cached", "--name-status"]).trim(),
+        "D\t[a]+(b).txt"
+    );
+    fx.write("r/tmp/x.txt", "x\n");
+    fx.write("r/loose.txt", "y\n");
+    fx.write("r/.gitignore", "*.log\n");
+    fx.write("r/keep.log", "ignorato: non va cancellato\n");
+    b.remove_untracked(&h, &[gp("tmp"), gp("loose.txt"), gp("keep.log")])
+        .unwrap();
+    assert!(!fx.path("r/tmp").exists() && !fx.path("r/loose.txt").exists());
+    assert!(
+        fx.path("r/keep.log").exists(),
+        "i file ignorati non si cancellano"
+    );
+}
+
+#[test]
+fn commit_amend_signoff_and_message() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/a.txt", "a\n");
+    fx.commit_all("r", "primo");
+    let (b, h) = fx.open("r");
+    fx.write("r/a.txt", "b\n");
+    b.stage(&h, &[gp("a.txt")]).unwrap();
+    b.create_commit(
+        &h,
+        "secondo",
+        CommitOptions {
+            amend: false,
+            signoff: true,
+        },
+    )
+    .unwrap();
+    let head = fx.rev("r", "HEAD");
+    assert!(
+        b.commit_message(&h, &head).unwrap().contains("Signed-off-by: "),
+        "il backend usa l'identità configurata in git (non quella della fixture)"
+    );
+    b.create_commit(
+        &h,
+        "secondo, corretto",
+        CommitOptions {
+            amend: true,
+            signoff: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fx.git("r", &["rev-list", "--count", "HEAD"]).trim(),
+        "2",
+        "amend non aggiunge commit"
+    );
+    assert_eq!(
+        fx.git("r", &["log", "-1", "--format=%s"]).trim(),
+        "secondo, corretto"
+    );
+    // Niente in stage: git rifiuta e l'errore arriva all'utente.
+    assert!(matches!(
+        b.create_commit(&h, "vuoto", CommitOptions::default()),
+        Err(GitError::Command(_))
+    ));
+}
+
+#[test]
+fn branch_lifecycle() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/a.txt", "a\n");
+    fx.commit_all("r", "base");
+    let (b, h) = fx.open("r");
+    b.create_branch(&h, "feature/x", None, true).unwrap();
+    assert_eq!(fx.git("r", &["branch", "--show-current"]).trim(), "feature/x");
+    fx.write("r/b.txt", "b\n");
+    fx.commit_all("r", "lavoro");
+    b.checkout(&h, "main").unwrap();
+    b.rename_branch(&h, "feature/x", "feature/y").unwrap();
+    // Non unito: senza force git rifiuta, con force elimina.
+    assert!(b.delete_branch(&h, "feature/y", false).is_err());
+    b.delete_branch(&h, "feature/y", true).unwrap();
+    assert!(fx.git("r", &["branch", "--list", "feature/*"]).trim().is_empty());
+    b.create_branch(&h, "da-base", Some("main"), false).unwrap();
+    assert_eq!(
+        fx.git("r", &["branch", "--show-current"]).trim(),
+        "main",
+        "senza checkout resta su main"
+    );
+}
+
+/// Remote bare con `main` e due clone (`work`, `other`) allineati.
+fn remote_setup(fx: &Fixture) {
+    fx.git("", &["init", "-q", "--bare", "-b", "main", "remote.git"]);
+    fx.git("", &["clone", "-q", "remote.git", "work"]);
+    fx.git("work", &["config", "core.autocrlf", "false"]);
+    fx.write("work/a.txt", "a\n");
+    fx.commit_all("work", "init");
+    fx.git("work", &["push", "-q", "origin", "main"]);
+    fx.git("", &["clone", "-q", "remote.git", "other"]);
+    fx.git("other", &["config", "core.autocrlf", "false"]);
+}
+
+fn publish_from_other(fx: &Fixture, file: &str, msg: &str) {
+    fx.write(&format!("other/{file}"), &format!("{msg}\n"));
+    fx.commit_all("other", msg);
+    fx.git("other", &["push", "-q", "origin", "main"]);
+}
+
+#[test]
+fn pull_modes() {
+    use harmonia_core::repo::{Cancel, PullMode};
+    use std::time::Duration;
+    let (t, c) = (Duration::from_secs(60), Cancel::default());
+    let fx = Fixture::new();
+    remote_setup(&fx);
+    let (b, h) = fx.open("work");
+
+    publish_from_other(&fx, "r1.txt", "remoto 1");
+    b.pull(&h, PullMode::FastForwardOnly, t, &c, &mut |_| {}).unwrap();
+    assert_eq!(fx.rev("work", "HEAD"), fx.rev("other", "HEAD"), "fast-forward");
+
+    // Storie divergenti: ff-only rifiuta senza toccare nulla.
+    publish_from_other(&fx, "r2.txt", "remoto 2");
+    fx.write("work/l.txt", "locale\n");
+    let local = fx.commit_all("work", "locale");
+    assert!(b.pull(&h, PullMode::FastForwardOnly, t, &c, &mut |_| {}).is_err());
+    assert_eq!(fx.rev("work", "HEAD"), local, "ff-only fallito: HEAD invariato");
+
+    // Rebase: storia lineare, il commit locale sopra quello remoto.
+    b.pull(&h, PullMode::Rebase, t, &c, &mut |_| {}).unwrap();
+    assert_eq!(
+        fx.git("work", &["rev-list", "--merges", "--count", "HEAD"])
+            .trim(),
+        "0"
+    );
+    assert_eq!(fx.rev("work", "HEAD~1"), fx.rev("other", "HEAD"));
+
+    // Merge: commit di merge.
+    fx.git("work", &["push", "-q", "origin", "main"]);
+    fx.git("other", &["pull", "-q", "--ff-only"]);
+    publish_from_other(&fx, "r3.txt", "remoto 3");
+    fx.write("work/l2.txt", "locale 2\n");
+    fx.commit_all("work", "locale 2");
+    b.pull(&h, PullMode::Merge, t, &c, &mut |_| {}).unwrap();
+    assert_eq!(
+        fx.git("work", &["rev-list", "--merges", "--count", "HEAD"])
+            .trim(),
+        "1"
+    );
+}
+
+#[test]
+fn push_upstream_rejection_and_force_with_lease() {
+    use harmonia_core::repo::{Cancel, PushOptions};
+    use std::time::Duration;
+    let (t, c) = (Duration::from_secs(60), Cancel::default());
+    let fx = Fixture::new();
+    remote_setup(&fx);
+    let (b, h) = fx.open("work");
+
+    // Nuovo branch senza upstream: push con -u.
+    b.create_branch(&h, "feature", None, true).unwrap();
+    fx.write("work/f.txt", "f\n");
+    fx.commit_all("work", "feature");
+    let opts = PushOptions {
+        force_with_lease: false,
+        set_upstream: Some("origin".into()),
+    };
+    b.push(&h, &opts, t, &c, &mut |_| {}).unwrap();
+    assert_eq!(
+        fx.git("work", &["rev-parse", "--abbrev-ref", "feature@{upstream}"])
+            .trim(),
+        "origin/feature"
+    );
+
+    // Il remote è avanti: push normale rifiutato, con il messaggio di git.
+    b.checkout(&h, "main").unwrap();
+    publish_from_other(&fx, "r.txt", "remoto");
+    fx.write("work/l.txt", "locale\n");
+    let local = fx.commit_all("work", "locale");
+    match b.push(&h, &PushOptions::default(), t, &c, &mut |_| {}) {
+        Err(GitError::Command(msg)) => assert!(!msg.is_empty()),
+        other => panic!("atteso rifiuto, ottenuto {other:?}"),
+    }
+    // Dopo un fetch, --force-with-lease sovrascrive il remote con la storia locale.
+    fx.git("work", &["fetch", "-q"]);
+    let force = PushOptions {
+        force_with_lease: true,
+        set_upstream: None,
+    };
+    b.push(&h, &force, t, &c, &mut |_| {}).unwrap();
+    assert_eq!(
+        fx.git("remote.git", &["rev-parse", "main"]).trim(),
+        local.to_string()
+    );
+}

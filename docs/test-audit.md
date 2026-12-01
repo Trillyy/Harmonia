@@ -2,6 +2,37 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M3 — 2026-12-01
+
+Esito: **66 test** (17 nuovi), tutti verdi. M3 è la prima milestone che modifica i repository dell'utente: i
+test d'integrazione verificano lo stato risultante leggendolo con git stesso (`git show :file` per l'index, il
+contenuto dei file per la working tree, `rev-parse` per i ref).
+
+### Aggiunti
+
+| Area | Test | Perché |
+|---|---|---|
+| Staging parziale (`harmonia-git/tests/working_copy.rs`) | stage, unstage e discard di singole righe nello stesso blocco; più blocchi con posizioni da ricalcolare; CRLF con `core.autocrlf=true` (index LF, file CRLF); file senza a-capo finale; stage di righe di un file non tracciato; stage parziale di una cancellazione | Un errore qui altera i dati dell'utente in modo silenzioso |
+| Operazioni sui file | stage/unstage (anche in un repo senza commit), discard, cancellazione di non tracciati che risparmia gli ignorati, nomi con caratteri da pattern (`[a]+(b).txt`) | Pathspec e casi limite di git |
+| Commit | messaggi con righe `#123`, amend senza commit in più, sign-off, errore senza nulla in stage | Perdita di testo del messaggio, commit duplicati |
+| Branch | crea (con/senza checkout, da un punto), checkout, rinomina, elimina (rifiutato se non unito senza force) | |
+| Pull / push | fast-forward, ff-only che rifiuta senza toccare nulla, rebase lineare, merge; push con `-u`, rifiuto non fast-forward, `--force-with-lease` | Rete via CLI `git` |
+| Patch (`harmonia-core/tests/patch.rs`, 6) | lettura di `git diff` (marcatore "No newline", `\r`, binari, errori), selezione completa = originale, regole delle righe non scelte in avanti e al contrario, spostamento dei blocchi successivi, cancellazione parziale che non cancella il file, patch di un file nuovo | Logica pura alla base di tutto lo staging parziale |
+| Errori di autenticazione (`cli.rs`, 2) | riconoscimento dei messaggi di HTTPS/SSH, nessun falso positivo su errori di rete o rifiuti | Messaggio comprensibile invece del testo grezzo di git |
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| Vista working copy, finestre di branch, pull e push | UI. Verificata con cattura della sola finestra di Harmonia (vista working copy e diff); la selezione delle righe con il mouse e le finestre di dialogo non sono state provate a schermo (niente input simulato sul desktop), la logica sottostante è coperta dai test sopra |
+| Hook che falliscono, firma GPG/SSH | Dipendono dalla configurazione della macchina; il codice si limita a inoltrare l'errore di git |
+| Errori di autenticazione reali | Richiedono un remote con credenziali; coperto il riconoscimento dei messaggi |
+
+### Da rivedere al prossimo audit (fine M4)
+
+- Operazioni di massa con effetti (branch coordinati, commit coordinato, push all): errori parziali e anteprime.
+- Clone in batch da manifest.
+
 ## Audit M2 — 2026-12-01
 
 Esito: **49 test** (13 nuovi), tutti verdi.

@@ -1,39 +1,38 @@
-//! Report di un'operazione di massa (per ora: fetch). Una riga per repo con esito, motivo o errore e durata.
+//! Report di un'operazione di massa (fetch, pull, push…). Una riga per repo con esito, motivo o errore e durata.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::RichText;
-use harmonia_core::repo::FetchSummary;
-use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
-use harmonia_workspace::ops::fetch_op;
+use harmonia_workspace::bulk::RepoOp;
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
 #[derive(Debug)]
-pub struct FetchRun {
-    bulk: Bulk<FetchSummary>,
+pub struct BulkRun {
+    bulk: Bulk<String>,
     applied: Vec<bool>,
     pub visible: bool,
 }
 
-impl FetchRun {
+impl BulkRun {
+    /// Avvia `op` su ogni repo. Le operazioni di rete scrivono i ref: vanno eseguite come job esclusivi.
     pub fn start(
         runner: &JobRunner,
-        backend: Arc<dyn GitBackend>,
         label: String,
         repos: Vec<RepoEntry>,
+        exclusive: bool,
+        op: Arc<RepoOp<String>>,
         ctx: &egui::Context,
     ) -> Self {
         let n = repos.len();
         let ctx = ctx.clone();
-        // Esclusivo: il fetch scrive i ref; non deve sovrapporsi ad altre scritture sullo stesso repo.
         let bulk = Bulk::start(
             runner,
             label,
             repos,
-            true,
-            fetch_op(backend),
+            exclusive,
+            op,
             Arc::new(move || ctx.request_repaint()),
         );
         Self {
@@ -127,9 +126,7 @@ impl FetchRun {
                                 let msg = p.as_ref().map_or(String::new(), |p| p.message.clone());
                                 ("IN CORSO", theme.ui.accent, msg, None)
                             }
-                            ItemState::Done(Outcome::Ok(summary)) => {
-                                ("OK", theme.status.ok, describe(summary), None)
-                            }
+                            ItemState::Done(Outcome::Ok(text)) => ("OK", theme.status.ok, text.clone(), None),
                             ItemState::Done(Outcome::Skipped(why)) => {
                                 ("SALTATO", theme.ui.warning, why.clone(), None)
                             }
@@ -162,21 +159,4 @@ impl FetchRun {
                 });
         });
     }
-}
-
-fn describe(s: &FetchSummary) -> String {
-    if s.is_empty() {
-        return "nessuna novità".into();
-    }
-    let mut parts = Vec::new();
-    if s.new > 0 {
-        parts.push(format!("{} nuovi", s.new));
-    }
-    if s.updated > 0 {
-        parts.push(format!("{} aggiornati", s.updated));
-    }
-    if s.deleted > 0 {
-        parts.push(format!("{} eliminati", s.deleted));
-    }
-    format!("branch remoti: {}", parts.join(", "))
 }

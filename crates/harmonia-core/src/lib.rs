@@ -5,6 +5,7 @@
 pub mod diff;
 pub mod graph;
 pub mod history;
+pub mod patch;
 pub mod repo;
 
 use std::fmt;

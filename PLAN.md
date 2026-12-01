@@ -144,7 +144,7 @@ combinazioni testo/sfondo poco leggibili.
 | Linguaggio | Rust stable (edition 2024) | Requisito; performance e sicurezza |
 | GUI | **`egui` / `eframe`** (backend `glow`, misurato in M0) | Puro Rust, cross-platform, ottimo per liste virtualizzate e disegno custom (grafo commit) tramite `Painter`, iterazione molto rapida. La UI resta un sottile strato sopra i crate di dominio, quindi sostituibile (es. Iced) senza toccare la logica |
 | Git — lettura | **`gix` (gitoxide)** | Veloce, puro Rust, ottimo per revwalk, status, diff, lettura oggetti su repo grandi |
-| Git — scrittura locale | **`git2` (libgit2)** dove `gix` non copre ancora (rebase, cherry-pick, stash, merge) | Maturo e completo |
+| Git — scrittura locale | **CLI `git`** (deciso in M3; `git2` non usato) | Hook, firme e filtri identici al terminale; nessuna dipendenza C. `gix` resta per tutte le letture |
 | Git — rete e hook | **CLI `git`** invocata come processo | Rispetta al 100% la configurazione utente: SSH agent, credential manager, hook, signing, proxy. Evita di reimplementare l'autenticazione |
 | Async / job | Pool di thread nativi (`harmonia-workspace::jobs`) | Esecuzione parallela su N repo senza bloccare il rendering. **Deciso in M2** al posto di `tokio`: il `GitBackend` è sincrono e la rete passa da processi `git`, quindi un runtime async non porterebbe vantaggi |
 | File watching | `notify` (+ debounce) | Aggiornamento automatico di status/dashboard |
@@ -374,10 +374,17 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 > (budget < 1 s), Fetch All su 46 repo con remote locali in 0,9 s, scansione di una cartella con 45 repo in 11 ms.
 
 ### M3 — Working copy e commit (2–3 settimane)
-- [ ] Stage/unstage file, hunk, righe; discard
-- [ ] Commit, amend, firma (delegata a git)
-- [ ] Checkout, crea/rinomina/elimina branch
-- [ ] Pull (merge/rebase) e push con progress, gestione errori di autenticazione
+- [x] Stage/unstage file, hunk, righe; discard
+- [x] Commit, amend, firma (delegata a git)
+- [x] Checkout, crea/rinomina/elimina branch
+- [x] Pull (merge/rebase) e push con progress, gestione errori di autenticazione
+- [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
+
+> **Deciso in M3:** tutte le scritture passano dalla CLI `git` (non da `git2`): hook, firme GPG/SSH, filtri di
+> fine riga e configurazione dell'utente si comportano esattamente come da terminale, e non serve la dipendenza C
+> `libgit2`. Lo staging parziale costruisce una patch (`harmonia-core::patch`) applicata con `git apply`. Costo:
+> un processo per azione (~20–30 ms su Windows), accettabile per azioni avviate dall'utente; le operazioni su più
+> file usano una sola chiamata.
 
 ### M4 — Operazioni di massa (2 settimane)
 - [ ] Branch coordinati (create/checkout/delete) con policy per repo dove il branch manca

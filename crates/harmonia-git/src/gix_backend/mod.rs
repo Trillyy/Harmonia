@@ -218,6 +218,110 @@ impl GitBackend for GixBackend {
         Ok(compare_tips(&before, &after))
     }
 
+    fn working_patch(
+        &self,
+        handle: &RepoHandle,
+        path: &harmonia_core::repo::GitPath,
+        staged: bool,
+        untracked: bool,
+    ) -> Result<harmonia_core::patch::FilePatch, GitError> {
+        crate::write::working_patch(handle, path, staged, untracked)
+    }
+
+    fn stage(&self, handle: &RepoHandle, paths: &[harmonia_core::repo::GitPath]) -> Result<(), GitError> {
+        crate::write::stage(handle, paths)
+    }
+
+    fn unstage(&self, handle: &RepoHandle, paths: &[harmonia_core::repo::GitPath]) -> Result<(), GitError> {
+        let head = head(&Self::repo(handle)?)?;
+        crate::write::unstage(handle, &head, paths)
+    }
+
+    fn discard(&self, handle: &RepoHandle, paths: &[harmonia_core::repo::GitPath]) -> Result<(), GitError> {
+        crate::write::discard(handle, paths)
+    }
+
+    fn remove_untracked(
+        &self,
+        handle: &RepoHandle,
+        paths: &[harmonia_core::repo::GitPath],
+    ) -> Result<(), GitError> {
+        crate::write::remove_untracked(handle, paths)
+    }
+
+    fn apply_patch(
+        &self,
+        handle: &RepoHandle,
+        patch: Vec<u8>,
+        target: harmonia_core::repo::PatchTarget,
+    ) -> Result<(), GitError> {
+        crate::write::apply_patch(handle, patch, target)
+    }
+
+    fn create_commit(
+        &self,
+        handle: &RepoHandle,
+        message: &str,
+        options: harmonia_core::repo::CommitOptions,
+    ) -> Result<(), GitError> {
+        crate::write::commit(handle, message, options)
+    }
+
+    fn commit_message(&self, handle: &RepoHandle, id: &Oid) -> Result<String, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
+        let gid = gix::hash::oid::try_from_bytes(id.as_bytes())
+            .map_err(|e| err(&e))?
+            .to_owned();
+        let commit = repo.find_commit(gid).map_err(|e| err(&e))?;
+        let decoded = commit.decode().map_err(|e| err(&e))?;
+        Ok(decoded.message.to_string())
+    }
+
+    fn checkout(&self, handle: &RepoHandle, branch: &str) -> Result<(), GitError> {
+        crate::write::checkout(handle, branch)
+    }
+
+    fn create_branch(
+        &self,
+        handle: &RepoHandle,
+        name: &str,
+        start: Option<&str>,
+        checkout: bool,
+    ) -> Result<(), GitError> {
+        crate::write::create_branch(handle, name, start, checkout)
+    }
+
+    fn rename_branch(&self, handle: &RepoHandle, old: &str, new: &str) -> Result<(), GitError> {
+        crate::write::rename_branch(handle, old, new)
+    }
+
+    fn delete_branch(&self, handle: &RepoHandle, name: &str, force: bool) -> Result<(), GitError> {
+        crate::write::delete_branch(handle, name, force)
+    }
+
+    fn pull(
+        &self,
+        handle: &RepoHandle,
+        mode: harmonia_core::repo::PullMode,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError> {
+        crate::write::pull(handle, mode, timeout, cancel, progress)
+    }
+
+    fn push(
+        &self,
+        handle: &RepoHandle,
+        options: &harmonia_core::repo::PushOptions,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError> {
+        crate::write::push(handle, options, timeout, cancel, progress)
+    }
+
     fn ignored(&self, handle: &RepoHandle, paths: &[std::path::PathBuf]) -> Result<Vec<bool>, GitError> {
         let repo = Self::repo(handle)?;
         let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());

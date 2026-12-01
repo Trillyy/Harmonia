@@ -7,14 +7,17 @@
 mod cli;
 mod gix_backend;
 pub mod history;
+mod write;
 
 use std::path::{Path, PathBuf};
 
 use harmonia_core::Oid;
 use harmonia_core::diff::{CommitDetail, FileChange, FileDiff};
 use harmonia_core::history::{CommitInput, CommitOrder};
+use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
-    Cancel, CommitSummary, FetchSummary, Head, Progress, Refs, RepoHandle, RepoStatus,
+    Cancel, CommitOptions, CommitSummary, FetchSummary, GitPath, Head, PatchTarget, Progress, PullMode,
+    PushOptions, Refs, RepoHandle, RepoStatus,
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
@@ -36,6 +39,13 @@ pub enum GitError {
     Command(String),
     #[error("CLI `git` non trovata: installala e assicurati che sia nel PATH ({0})")]
     GitNotFound(String),
+    /// Il remote ha rifiutato le credenziali o non è stato possibile chiederle.
+    #[error(
+        "autenticazione non riuscita: configura un credential manager (HTTPS) o una chiave SSH caricata          nell'agent, poi riprova
+
+{0}"
+    )]
+    Auth(String),
     #[error("nessun remote configurato")]
     NoRemote,
     #[error("operazione annullata")]
@@ -101,6 +111,74 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<FetchSummary, GitError>;
+
+    // --- Working copy (scritture locali, via CLI `git`) ---
+
+    /// Diff di un file della working copy. `staged`: HEAD → index; altrimenti index → file. `untracked`: il file
+    /// non è nell'index e viene mostrato come aggiunta completa.
+    fn working_patch(
+        &self,
+        repo: &RepoHandle,
+        path: &GitPath,
+        staged: bool,
+        untracked: bool,
+    ) -> Result<FilePatch, GitError>;
+
+    /// Aggiunge all'index (anche cancellazioni e file non tracciati).
+    fn stage(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
+
+    /// Riporta l'index allo stato di HEAD per questi file (le modifiche restano nei file).
+    fn unstage(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
+
+    /// **Distruttivo**: riporta i file allo stato dell'index, perdendo le modifiche non in stage.
+    fn discard(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
+
+    /// **Distruttivo**: cancella file e cartelle non tracciati (mai quelli ignorati).
+    fn remove_untracked(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
+
+    /// Applica una patch costruita con [`FilePatch::select`] (stage/unstage/discard di hunk o righe).
+    fn apply_patch(&self, repo: &RepoHandle, patch: Vec<u8>, target: PatchTarget) -> Result<(), GitError>;
+
+    /// Crea un commit con ciò che è in stage (hook e firme secondo la configurazione di git).
+    fn create_commit(&self, repo: &RepoHandle, message: &str, options: CommitOptions)
+    -> Result<(), GitError>;
+
+    /// Messaggio completo di un commit (per l'amend).
+    fn commit_message(&self, repo: &RepoHandle, id: &Oid) -> Result<String, GitError>;
+
+    // --- Branch ---
+
+    fn checkout(&self, repo: &RepoHandle, branch: &str) -> Result<(), GitError>;
+    fn create_branch(
+        &self,
+        repo: &RepoHandle,
+        name: &str,
+        start: Option<&str>,
+        checkout: bool,
+    ) -> Result<(), GitError>;
+    fn rename_branch(&self, repo: &RepoHandle, old: &str, new: &str) -> Result<(), GitError>;
+    /// Senza `force` git rifiuta di eliminare un branch non unito.
+    fn delete_branch(&self, repo: &RepoHandle, name: &str, force: bool) -> Result<(), GitError>;
+
+    // --- Rete ---
+
+    fn pull(
+        &self,
+        repo: &RepoHandle,
+        mode: PullMode,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError>;
+
+    fn push(
+        &self,
+        repo: &RepoHandle,
+        options: &PushOptions,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError>;
 
     /// Per ogni path (relativo alla working tree) dice se è escluso da `.gitignore`, `info/exclude` o
     /// `core.excludesFile`, anche quando è dentro una cartella esclusa. Serve a filtrare gli eventi del file watcher.

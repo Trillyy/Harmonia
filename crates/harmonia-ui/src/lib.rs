@@ -12,6 +12,7 @@ mod repo_view;
 mod repo_watch;
 mod task;
 mod theme_preview;
+mod working_copy_view;
 mod workspace_panel;
 
 use std::path::PathBuf;
@@ -28,9 +29,20 @@ use harmonia_watch::DirWatcher;
 use harmonia_workspace::model::same_path;
 use harmonia_workspace::{JobRunner, RepoEntry, WorkspaceId, WorkspaceList};
 
-use crate::bulk_view::FetchRun;
+use crate::bulk_view::BulkRun;
 use crate::dashboard_view::{DashboardAction, DashboardView};
 use crate::workspace_panel::{PanelAction, WorkspacePanel};
+
+/// Opzioni di pull/push chieste prima di avviare l'operazione.
+#[derive(Debug, Clone)]
+enum NetDialog {
+    Pull(harmonia_core::repo::PullMode),
+    Push {
+        info: repo_view::PushInfo,
+        force: bool,
+        set_upstream: bool,
+    },
+}
 
 /// Cosa mostra l'area centrale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +81,9 @@ pub struct HarmoniaApp {
     dashboard: Option<DashboardView>,
     repo: Option<repo_view::RepoView>,
     center: Center,
-    fetch: Option<FetchRun>,
+    /// Ultima operazione di rete o di massa (fetch, pull, push): una alla volta.
+    fetch: Option<BulkRun>,
+    net_dialog: Option<NetDialog>,
     repo_input: String,
     bench: Option<ScrollBench>,
 }
@@ -146,6 +160,7 @@ impl HarmoniaApp {
             dashboard: None,
             center: Center::Welcome,
             fetch: None,
+            net_dialog: None,
             bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
             frames: 0,
@@ -163,7 +178,12 @@ impl HarmoniaApp {
     }
 
     fn open_repo(&mut self, path: &std::path::Path, ctx: &egui::Context) {
-        self.repo = Some(repo_view::RepoView::open(path, Arc::clone(&self.backend), ctx));
+        self.repo = Some(repo_view::RepoView::open(
+            path,
+            Arc::clone(&self.backend),
+            Arc::clone(&self.runner),
+            ctx,
+        ));
         self.center = Center::Repo;
     }
 
@@ -219,6 +239,103 @@ impl HarmoniaApp {
         }
     }
 
+    fn net_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.net_dialog else {
+            return;
+        };
+        let Some(repo) = &self.repo else {
+            self.net_dialog = None;
+            return;
+        };
+        let entry = RepoEntry::new(repo.path().to_path_buf());
+        let mut start: Option<(String, Arc<harmonia_workspace::bulk::RepoOp<String>>)> = None;
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("net-dialog")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            match dialog {
+                NetDialog::Pull(mode) => {
+                    use harmonia_core::repo::PullMode;
+                    ui.heading(format!("Pull di {}", entry.name()));
+                    ui.radio_value(mode, PullMode::Merge, "Merge (commit di merge se le storie divergono)");
+                    ui.radio_value(mode, PullMode::Rebase, "Rebase (riapplica i commit locali sopra quelli remoti)");
+                    ui.radio_value(mode, PullMode::FastForwardOnly, "Solo fast-forward (altrimenti non tocca nulla)");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Pull").clicked() {
+                            let op = harmonia_workspace::ops::pull_op(Arc::clone(&self.backend), *mode);
+                            start = Some((format!("Pull di {}", entry.name()), op));
+                            close = true;
+                        }
+                        if ui.button("Annulla").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                NetDialog::Push { info, force, set_upstream } => {
+                    ui.heading(format!("Push di {}", entry.name()));
+                    match &info.branch {
+                        None => {
+                            ui.label("HEAD staccato: passa a un branch prima di pubblicare.");
+                        }
+                        Some(branch) => {
+                            match &info.upstream {
+                                Some(up) => {
+                                    ui.label(format!("{branch} → {up}"));
+                                    ui.label(format!("{} da pubblicare", crate::dashboard_view::plural(info.ahead as usize, "commit", "commit")));
+                                    if info.behind > 0 {
+                                        ui.label(RichText::new(format!(
+                                            "Il remote ha {} che non hai: fai prima un pull, altrimenti il push verrà rifiutato.",
+                                            crate::dashboard_view::plural(info.behind as usize, "commit", "commit")
+                                        )));
+                                    }
+                                }
+                                None => match &info.remote {
+                                    Some(remote) => {
+                                        ui.checkbox(set_upstream, format!("Pubblica come {remote}/{branch} e impostalo come upstream"));
+                                    }
+                                    None => {
+                                        ui.label("Nessun remote configurato.");
+                                    }
+                                },
+                            }
+                            ui.checkbox(force, "Forza (--force-with-lease)");
+                            if *force {
+                                ui.label(RichText::new(
+                                    "Sovrascrive il branch remoto: i commit pubblicati da altri e non presenti qui andranno persi.                                      Git lo rifiuta se il remote è cambiato dall'ultimo fetch.",
+                                ).strong());
+                            }
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let possible = info.branch.is_some() && (info.upstream.is_some() || (info.remote.is_some() && *set_upstream));
+                        if ui.add_enabled(possible, egui::Button::new(if *force { "Push forzato" } else { "Push" })).clicked() {
+                            let options = harmonia_core::repo::PushOptions {
+                                force_with_lease: *force,
+                                set_upstream: if info.upstream.is_none() { info.remote.clone() } else { None },
+                            };
+                            let op = harmonia_workspace::ops::push_op(Arc::clone(&self.backend), options);
+                            start = Some((format!("Push di {}", entry.name()), op));
+                            close = true;
+                        }
+                        if ui.button("Annulla").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+            }
+        });
+        if modal.should_close() {
+            close = true;
+        }
+        if let Some((label, op)) = start {
+            self.fetch = Some(BulkRun::start(&self.runner, label, vec![entry], true, op, ctx));
+        }
+        if close {
+            self.net_dialog = None;
+        }
+    }
+
     /// Repo su cui agisce il Fetch della toolbar: tutto il workspace in dashboard, il repo aperto altrimenti.
     fn fetch_targets(&self) -> Option<(String, Vec<RepoEntry>)> {
         match self.center {
@@ -270,7 +387,7 @@ impl HarmoniaApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let busy = self.fetch.as_ref().is_some_and(FetchRun::is_running);
+            let busy = self.fetch.as_ref().is_some_and(BulkRun::is_running);
             let targets = self.fetch_targets();
             let fetch_label = if self.center == Center::Dashboard {
                 "Fetch All"
@@ -278,7 +395,7 @@ impl HarmoniaApp {
                 "Fetch"
             };
             let hover = if busy {
-                "Fetch già in corso"
+                "Un'operazione di rete è già in corso"
             } else {
                 "Scarica le novità da tutti i remote"
             };
@@ -288,15 +405,31 @@ impl HarmoniaApp {
                 .clicked()
                 && let Some((label, repos)) = targets
             {
-                self.fetch = Some(FetchRun::start(
-                    &self.runner,
-                    Arc::clone(&self.backend),
-                    label,
-                    repos,
-                    ui.ctx(),
-                ));
+                let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
+                self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ui.ctx()));
             }
-            for label in ["Pull", "Push", "Branch", "Stash"] {
+            // Pull e push del repo aperto (Pull All / Push All arrivano con le operazioni di massa, M4).
+            let in_repo = self.center == Center::Repo && self.repo.is_some();
+            if ui
+                .add_enabled(in_repo && !busy, egui::Button::new("Pull"))
+                .on_hover_text("Integra le novità del remote")
+                .clicked()
+            {
+                self.net_dialog = Some(NetDialog::Pull(harmonia_core::repo::PullMode::default()));
+            }
+            if ui
+                .add_enabled(in_repo && !busy, egui::Button::new("Push"))
+                .on_hover_text("Pubblica il branch corrente")
+                .clicked()
+            {
+                let upstream = self.repo.as_ref().and_then(repo_view::RepoView::push_info);
+                self.net_dialog = Some(NetDialog::Push {
+                    info: upstream.unwrap_or_default(),
+                    force: false,
+                    set_upstream: true,
+                });
+            }
+            for label in ["Branch", "Stash"] {
                 ui.add_enabled(false, egui::Button::new(label));
             }
             ui.separator();
@@ -468,7 +601,7 @@ impl eframe::App for HarmoniaApp {
         let fetched = self
             .fetch
             .as_mut()
-            .map(FetchRun::take_completed)
+            .map(BulkRun::take_completed)
             .unwrap_or_default();
         for path in fetched {
             if let Some(d) = &mut self.dashboard {
@@ -478,12 +611,14 @@ impl eframe::App for HarmoniaApp {
                 && same_path(repo.path(), &path)
             {
                 repo.refresh(ctx);
+                repo.reload_history(ctx);
             }
         }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.bench_step(ui.ctx(), frame);
+        self.net_dialog(&ui.ctx().clone());
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
@@ -554,7 +689,7 @@ impl eframe::App for HarmoniaApp {
                 );
                 self.handle_panel(actions, ui.ctx());
                 if self.center == Center::Repo
-                    && let Some(repo) = &self.repo
+                    && let Some(repo) = &mut self.repo
                 {
                     ui.add_space(8.0);
                     ui.separator();

@@ -45,6 +45,9 @@ fn parse_progress(line: &str) -> Progress {
     }
 }
 
+/// Timeout dei comandi locali (commit con hook lenti, checkout di working tree grandi).
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// Esegue `git args` in `dir`, inoltrando le righe di stderr come progresso. Restituisce stdout.
 pub(crate) fn run(
     dir: &Path,
@@ -53,12 +56,52 @@ pub(crate) fn run(
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<String, GitError> {
-    let mut child = command(dir)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| GitError::GitNotFound(e.to_string()))?;
+    run_raw(dir, args, None, timeout, cancel, progress).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+/// Comando locale breve (stage, commit, checkout…): nessun progresso, non annullabile.
+pub(crate) fn run_local(dir: &Path, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Vec<u8>, GitError> {
+    run_raw(dir, args, stdin, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
+}
+
+/// Riconosce gli errori di autenticazione (messaggi di git in inglese o tradotti, SSH, HTTPS).
+fn is_auth_error(message: &str) -> bool {
+    const PATTERNS: &[&str] = &[
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "permission denied (publickey",
+        "host key verification failed",
+        "invalid username or password",
+        "403",
+        "autenticazione non riuscita",
+    ];
+    let lower = message.to_lowercase();
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+fn run_raw(
+    dir: &Path,
+    args: &[&str],
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Vec<u8>, GitError> {
+    let mut cmd = command(dir);
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if stdin.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(|e| GitError::GitNotFound(e.to_string()))?;
+    if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        // Su un thread: con input grandi la scrittura si bloccherebbe finché git non legge.
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(&data);
+        });
+    }
 
     // stderr letto su un thread: git separa gli aggiornamenti di progresso con `\r`.
     let (tx, rx) = mpsc::channel::<String>();
@@ -121,7 +164,7 @@ pub(crate) fn run(
     let stdout = stdout_reader.join().unwrap_or_default();
 
     if status.success() {
-        return Ok(String::from_utf8_lossy(&stdout).into_owned());
+        return Ok(stdout);
     }
     // Le righe di progresso non aiutano a capire l'errore: si tengono le ultime righe "vere".
     let tail: Vec<&str> = lines
@@ -139,5 +182,39 @@ pub(crate) fn run(
     } else {
         tail.join("\n")
     };
+    if is_auth_error(&message) {
+        return Err(GitError::Auth(message));
+    }
     Err(GitError::Command(message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_auth_error, parse_progress};
+
+    #[test]
+    fn auth_errors_are_recognized() {
+        for msg in [
+            "fatal: Authentication failed for 'https://github.com/acme/x.git/'",
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+            "git@github.com: Permission denied (publickey).",
+            "Host key verification failed.",
+            "remote: Invalid username or password.",
+        ] {
+            assert!(is_auth_error(msg), "{msg}");
+        }
+        assert!(!is_auth_error(
+            "fatal: unable to access 'https://x/': Could not resolve host: x"
+        ));
+        assert!(!is_auth_error("! [rejected]        main -> main (fetch first)"));
+    }
+
+    #[test]
+    fn progress_percentages() {
+        assert_eq!(
+            parse_progress("Receiving objects:  45% (450/1000)").percent,
+            Some(45)
+        );
+        assert_eq!(parse_progress("From github.com:acme/x").percent, None);
+    }
 }

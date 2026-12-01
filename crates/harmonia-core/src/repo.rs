@@ -272,3 +272,41 @@ pub struct Progress {
     pub message: String,
     pub percent: Option<u8>,
 }
+
+/// Come integrare le novità del remote in un pull.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PullMode {
+    /// `git pull --no-rebase`: commit di merge se le storie divergono.
+    #[default]
+    Merge,
+    /// `git pull --rebase`: i commit locali vengono riapplicati sopra quelli del remote.
+    Rebase,
+    /// `git pull --ff-only`: solo avanzamento veloce, altrimenti errore senza toccare nulla.
+    FastForwardOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PushOptions {
+    /// `--force-with-lease`: sovrascrive il branch remoto solo se nessun altro lo ha aggiornato nel frattempo.
+    pub force_with_lease: bool,
+    /// Imposta l'upstream sul remote indicato (`-u <remote> HEAD`), per branch che non ne hanno uno.
+    pub set_upstream: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CommitOptions {
+    pub amend: bool,
+    /// Aggiunge `Signed-off-by:` (la firma GPG/SSH segue la configurazione di git).
+    pub signoff: bool,
+}
+
+/// Dove applicare una patch della working copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatchTarget {
+    /// Nell'index (stage di hunk o righe).
+    Stage,
+    /// Al contrario nell'index (unstage).
+    Unstage,
+    /// Al contrario nei file (scarta le modifiche: distruttivo).
+    Discard,
+}

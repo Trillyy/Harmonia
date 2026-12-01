@@ -7,6 +7,7 @@
 //! - `HARMONIA_RENDERER=wgpu|glow` — backend grafico, se compilati entrambi.
 //! - `HARMONIA_EXIT_AFTER_FIRST_FRAME=1` — chiude dopo il primo frame (misura del tempo di avvio).
 //! - `HARMONIA_CONFIG_DIR` — config dir alternativa.
+//! - `HARMONIA_START_VIEW=working-copy` — apre il repo indicato direttamente sulla working copy.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

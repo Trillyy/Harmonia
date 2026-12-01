@@ -106,3 +106,82 @@ pub fn snapshot_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<RepoSnapshot>> {
         },
     )
 }
+
+/// Descrizione leggibile dell'esito di un fetch.
+pub fn describe_fetch(s: &FetchSummary) -> String {
+    if s.is_empty() {
+        return "nessuna novità".into();
+    }
+    let mut parts = Vec::new();
+    if s.new > 0 {
+        parts.push(format!("{} nuovi", s.new));
+    }
+    if s.updated > 0 {
+        parts.push(format!("{} aggiornati", s.updated));
+    }
+    if s.deleted > 0 {
+        parts.push(format!("{} eliminati", s.deleted));
+    }
+    format!("branch remoti: {}", parts.join(", "))
+}
+
+/// Errore di un'operazione di rete come esito per il report (annullamento = saltato).
+fn network_outcome(result: Result<String, GitError>) -> Outcome<String> {
+    match result {
+        Ok(text) => Outcome::Ok(text),
+        Err(GitError::NoRemote) => Outcome::Skipped("nessun remote configurato".into()),
+        Err(GitError::Cancelled) => Outcome::Skipped("annullato".into()),
+        Err(e) => Outcome::Failed(e.to_string()),
+    }
+}
+
+/// Fetch con esito testuale (per il report generico delle operazioni di massa).
+pub fn fetch_text_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
+    let op = fetch_op(backend);
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| match op(
+            entry, cancel, progress,
+        ) {
+            Outcome::Ok(summary) => Outcome::Ok(describe_fetch(&summary)),
+            Outcome::Skipped(s) => Outcome::Skipped(s),
+            Outcome::Failed(s) => Outcome::Failed(s),
+        },
+    )
+}
+
+/// Pull del branch corrente.
+pub fn pull_op(backend: Arc<dyn GitBackend>, mode: harmonia_core::repo::PullMode) -> Arc<RepoOp<String>> {
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
+            let handle = match open(backend.as_ref(), entry) {
+                Ok(h) => h,
+                Err(o) => return retype(o),
+            };
+            network_outcome(
+                backend
+                    .pull(&handle, mode, FETCH_TIMEOUT, cancel, progress)
+                    .map(|()| "aggiornato".into()),
+            )
+        },
+    )
+}
+
+/// Push del branch corrente.
+pub fn push_op(
+    backend: Arc<dyn GitBackend>,
+    options: harmonia_core::repo::PushOptions,
+) -> Arc<RepoOp<String>> {
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
+            let handle = match open(backend.as_ref(), entry) {
+                Ok(h) => h,
+                Err(o) => return retype(o),
+            };
+            network_outcome(
+                backend
+                    .push(&handle, &options, FETCH_TIMEOUT, cancel, progress)
+                    .map(|()| "pubblicato".into()),
+            )
+        },
+    )
+}
