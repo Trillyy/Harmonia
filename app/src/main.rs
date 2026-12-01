@@ -1,5 +1,7 @@
 //! Binario `harmonia`.
 //!
+//! Uso: `harmonia [percorso-repo]`.
+//!
 //! Variabili d'ambiente utili in sviluppo:
 //! - `RUST_LOG` — filtro dei log (default `info`).
 //! - `HARMONIA_RENDERER=wgpu|glow` — backend grafico, se compilati entrambi.
@@ -28,6 +30,7 @@ fn main() -> anyhow::Result<()> {
     let launch = LaunchOptions {
         started,
         exit_after_first_frame: std::env::var_os("HARMONIA_EXIT_AFTER_FIRST_FRAME").is_some(),
+        repo: std::env::args_os().nth(1).map(Into::into),
     };
     let renderer = pick_renderer()?;
     tracing::info!(?renderer, "backend grafico");

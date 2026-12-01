@@ -1,0 +1,357 @@
+//! Vista history (spike): grafo dei commit virtualizzato + colonne di testo.
+//!
+//! Si disegnano solo le righe visibili (`ScrollArea::show_rows`); il grafo della finestra visibile viene
+//! dal layout incrementale di `harmonia-core` senza ricalcoli. Colori e font arrivano solo dal tema.
+
+use std::path::Path;
+
+use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use harmonia_core::graph::{Anchor, EdgeKind};
+use harmonia_core::history::{CommitOrder, History, LoadState};
+use harmonia_core::{RefKind, RefLabel};
+use harmonia_git::history::HistoryLoader;
+use harmonia_theme::Theme;
+
+#[derive(Debug)]
+pub struct HistoryView {
+    loader: HistoryLoader,
+    selected: Option<usize>,
+    /// Benchmark di scroll (`HARMONIA_BENCH_SCROLL=1`): offset forzato a ogni frame.
+    pub bench_offset: Option<f32>,
+}
+
+impl HistoryView {
+    pub fn is_loading(&self) -> bool {
+        matches!(self.read().state, LoadState::Loading)
+    }
+}
+
+const LANE_W: f32 = 14.0;
+const GRAPH_PAD: f32 = 6.0;
+/// Oltre questo numero di colonne il grafo viene tagliato (le lane restano corrette, solo non visibili).
+const MAX_GRAPH_COLS: f32 = 40.0;
+
+impl HistoryView {
+    pub fn open(path: &Path, ctx: &egui::Context) -> Self {
+        let ctx = ctx.clone();
+        let loader = HistoryLoader::spawn(path, commit_order(), move || ctx.request_repaint());
+        Self {
+            loader,
+            selected: None,
+            bench_offset: None,
+        }
+    }
+
+    /// Riepilogo per la status bar.
+    pub fn status(&self) -> String {
+        let h = self.read();
+        let n = thousands(h.len());
+        let first = h
+            .first_page
+            .map(|d| format!(" · prima pagina {} ms", d.as_millis()))
+            .unwrap_or_default();
+        match &h.state {
+            LoadState::Loading => format!("{n} commit · caricamento…{first}"),
+            LoadState::Done { elapsed } => format!(
+                "{n} commit · {} · caricati in {} ms{first} · {} colonne max",
+                h.order.map_or("", CommitOrder::label),
+                elapsed.as_millis(),
+                h.graph.max_cols()
+            ),
+            LoadState::Cancelled => format!("{n} commit · annullato"),
+            LoadState::Failed(e) => format!("errore: {e}"),
+        }
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, History> {
+        self.loader
+            .history
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let history = self.loader.history.clone();
+        let h = history.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let LoadState::Failed(e) = &h.state {
+            ui.colored_label(theme.ui.error, e);
+            return;
+        }
+        let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
+        let font = FontId::proportional(theme.typography.size);
+        let mono = FontId::monospace(theme.typography.size);
+
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            {
+                let mut area = egui::ScrollArea::vertical();
+                if let Some(offset) = self.bench_offset {
+                    #[allow(clippy::cast_precision_loss)]
+                    let content = (h.len().max(1) as f32 * row_h - 800.0).max(1.0);
+                    area = area.vertical_scroll_offset(offset % content);
+                }
+                area
+            }
+            .auto_shrink(false)
+            .show_rows(ui, row_h, h.len(), |ui, range| {
+                let width = ui.available_width();
+                #[allow(clippy::cast_precision_loss)]
+                let size = vec2(width, row_h * range.len() as f32);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                let painter = ui.painter_at(rect);
+                let row_rect = |i: usize| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let top = rect.top() + (i - range.start) as f32 * row_h;
+                    Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h))
+                };
+
+                // Selezione e hover.
+                let pointer_row = response.hover_pos().map(|p| {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let offset = ((p.y - rect.top()) / row_h) as usize;
+                    range.start + offset
+                });
+                if response.clicked() {
+                    self.selected = pointer_row;
+                }
+                for i in range.clone() {
+                    let fill = if Some(i) == self.selected {
+                        theme.ui.selection_bg
+                    } else if Some(i) == pointer_row {
+                        theme.ui.surface_hover_bg
+                    } else {
+                        continue;
+                    };
+                    painter.rect_filled(row_rect(i), 0.0, fill);
+                }
+
+                // Grafo.
+                let vis = h.graph.visible(range.clone());
+                let cols = vis
+                    .nodes
+                    .iter()
+                    .map(|n| n.col)
+                    .chain(vis.spans.iter().map(|s| s.col))
+                    .chain(vis.edges.iter().map(|e| e.from.max(e.to)))
+                    .max()
+                    .map_or(1.0, |c| f32::from(c) + 1.0)
+                    .min(MAX_GRAPH_COLS);
+                let graph_w = GRAPH_PAD * 2.0 + cols * LANE_W;
+                let graph_rect = Rect::from_min_size(rect.min, vec2(graph_w, rect.height()));
+                let gp = painter.with_clip_rect(graph_rect);
+                let x = |col: u16| rect.left() + GRAPH_PAD + (f32::from(col) + 0.5) * LANE_W;
+                let y = |row: u32, anchor: Anchor| {
+                    let r = row_rect(row as usize);
+                    match anchor {
+                        Anchor::Top => r.top(),
+                        Anchor::Center => r.center().y,
+                        Anchor::Bottom => r.bottom(),
+                    }
+                };
+                let lane_stroke = |color: u32| Stroke::new(1.6, theme.graph.lane(color as usize));
+                #[allow(clippy::cast_possible_truncation)]
+                let (first, last) = (range.start as u32, range.end.saturating_sub(1) as u32);
+
+                for s in &vis.spans {
+                    let (y0, y1) = (
+                        if s.start_row < first {
+                            rect.top()
+                        } else {
+                            y(s.start_row, s.start)
+                        },
+                        if s.end_row > last {
+                            rect.bottom()
+                        } else {
+                            y(s.end_row, s.end)
+                        },
+                    );
+                    if y1 > y0 {
+                        gp.line_segment([pos2(x(s.col), y0), pos2(x(s.col), y1)], lane_stroke(s.color));
+                    }
+                }
+                for e in vis.edges {
+                    let (a, b) = match e.kind {
+                        EdgeKind::MergeIn => (
+                            pos2(x(e.from), y(e.row, Anchor::Top)),
+                            pos2(x(e.to), y(e.row, Anchor::Center)),
+                        ),
+                        EdgeKind::ForkOut => (
+                            pos2(x(e.from), y(e.row, Anchor::Center)),
+                            pos2(x(e.to), y(e.row, Anchor::Bottom)),
+                        ),
+                        EdgeKind::Stub => {
+                            let c = y(e.row, Anchor::Center);
+                            let a = pos2(x(e.from), c);
+                            (a, pos2(a.x + LANE_W * 0.4, c + row_h * 0.4))
+                        }
+                    };
+                    gp.line_segment([a, b], lane_stroke(e.color));
+                }
+                for (offset, node) in vis.nodes.iter().enumerate() {
+                    let i = range.start + offset;
+                    let center = pos2(x(node.col), row_rect(i).center().y);
+                    let color = theme.graph.lane(node.color as usize);
+                    let is_head = h
+                        .refs
+                        .get(&h.rows[i].id)
+                        .is_some_and(|l| l.iter().any(|l| l.is_head));
+                    if is_head {
+                        gp.circle(
+                            center,
+                            5.5,
+                            theme.ui.window_bg,
+                            Stroke::new(2.5, theme.graph.head),
+                        );
+                    } else if node.merge {
+                        gp.circle(center, 3.5, theme.ui.window_bg, Stroke::new(1.8, color));
+                    } else {
+                        gp.circle_filled(center, 4.0, color);
+                    }
+                }
+
+                // Colonne di testo: ref + messaggio | autore | data | sha.
+                let (author_w, date_w, sha_w) = (160.0, 130.0, 80.0);
+                let right = rect.right() - 8.0;
+                let sha_x = right - sha_w;
+                let date_x = sha_x - date_w;
+                let author_x = date_x - author_w;
+                for i in range.clone() {
+                    let row = &h.rows[i];
+                    let r = row_rect(i);
+                    let cy = r.center().y;
+                    let mut cursor = rect.left() + graph_w + 4.0;
+                    let summary_clip = Rect::from_x_y_ranges(cursor..=author_x - 12.0, r.y_range());
+                    let sp = painter.with_clip_rect(summary_clip);
+                    if let Some(labels) = h.refs.get(&row.id) {
+                        for label in labels {
+                            cursor += ref_badge(&sp, pos2(cursor, cy), label, theme, &font) + 4.0;
+                        }
+                    }
+                    sp.text(
+                        pos2(cursor, cy),
+                        Align2::LEFT_CENTER,
+                        &*row.summary,
+                        font.clone(),
+                        theme.ui.text,
+                    );
+                    let muted = theme.ui.text_muted;
+                    painter
+                        .with_clip_rect(Rect::from_x_y_ranges(author_x..=date_x - 8.0, r.y_range()))
+                        .text(
+                            pos2(author_x, cy),
+                            Align2::LEFT_CENTER,
+                            h.author(row),
+                            font.clone(),
+                            muted,
+                        );
+                    painter.text(
+                        pos2(date_x, cy),
+                        Align2::LEFT_CENTER,
+                        format_date(row.time),
+                        font.clone(),
+                        muted,
+                    );
+                    painter.text(
+                        pos2(sha_x, cy),
+                        Align2::LEFT_CENTER,
+                        row.id.short(8),
+                        mono.clone(),
+                        muted,
+                    );
+                }
+            });
+        });
+    }
+}
+
+/// Disegna l'etichetta di un ref e restituisce la sua larghezza.
+fn ref_badge(
+    painter: &egui::Painter,
+    left_center: Pos2,
+    label: &RefLabel,
+    theme: &Theme,
+    font: &FontId,
+) -> f32 {
+    let color: Color32 = match label.kind {
+        RefKind::Head => theme.refs.head,
+        RefKind::LocalBranch if label.is_head => theme.refs.head,
+        RefKind::LocalBranch => theme.refs.local_branch,
+        RefKind::RemoteBranch => theme.refs.remote_branch,
+        RefKind::Tag => theme.refs.tag,
+        RefKind::Stash => theme.refs.stash,
+    };
+    let small = FontId::new(font.size * 0.85, font.family.clone());
+    let galley = painter.layout_no_wrap(label.name.clone(), small, color);
+    let pad = Vec2::new(5.0, 2.0);
+    let rect = Rect::from_min_size(
+        pos2(left_center.x, left_center.y - galley.size().y / 2.0 - pad.y),
+        galley.size() + pad * 2.0,
+    );
+    let fill = if label.is_head {
+        theme.ui.selection_bg
+    } else {
+        theme.ui.panel_bg
+    };
+    painter.rect(rect, 3.0, fill, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    painter.galley(rect.min + pad, galley, color);
+    rect.width()
+}
+
+fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// `AAAA-MM-GG hh:mm` (UTC). Il fuso locale arriverà con la formattazione definitiva delle date.
+fn format_date(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Algoritmo civil_from_days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
+}
+
+/// Ordine dei commit: `HARMONIA_COMMIT_ORDER=auto|date|git-date|topo` (default `auto`).
+fn commit_order() -> CommitOrder {
+    std::env::var("HARMONIA_COMMIT_ORDER")
+        .ok()
+        .and_then(|s| CommitOrder::parse(&s))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_date, thousands};
+
+    #[test]
+    fn dates_are_formatted_in_utc() {
+        assert_eq!(format_date(0), "1970-01-01 00:00");
+        assert_eq!(format_date(951_782_400), "2000-02-29 00:00"); // anno bisestile secolare
+        assert_eq!(format_date(1_709_164_799), "2024-02-28 23:59");
+        assert_eq!(format_date(1_798_761_599), "2026-12-31 23:59");
+        assert_eq!(format_date(-1), "1969-12-31 23:59"); // commit con data prima del 1970
+    }
+
+    #[test]
+    fn thousands_separator() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(355_825), "355.825");
+        assert_eq!(thousands(1_000_000), "1.000.000");
+    }
+}

@@ -9,6 +9,9 @@ publish = false
 
 [dependencies]
 harmonia-core.workspace = true
+gix.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

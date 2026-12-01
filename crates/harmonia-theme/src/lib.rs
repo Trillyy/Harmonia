@@ -17,7 +17,7 @@ mod model;
 mod resolve;
 mod set;
 
-pub use color::parse_hex;
+pub use color::{contrast_ratio, parse_hex};
 pub use egui_map::{current, install, style_for};
 pub use model::*;
 pub use set::{Origin, ThemeSet, ThemeSource};

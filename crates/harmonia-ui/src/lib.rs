@@ -3,7 +3,10 @@
 //! Regole (PLAN.md §2.3, §4.2): i widget leggono colori e tipografia solo da `harmonia_theme::current`; la UI non
 //! fa I/O sul percorso di rendering (fa eccezione, solo in M0, la rilettura dei temi su evento del watcher).
 
+mod history_view;
 mod theme_preview;
+
+use std::path::PathBuf;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +24,8 @@ pub struct LaunchOptions {
     pub started: Instant,
     /// Chiude la finestra dopo il primo frame (misura del tempo di avvio).
     pub exit_after_first_frame: bool,
+    /// Repository da aprire all'avvio.
+    pub repo: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -33,6 +38,41 @@ pub struct HarmoniaApp {
     _themes_watcher: Option<DirWatcher>,
     launch: LaunchOptions,
     frames: u64,
+    history: Option<history_view::HistoryView>,
+    repo_input: String,
+    bench: Option<ScrollBench>,
+}
+
+/// Benchmark di scroll: salta di molte righe a ogni frame e raccoglie il tempo CPU dei frame,
+/// separando quelli durante lo streaming della history da quelli a caricamento finito.
+#[derive(Debug, Default)]
+struct ScrollBench {
+    offset: f32,
+    loading: Vec<f32>,
+    loaded: Vec<f32>,
+}
+
+impl ScrollBench {
+    const FRAMES: usize = 600;
+
+    fn report(name: &str, samples: &mut [f32]) {
+        if samples.is_empty() {
+            return;
+        }
+        samples.sort_by(f32::total_cmp);
+        #[allow(clippy::cast_precision_loss)]
+        let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+        let p95 = samples[samples.len() * 95 / 100];
+        let max = samples[samples.len() - 1];
+        tracing::info!(
+            fase = name,
+            frame = samples.len(),
+            media_ms = format!("{:.2}", mean * 1000.0),
+            p95_ms = format!("{:.2}", p95 * 1000.0),
+            max_ms = format!("{:.2}", max * 1000.0),
+            "benchmark scroll"
+        );
+    }
 }
 
 impl HarmoniaApp {
@@ -60,6 +100,16 @@ impl HarmoniaApp {
             themes,
             themes_changed,
             _themes_watcher: watcher,
+            repo_input: launch
+                .repo
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            history: launch
+                .repo
+                .as_deref()
+                .map(|p| history_view::HistoryView::open(p, &cc.egui_ctx)),
+            bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
             frames: 0,
         };
@@ -102,6 +152,17 @@ impl HarmoniaApp {
             }
             ui.separator();
             ui.add_enabled(false, egui::Button::new("Bulk ops…"));
+            ui.separator();
+            let input = ui.add(
+                egui::TextEdit::singleline(&mut self.repo_input)
+                    .hint_text("Percorso di un repository")
+                    .desired_width(320.0),
+            );
+            let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button("Apri").clicked() || enter) && !self.repo_input.trim().is_empty() {
+                let path = PathBuf::from(self.repo_input.trim());
+                self.history = Some(history_view::HistoryView::open(&path, ui.ctx()));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.appearance_menu(ui);
             });
@@ -177,6 +238,40 @@ fn log_diagnostics(diags: &[Diagnostic]) {
     }
 }
 
+impl HarmoniaApp {
+    fn bench_step(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let (Some(bench), Some(history)) = (&mut self.bench, &mut self.history) else {
+            return;
+        };
+        if let Some(cpu) = frame.info().cpu_usage {
+            if cpu > 0.008 {
+                tracing::info!(
+                    frame = bench.loading.len() + bench.loaded.len(),
+                    ms = cpu * 1000.0,
+                    loading = history.is_loading(),
+                    "frame lento"
+                );
+            }
+            if history.is_loading() {
+                bench.loading.push(cpu)
+            } else {
+                bench.loaded.push(cpu)
+            }
+        }
+        // Salto "primo" di righe: ogni frame mostra righe mai disegnate (caso peggiore per la cache del testo).
+        bench.offset += 7919.0;
+        history.bench_offset = Some(bench.offset);
+        if bench.loaded.len() >= ScrollBench::FRAMES {
+            ScrollBench::report("durante il caricamento", &mut bench.loading);
+            ScrollBench::report("a caricamento finito", &mut bench.loaded);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.bench = None;
+            return;
+        }
+        ctx.request_repaint();
+    }
+}
+
 impl eframe::App for HarmoniaApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.themes_changed.swap(false, Ordering::AcqRel) {
@@ -184,7 +279,8 @@ impl eframe::App for HarmoniaApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.bench_step(ui.ctx(), frame);
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
@@ -199,11 +295,11 @@ impl eframe::App for HarmoniaApp {
             .frame(panel_frame)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Nessun job in corso")
-                            .color(tokens.text_muted)
-                            .small(),
+                    let status = self.history.as_ref().map_or_else(
+                        || "Nessun job in corso".to_owned(),
+                        history_view::HistoryView::status,
                     );
+                    ui.label(RichText::new(status).color(tokens.text_muted).small());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!("Tema: {}", theme.name))
@@ -238,6 +334,10 @@ impl eframe::App for HarmoniaApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.window_bg).inner_margin(Margin::same(16)))
             .show(ui, |ui| {
+                if let Some(history) = &mut self.history {
+                    history.show(ui, &theme);
+                    return;
+                }
                 ui.heading("Harmonia");
                 ui.label(RichText::new("Client Git multi-repository — M0").color(tokens.text_muted));
                 ui.add_space(16.0);

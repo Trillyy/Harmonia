@@ -1,0 +1,10 @@
+---
+source: crates/harmonia-core/tests/graph_layout.rs
+expression: "snapshot(&[(5, &[4, 3]), (4, &[1]), (3, &[2]), (2, &[1]), (1, &[])])"
+---
+M    c5 (colore 0) esce 0→1
+* |  c4 (colore 0)
+| *  c3 (colore 1)
+| *  c2 (colore 1) esce 1→0
+*    c1 (colore 0)
+colonne max: 2, lane aperte: 0

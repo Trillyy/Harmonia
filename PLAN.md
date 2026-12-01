@@ -348,7 +348,7 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 - [x] Misura del tempo di avvio con `wgpu` vs `glow` e scelta del backend grafico → **glow** (vedi §4.5)
 - [x] **`harmonia-theme`**: modello token, parsing TOML, ereditarietà `extends`, fallback, mappatura su `egui::Visuals`
 - [x] Temi integrati Harmonia Light e Harmonia Dark, "segui il sistema", hot-reload dei temi utente
-- [ ] Audit dei test di fine milestone (§7)
+- [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
 
 ### M1 — Repo singolo in sola lettura (2–3 settimane)
 - [ ] Apri repo, `RepoStatus` (branch, ahead/behind, file modificati)
@@ -460,8 +460,58 @@ Il generatore di repo fixture viene costruito al primo audit che ne ha bisogno, 
 
 ## 10. Prossimi passi immediati
 
-1. `git init`, creazione della cargo workspace e dei crate vuoti (M0).
-2. Spike tecnico di 2–3 giorni: grafo commit in egui su un repo grande con `gix`, **già colorato tramite token di
-   tema**, per validare insieme GUI, backend e sistema di temi.
+1. ~~`git init`, creazione della cargo workspace e dei crate vuoti (M0).~~ Fatto.
+2. ~~Spike tecnico: grafo commit in egui su un repo grande con `gix`, **già colorato tramite token di tema**.~~
+   Fatto, esito sotto.
 3. Definire i tipi di `harmonia-core`, il trait `GitBackend` e il modello token di `harmonia-theme`.
 4. Avviare M1.
+
+### Esito dello spike del grafo (dicembre 2026)
+
+Repo di prova: `rust-lang/rust`, clone treeless (355.825 commit, 177 ref). Release, Windows 11, backend `glow`.
+
+| Misura | Risultato | Budget |
+|---|---|---|
+| Prima pagina (200 commit) | 16–22 ms | < 150 ms ✅ |
+| History completa in streaming | 2,7 s (`git log --all --date-order`: 2,6 s) | — |
+| Heap della history caricata | ~60 MB (≈ 170 B/commit) | < 200 MB con 20 repo ⚠️ per repo enormi |
+| Frame durante lo scroll, history caricata | media 1,1 ms, max 2 ms | < 8 ms ✅ |
+| Frame durante lo streaming | media 1,4 ms, p95 2,5 ms; solo i primi 2 frame 11–25 ms (warm-up font) | < 8 ms ✅ |
+
+Cosa è stato validato:
+- **Layout incrementale delle lane** (`harmonia-core::graph`): linee verticali salvate come *span* (non per riga) +
+  indice a blocchi, così la memoria non cresce con righe × lane attive.
+- **Loader `gix` su thread dedicato** (`harmonia-git::history`): batch pubblicati sotto un `RwLock` tenuto per
+  pochissimo; le strutture che crescono molto (insieme dei commit emessi) restano fuori dal lock.
+- **egui + token del tema**: grafo, etichette dei ref e testo leggono solo da `Theme`.
+
+Problemi trovati e decisioni da prendere in M1:
+- **Ordine dei commit — misurato.** Prima pagina e larghezza del grafo (colonne occupate per riga):
+
+  | rust-lang/rust | Prima pagina con commit-graph | senza | Larghezza mediana / p95 / max |
+  |---|---|---|---|
+  | Per data (`gix` ByCommitTime, streaming) | 17 ms | 16 ms | 161 / 212 / 226 |
+  | `--date-order` (figli prima dei genitori) | 280 ms | 3,5 s | 163 / 266 / 284 |
+  | `--topo-order` | 280 ms | 3,4 s | 121 / 143 / 149 |
+  | *git CLI `--topo-order`, prime 200 righe* | *318 ms* | *1,96 s* | *90 / 132 / 149* |
+
+  Su docmost (2.431 commit) tutti e tre gli ordini stanno sotto i 30 ms. Il topo-order raggruppa i commit di ogni
+  PR sotto il suo merge ed è molto più leggibile; il costo è la preparazione iniziale (in-degree), che senza
+  commit-graph richiede di esplorare tutta la history. Il layout ora coincide con `git log --graph` nei massimi;
+  in mediana è più largo perché non compatta le colonne verso sinistra (da fare: richiede lane che cambiano colonna).
+  L'ordine per data non garantisce i figli prima dei genitori: in quel caso si disegna un moncone.
+
+  **Decisione:** ordine `Auto` di default (`harmonia-git::history::resolve_order`):
+  - commit-graph presente → `--topo-order` (rust-lang/rust: prima pagina 265 ms, unico caso noto oltre il budget);
+  - nessun commit-graph → sonda che conta i commit fino a 10.000 senza decodificarli: se il repo è più piccolo
+    → `--topo-order` (docmost e repo di lavoro: 20–30 ms), altrimenti ordine per data in streaming
+    (rust-lang/rust: 68 ms, di cui ~50 ms di sonda).
+  L'ordine resta forzabile (`HARMONIA_COMMIT_ORDER=date|git-date|topo`, in futuro dalle impostazioni).
+- **Costo dominante = decodifica di ogni commit** (autore, messaggio), non il walk: il commit-graph non aiuta.
+  Possibile ottimizzazione: grafo da commit-graph (id, genitori, data) e testo decodificato solo per le righe
+  visibili / in background.
+- **Lock condiviso** al posto dello snapshot immutabile previsto al §4.2: accettabile per i dati in streaming,
+  da formalizzare quando arriva il JobRunner.
+- Da fare con la vista definitiva: curve al posto delle diagonali, colonna del grafo ridimensionabile,
+  date nel fuso locale, `oid → riga` per "vai al genitore" e ricerca.
+

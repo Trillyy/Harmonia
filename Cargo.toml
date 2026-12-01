@@ -20,6 +20,7 @@ harmonia-ui = { path = "crates/harmonia-ui" }
 
 # Esterni
 anyhow = "1"
+gix = { version = "0.91", default-features = false, features = ["max-performance", "sha1", "sha256", "status"] }
 directories = "6"
 eframe = { version = "0.37", default-features = false, features = [
     "accesskit",
@@ -36,6 +37,7 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile = "3"
+insta = "1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

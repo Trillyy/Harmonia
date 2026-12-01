@@ -19,3 +19,21 @@ pub fn parse_hex(s: &str) -> Option<Color32> {
 
 /// Colore segnaposto ben visibile per token che non è stato possibile risolvere.
 pub(crate) const MISSING: Color32 = Color32::from_rgb(255, 0, 255);
+
+/// Rapporto di contrasto WCAG 2.x tra due colori opachi (1.0 – 21.0). L'alpha viene ignorato.
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    fn channel(c: u8) -> f32 {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    fn luminance(c: Color32) -> f32 {
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
