@@ -56,6 +56,8 @@ struct Filter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardAction {
     OpenRepo(RepoEntry),
+    /// Clonare i repo con URL che non sono sul disco.
+    CloneMissing,
 }
 
 #[derive(Debug)]
@@ -67,7 +69,10 @@ pub struct DashboardView {
     pending: Vec<PendingLoad>,
     filter: Filter,
     sort: (SortKey, bool),
-    selected: Option<PathBuf>,
+    /// Repo selezionati (Ctrl/Maiusc+clic): le operazioni di massa agiscono su questi, o su tutti se vuota.
+    selection: Vec<PathBuf>,
+    /// Ultima riga cliccata senza Maiusc (inizio degli intervalli).
+    anchor: Option<PathBuf>,
     watch_starting: Vec<(PathBuf, Task<RepoWatch>)>,
     watches: HashMap<PathBuf, RepoWatch>,
     load_started: Instant,
@@ -90,7 +95,8 @@ impl DashboardView {
             pending: Vec::new(),
             filter: Filter::default(),
             sort: (SortKey::Name, true),
-            selected: None,
+            selection: Vec::new(),
+            anchor: None,
             watch_starting: Vec::new(),
             watches: HashMap::new(),
             load_started: Instant::now(),
@@ -162,6 +168,92 @@ impl DashboardView {
             let entry = row.entry.clone();
             self.load(vec![entry], ctx);
         }
+    }
+
+    fn is_selected(&self, path: &Path) -> bool {
+        self.selection.iter().any(|p| same_path(p, path))
+    }
+
+    /// Repo su cui agiscono le operazioni di massa con una descrizione dell'ambito.
+    /// Stato letto di un repo (per le anteprime delle operazioni di massa).
+    pub fn snapshot_of(&self, path: &Path) -> Option<&RepoSnapshot> {
+        self.rows
+            .iter()
+            .find(|r| same_path(&r.entry.path, path))
+            .and_then(snapshot)
+    }
+
+    pub fn targets(&self) -> (Vec<RepoEntry>, String) {
+        let selected: Vec<&Row> = self
+            .rows
+            .iter()
+            .filter(|r| self.is_selected(&r.entry.path))
+            .collect();
+        let (rows, scope) = if selected.is_empty() {
+            (
+                self.rows.iter().collect::<Vec<_>>(),
+                format!("Su tutti i {} repo del workspace", self.rows.len()),
+            )
+        } else {
+            let n = selected.len();
+            (
+                selected,
+                format!(
+                    "Su {}",
+                    crate::dashboard_view::plural(n, "repo selezionato", "repo selezionati")
+                ),
+            )
+        };
+        (rows.into_iter().map(|r| r.entry.clone()).collect(), scope)
+    }
+
+    /// Repo con URL ma assenti dal disco.
+    pub fn missing_count(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| r.entry.url.is_some() && !r.entry.path.exists())
+            .count()
+    }
+
+    pub fn missing_entries(&self) -> Vec<RepoEntry> {
+        self.rows
+            .iter()
+            .filter(|r| r.entry.url.is_some() && !r.entry.path.exists())
+            .map(|r| r.entry.clone())
+            .collect()
+    }
+
+    fn click(&mut self, order: &[usize], position: usize, modifiers: egui::Modifiers) {
+        let path = self.rows[order[position]].entry.path.clone();
+        if modifiers.shift
+            && let Some(anchor) = self
+                .anchor
+                .as_ref()
+                .and_then(|a| order.iter().position(|&i| same_path(&self.rows[i].entry.path, a)))
+        {
+            let (a, b) = if anchor <= position {
+                (anchor, position)
+            } else {
+                (position, anchor)
+            };
+            for &i in &order[a..=b] {
+                let p = self.rows[i].entry.path.clone();
+                if !self.is_selected(&p) {
+                    self.selection.push(p);
+                }
+            }
+            return;
+        }
+        if modifiers.command {
+            if self.is_selected(&path) {
+                self.selection.retain(|p| !same_path(p, &path));
+            } else {
+                self.selection.push(path.clone());
+            }
+        } else {
+            self.selection = vec![path.clone()];
+        }
+        self.anchor = Some(path);
     }
 
     pub fn entries(&self) -> Vec<RepoEntry> {
@@ -325,6 +417,37 @@ impl DashboardView {
             ui.checkbox(&mut self.filter.ahead, "Avanti");
             ui.checkbox(&mut self.filter.problems, "Problemi");
         });
+        ui.horizontal(|ui| {
+            let n = self.selection.len();
+            let text = if n == 0 {
+                "Nessuna selezione: le operazioni di massa agiscono su tutto il workspace".to_owned()
+            } else {
+                crate::dashboard_view::plural(n, "repo selezionato", "repo selezionati")
+            };
+            ui.label(RichText::new(text).small().color(muted));
+            if ui
+                .small_button("Tutti")
+                .on_hover_text("Seleziona i repo visibili (filtri applicati)")
+                .clicked()
+            {
+                let order = self.ordered();
+                self.selection = order.iter().map(|&i| self.rows[i].entry.path.clone()).collect();
+            }
+            if n > 0 && ui.small_button("Nessuno").clicked() {
+                self.selection.clear();
+            }
+            let missing = self.missing_count();
+            if missing > 0 && ui.small_button(format!("Clona i mancanti ({missing})")).clicked() {
+                action = Some(DashboardAction::CloneMissing);
+            }
+            ui.label(
+                RichText::new(
+                    "Ctrl+clic e Maiusc+clic per selezionare più repo; doppio clic per aprirne uno",
+                )
+                .small()
+                .color(muted),
+            );
+        });
         ui.add_space(4.0);
 
         if self.rows.is_empty() {
@@ -335,6 +458,7 @@ impl DashboardView {
             return None;
         }
         let order = self.ordered();
+        let mut clicked: Option<(usize, egui::Modifiers)> = None;
         let row_h = ui.spacing().interact_size.y + 2.0;
         let header = |ui: &mut egui::Ui, label: &str, key: SortKey, sort: &mut (SortKey, bool)| {
             let arrow = if sort.0 == key {
@@ -382,11 +506,7 @@ impl DashboardView {
                 .body(|body| {
                     body.rows(row_h, order.len(), |mut table_row| {
                         let row = &self.rows[order[table_row.index()]];
-                        table_row.set_selected(
-                            self.selected
-                                .as_ref()
-                                .is_some_and(|p| same_path(p, &row.entry.path)),
-                        );
+                        table_row.set_selected(self.is_selected(&row.entry.path));
                         let snap = snapshot(row);
                         table_row.col(|ui| {
                             ui.label(RichText::new(row.entry.name()).color(theme.ui.text_strong))
@@ -416,7 +536,7 @@ impl DashboardView {
                         });
                         let response = table_row.response();
                         if response.clicked() {
-                            self.selected = Some(row.entry.path.clone());
+                            clicked = Some((table_row.index(), response.ctx.input(|i| i.modifiers)));
                         }
                         if response.double_clicked() {
                             action = Some(DashboardAction::OpenRepo(row.entry.clone()));
@@ -425,6 +545,9 @@ impl DashboardView {
                 });
         });
         self.sort = sort;
+        if let Some((position, modifiers)) = clicked {
+            self.click(&order, position, modifiers);
+        }
         action
     }
 }

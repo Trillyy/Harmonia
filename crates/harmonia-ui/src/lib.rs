@@ -4,6 +4,7 @@
 //! fa I/O sul percorso di rendering: Git gira su thread dedicati (fa eccezione la rilettura dei temi, pochi file
 //! TOML, su evento del watcher).
 
+mod bulk_dialog;
 mod bulk_view;
 mod dashboard_view;
 mod detail_view;
@@ -84,6 +85,7 @@ pub struct HarmoniaApp {
     /// Ultima operazione di rete o di massa (fetch, pull, push): una alla volta.
     fetch: Option<BulkRun>,
     net_dialog: Option<NetDialog>,
+    bulk_dialog: Option<bulk_dialog::BulkDialog>,
     repo_input: String,
     bench: Option<ScrollBench>,
 }
@@ -161,6 +163,7 @@ impl HarmoniaApp {
             center: Center::Welcome,
             fetch: None,
             net_dialog: None,
+            bulk_dialog: None,
             bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
             frames: 0,
@@ -173,6 +176,15 @@ impl HarmoniaApp {
             && app.workspaces.get(&last).is_some()
         {
             app.select_workspace(&last, &cc.egui_ctx);
+            // Sviluppo/verifiche: `HARMONIA_START_VIEW=bulk-checkout:<branch>` apre l'anteprima del checkout coordinato.
+            if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
+                && let Some(name) = view.strip_prefix("bulk-checkout:")
+            {
+                app.open_bulk(bulk_dialog::BulkKind::Checkout);
+                if let Some(d) = &mut app.bulk_dialog {
+                    d.set_name(name);
+                }
+            }
         }
         app
     }
@@ -219,6 +231,21 @@ impl HarmoniaApp {
                 PanelAction::OpenRepo(id, entry) => {
                     self.active_ws = Some(id);
                     self.open_repo(&entry.path, ctx);
+                }
+                PanelAction::Clone(_, entries) => {
+                    if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
+                        tracing::warn!("operazione in corso: clone rimandato (usa \"Clona i mancanti\")");
+                    } else {
+                        let op = harmonia_workspace::coordinated::clone_op(Arc::clone(&self.backend));
+                        self.fetch = Some(BulkRun::start(
+                            &self.runner,
+                            "Clone".into(),
+                            entries,
+                            true,
+                            op,
+                            ctx,
+                        ));
+                    }
                 }
                 PanelAction::Changed => {
                     self.save_workspaces();
@@ -336,6 +363,47 @@ impl HarmoniaApp {
         }
     }
 
+    fn open_bulk(&mut self, kind: bulk_dialog::BulkKind) {
+        let Some(d) = &self.dashboard else { return };
+        let (targets, scope) = if kind == bulk_dialog::BulkKind::Clone {
+            (
+                d.missing_entries(),
+                "Repo del workspace non presenti sul disco".to_owned(),
+            )
+        } else {
+            d.targets()
+        };
+        let recent = self.settings.recent_commands.clone();
+        self.bulk_dialog = Some(bulk_dialog::BulkDialog::new(kind, targets, scope, recent));
+    }
+
+    fn show_bulk_dialog(&mut self, ctx: &egui::Context, theme: &harmonia_theme::Theme) {
+        let Some(dialog) = &mut self.bulk_dialog else {
+            return;
+        };
+        let dashboard = self.dashboard.as_ref();
+        let lookup = |p: &std::path::Path| dashboard.and_then(|d| d.snapshot_of(p));
+        let Some(result) = dialog.show(ctx, theme, &self.backend, &lookup) else {
+            return;
+        };
+        self.bulk_dialog = None;
+        let Some(launch) = result else { return };
+        if let Some(cmd) = launch.command {
+            self.settings.recent_commands.retain(|c| c != &cmd);
+            self.settings.recent_commands.insert(0, cmd);
+            self.settings.recent_commands.truncate(10);
+            self.save_settings();
+        }
+        self.fetch = Some(BulkRun::start(
+            &self.runner,
+            launch.label,
+            launch.repos,
+            launch.exclusive,
+            launch.op,
+            ctx,
+        ));
+    }
+
     /// Repo su cui agisce il Fetch della toolbar: tutto il workspace in dashboard, il repo aperto altrimenti.
     fn fetch_targets(&self) -> Option<(String, Vec<RepoEntry>)> {
         match self.center {
@@ -408,32 +476,48 @@ impl HarmoniaApp {
                 let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
                 self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ui.ctx()));
             }
-            // Pull e push del repo aperto (Pull All / Push All arrivano con le operazioni di massa, M4).
+            // In dashboard Pull e Push sono operazioni di massa con anteprima; nel repo agiscono su quello aperto.
+            let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
             let in_repo = self.center == Center::Repo && self.repo.is_some();
-            if ui
-                .add_enabled(in_repo && !busy, egui::Button::new("Pull"))
-                .on_hover_text("Integra le novità del remote")
-                .clicked()
-            {
-                self.net_dialog = Some(NetDialog::Pull(harmonia_core::repo::PullMode::default()));
-            }
-            if ui
-                .add_enabled(in_repo && !busy, egui::Button::new("Push"))
-                .on_hover_text("Pubblica il branch corrente")
-                .clicked()
-            {
-                let upstream = self.repo.as_ref().and_then(repo_view::RepoView::push_info);
-                self.net_dialog = Some(NetDialog::Push {
-                    info: upstream.unwrap_or_default(),
-                    force: false,
-                    set_upstream: true,
-                });
-            }
-            for label in ["Branch", "Stash"] {
-                ui.add_enabled(false, egui::Button::new(label));
+            if in_dashboard {
+                if ui.add_enabled(!busy, egui::Button::new("Pull All")).clicked() {
+                    self.open_bulk(bulk_dialog::BulkKind::PullAll);
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Push All")).clicked() {
+                    self.open_bulk(bulk_dialog::BulkKind::PushAll);
+                }
+            } else {
+                if ui
+                    .add_enabled(in_repo && !busy, egui::Button::new("Pull"))
+                    .on_hover_text("Integra le novità del remote")
+                    .clicked()
+                {
+                    self.net_dialog = Some(NetDialog::Pull(harmonia_core::repo::PullMode::default()));
+                }
+                if ui
+                    .add_enabled(in_repo && !busy, egui::Button::new("Push"))
+                    .on_hover_text("Pubblica il branch corrente")
+                    .clicked()
+                {
+                    let upstream = self.repo.as_ref().and_then(repo_view::RepoView::push_info);
+                    self.net_dialog = Some(NetDialog::Push {
+                        info: upstream.unwrap_or_default(),
+                        force: false,
+                        set_upstream: true,
+                    });
+                }
             }
             ui.separator();
-            ui.add_enabled(false, egui::Button::new("Bulk ops…"));
+            ui.add_enabled_ui(in_dashboard && !busy, |ui| {
+                ui.menu_button("Bulk ops…", |ui| {
+                    for kind in bulk_dialog::BulkKind::MENU {
+                        if ui.button(kind.title()).clicked() {
+                            self.open_bulk(kind);
+                            ui.close();
+                        }
+                    }
+                });
+            });
             ui.separator();
             let input = ui.add(
                 egui::TextEdit::singleline(&mut self.repo_input)
@@ -619,6 +703,8 @@ impl eframe::App for HarmoniaApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.bench_step(ui.ctx(), frame);
         self.net_dialog(&ui.ctx().clone());
+        let bulk_theme = harmonia_theme::current(ui.ctx());
+        self.show_bulk_dialog(&ui.ctx().clone(), &bulk_theme);
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
@@ -723,8 +809,10 @@ impl eframe::App for HarmoniaApp {
                         let name =
                             self.active_ws.as_ref().and_then(|id| self.workspaces.get(id)).map(|w| w.name.clone());
                         if let (Some(d), Some(name)) = (&mut self.dashboard, name) {
-                            if let Some(DashboardAction::OpenRepo(entry)) = d.show(ui, &theme, &name) {
-                                self.open_repo(&entry.path, ui.ctx());
+                            match d.show(ui, &theme, &name) {
+                                Some(DashboardAction::OpenRepo(entry)) => self.open_repo(&entry.path, ui.ctx()),
+                                Some(DashboardAction::CloneMissing) => self.open_bulk(bulk_dialog::BulkKind::Clone),
+                                None => {}
                             }
                             return;
                         }

@@ -63,6 +63,8 @@ pub struct RepoSnapshot {
     pub status: RepoStatus,
     pub head_commit: Option<CommitSummary>,
     pub last_fetch: Option<SystemTime>,
+    /// Nomi di branch, remote e tag (per le anteprime delle operazioni coordinate).
+    pub names: harmonia_git::BranchNames,
     /// Tempo impiegato a leggere lo stato.
     pub elapsed: Duration,
 }
@@ -96,11 +98,13 @@ pub fn snapshot_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<RepoSnapshot>> {
                 Head::Unborn { .. } => None,
             };
             let last_fetch = backend.last_fetch(&handle);
+            let names = backend.branch_names(&handle).unwrap_or_default();
             Outcome::Ok(RepoSnapshot {
                 handle,
                 status,
                 head_commit,
                 last_fetch,
+                names,
                 elapsed: started.elapsed(),
             })
         },

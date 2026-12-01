@@ -1,0 +1,229 @@
+//! Operazioni coordinate su repo reali: ogni operazione esegue dove deve e salta, con il motivo, dove non deve.
+
+#![allow(clippy::unwrap_used)]
+
+mod fixture;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use fixture::Fixture;
+use harmonia_core::repo::{Cancel, PullMode};
+use harmonia_git::{GitBackend, GixBackend};
+use harmonia_workspace::bulk::RepoOp;
+use harmonia_workspace::coordinated::{self, MissingBranch};
+use harmonia_workspace::{Outcome, RepoEntry};
+
+fn backend() -> Arc<dyn GitBackend> {
+    Arc::new(GixBackend::new())
+}
+
+fn run(op: &Arc<RepoOp<String>>, fx: &Fixture, repo: &str) -> Outcome<String> {
+    op(&RepoEntry::new(fx.path(repo)), &Cancel::default(), &mut |_| {})
+}
+
+fn skipped(o: &Outcome<String>, why: &str) -> bool {
+    matches!(o, Outcome::Skipped(s) if s.contains(why))
+}
+
+/// Repo `name` clonato da un remote bare con un commit su `main`.
+fn cloned(fx: &Fixture, name: &str) {
+    let remote = format!("{name}.git");
+    fx.git("", &["init", "-q", "--bare", "-b", "main", &remote]);
+    fx.git("", &["clone", "-q", &remote, name]);
+    fx.git(name, &["config", "core.autocrlf", "false"]);
+    fx.write(&format!("{name}/a.txt"), "a\n");
+    fx.commit_all(name, "init");
+    fx.git(name, &["push", "-q", "origin", "main"]);
+}
+
+fn current_branch(fx: &Fixture, repo: &str) -> String {
+    fx.git(repo, &["branch", "--show-current"]).trim().to_owned()
+}
+
+#[test]
+fn coordinated_branches() {
+    let fx = Fixture::new();
+    for r in ["clean", "dirty", "has"] {
+        cloned(&fx, r);
+    }
+    fx.write("dirty/a.txt", "modificato\n");
+    fx.git("has", &["branch", "feature/x"]);
+    let b = backend();
+
+    let create = coordinated::create_branch_op(Arc::clone(&b), "feature/x".into(), None, true);
+    assert!(matches!(run(&create, &fx, "clean"), Outcome::Ok(_)));
+    assert!(
+        matches!(run(&create, &fx, "dirty"), Outcome::Ok(_)),
+        "creare e passare porta con sé le modifiche"
+    );
+    assert!(skipped(&run(&create, &fx, "has"), "esiste già"));
+    assert_eq!(current_branch(&fx, "clean"), "feature/x");
+
+    // Checkout di main: il repo con modifiche viene saltato e resta dov'è.
+    let back = coordinated::checkout_op(Arc::clone(&b), "main".into(), MissingBranch::Skip, true);
+    assert!(matches!(run(&back, &fx, "clean"), Outcome::Ok(t) if t == "checkout"));
+    assert!(skipped(&run(&back, &fx, "dirty"), "modifiche locali"));
+    assert_eq!(current_branch(&fx, "dirty"), "feature/x");
+    assert!(matches!(run(&back, &fx, "has"), Outcome::Ok(t) if t == "già attivo"));
+
+    // Branch presente solo sul remote: git crea il locale che lo segue.
+    fx.git("has", &["push", "-q", "origin", "feature/x"]);
+    fx.git("has", &["branch", "-D", "feature/x"]);
+    fx.git("has", &["fetch", "-q"]);
+    let remote_only = coordinated::checkout_op(Arc::clone(&b), "feature/x".into(), MissingBranch::Skip, true);
+    assert!(matches!(run(&remote_only, &fx, "has"), Outcome::Ok(t) if t.contains("remoto")));
+    assert_eq!(
+        fx.git("has", &["rev-parse", "--abbrev-ref", "feature/x@{upstream}"])
+            .trim(),
+        "origin/feature/x"
+    );
+
+    // Branch assente: saltato o creato secondo la regola.
+    let skip = coordinated::checkout_op(Arc::clone(&b), "nessuno".into(), MissingBranch::Skip, true);
+    assert!(skipped(&run(&skip, &fx, "clean"), "assente"));
+    let create_missing = coordinated::checkout_op(
+        Arc::clone(&b),
+        "nessuno".into(),
+        MissingBranch::CreateFromHead,
+        true,
+    );
+    assert!(matches!(run(&create_missing, &fx, "clean"), Outcome::Ok(t) if t.contains("HEAD")));
+
+    // Eliminazione: mai il branch corrente; i non uniti solo con force.
+    let del = coordinated::delete_branch_op(Arc::clone(&b), "nessuno".into(), false);
+    assert!(skipped(&run(&del, &fx, "clean"), "corrente"));
+    fx.git("clean", &["switch", "-q", "main"]);
+    fx.git("clean", &["switch", "-q", "-c", "lavoro"]);
+    fx.write("clean/w.txt", "w\n");
+    fx.commit_all("clean", "non unito");
+    fx.git("clean", &["switch", "-q", "main"]);
+    let del_soft = coordinated::delete_branch_op(Arc::clone(&b), "lavoro".into(), false);
+    assert!(
+        matches!(run(&del_soft, &fx, "clean"), Outcome::Failed(_)),
+        "non unito senza force"
+    );
+    let del_force = coordinated::delete_branch_op(Arc::clone(&b), "lavoro".into(), true);
+    assert!(matches!(run(&del_force, &fx, "clean"), Outcome::Ok(_)));
+    assert!(skipped(&run(&del_force, &fx, "clean"), "assente"));
+}
+
+#[test]
+fn coordinated_commit_tag_push_and_pull() {
+    let fx = Fixture::new();
+    for r in ["a", "b"] {
+        cloned(&fx, r);
+    }
+    let be = backend();
+    fx.write("a/new.txt", "x\n");
+    fx.git("a", &["add", "new.txt"]);
+    let commit = coordinated::commit_op(Arc::clone(&be), "JIRA-1: stesso messaggio".into(), false);
+    assert!(matches!(run(&commit, &fx, "a"), Outcome::Ok(t) if t.contains('1')));
+    assert!(skipped(&run(&commit, &fx, "b"), "niente in stage"));
+    assert_eq!(
+        fx.git("a", &["log", "-1", "--format=%s"]).trim(),
+        "JIRA-1: stesso messaggio"
+    );
+
+    let tag = coordinated::tag_op(Arc::clone(&be), "v1.0".into(), Some("rilascio".into()), true);
+    assert!(matches!(run(&tag, &fx, "b"), Outcome::Ok(t) if t.contains("origin")));
+    assert!(
+        !fx.git("b.git", &["tag", "--list", "v1.0"]).trim().is_empty(),
+        "tag pubblicato"
+    );
+    assert_eq!(fx.git("b", &["cat-file", "-t", "v1.0"]).trim(), "tag", "annotato");
+    assert!(skipped(&run(&tag, &fx, "b"), "già presente"));
+
+    // Push: senza upstream saltato, oppure pubblicato con -u.
+    fx.git("b", &["switch", "-q", "-c", "nuovo"]);
+    fx.write("b/n.txt", "n\n");
+    fx.commit_all("b", "nuovo");
+    let no_up = coordinated::push_all_op(Arc::clone(&be), false);
+    assert!(skipped(&run(&no_up, &fx, "b"), "upstream"));
+    let up = coordinated::push_all_op(Arc::clone(&be), true);
+    assert!(matches!(run(&up, &fx, "b"), Outcome::Ok(t) if t.contains("origin/nuovo")));
+    assert!(
+        matches!(run(&up, &fx, "a"), Outcome::Ok(_)),
+        "main di a: commit coordinato pubblicato"
+    );
+    assert_eq!(
+        fx.git("a.git", &["log", "-1", "--format=%s", "main"]).trim(),
+        "JIRA-1: stesso messaggio"
+    );
+
+    // Pull: i repo con modifiche vengono saltati.
+    fx.write("a/a.txt", "sporco\n");
+    let pull = coordinated::pull_all_op(Arc::clone(&be), PullMode::FastForwardOnly, true);
+    assert!(skipped(&run(&pull, &fx, "a"), "modifiche locali"));
+    assert!(matches!(run(&pull, &fx, "b"), Outcome::Ok(_)));
+}
+
+#[test]
+fn batch_clone() {
+    let fx = Fixture::new();
+    cloned(&fx, "src");
+    let op = coordinated::clone_op(backend());
+    let mut entry = RepoEntry::new(fx.path("out/copia"));
+    entry.url = Some(fx.path("src.git").to_string_lossy().into_owned());
+    assert!(matches!(
+        op(&entry, &Cancel::default(), &mut |_| {}),
+        Outcome::Ok(_)
+    ));
+    assert!(fx.path("out/copia/a.txt").exists());
+    assert!(skipped(
+        &op(&entry, &Cancel::default(), &mut |_| {}),
+        "già presente"
+    ));
+
+    let mut bad = RepoEntry::new(fx.path("out/rotto"));
+    bad.url = Some(fx.path("non-esiste.git").to_string_lossy().into_owned());
+    assert!(matches!(
+        op(&bad, &Cancel::default(), &mut |_| {}),
+        Outcome::Failed(_)
+    ));
+    assert!(
+        !fx.path("out/rotto").exists(),
+        "nessuna cartella a metà dopo un clone fallito"
+    );
+    assert!(skipped(
+        &op(&RepoEntry::new(fx.path("x")), &Cancel::default(), &mut |_| {}),
+        "URL"
+    ));
+}
+
+#[test]
+fn custom_commands() {
+    let fx = Fixture::new();
+    fx.init("r");
+    let entry = RepoEntry::new(fx.path("r"));
+    let ok = coordinated::command_op("echo ciao-harmonia".into());
+    assert!(
+        matches!(ok(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out) if out.contains("ciao-harmonia"))
+    );
+
+    let fail = coordinated::command_op("exit 3".into());
+    assert!(
+        matches!(fail(&entry, &Cancel::default(), &mut |_| {}), Outcome::Failed(out) if out.contains("codice di uscita 3"))
+    );
+
+    let long = if cfg!(windows) {
+        "ping -n 30 127.0.0.1"
+    } else {
+        "sleep 30"
+    };
+    let op = coordinated::command_op(long.into());
+    let cancel = Cancel::default();
+    let c2 = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        c2.cancel();
+    });
+    let started = Instant::now();
+    assert!(skipped(&op(&entry, &cancel, &mut |_| {}), "annullato"));
+    assert!(started.elapsed() < Duration::from_secs(10), "annullamento rapido");
+
+    assert!(skipped(
+        &ok(&RepoEntry::new(fx.path("manca")), &Cancel::default(), &mut |_| {}),
+        "mancante"
+    ));
+}

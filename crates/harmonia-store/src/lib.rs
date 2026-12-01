@@ -124,6 +124,8 @@ pub struct Settings {
     pub jobs: JobSettings,
     /// Workspace aperto all'ultima chiusura (id).
     pub last_workspace: Option<String>,
+    /// Comandi personalizzati usati di recente (il primo è il più recente).
+    pub recent_commands: Vec<String>,
 }
 
 impl Settings {

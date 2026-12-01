@@ -22,10 +22,17 @@ pub enum PanelAction {
     OpenRepo(WorkspaceId, RepoEntry),
     /// La lista è cambiata: salvarla e riallineare la dashboard.
     Changed,
+    /// Clonare questi repo (appena aggiunti al workspace).
+    Clone(WorkspaceId, Vec<RepoEntry>),
 }
 
 #[derive(Debug)]
 enum Dialog {
+    AddUrls {
+        ws: WorkspaceId,
+        folder: String,
+        urls: String,
+    },
     New {
         name: String,
         folder: String,
@@ -221,6 +228,14 @@ impl WorkspacePanel {
                             });
                             ui.close();
                         }
+                        if ui.button("Aggiungi da URL…").clicked() {
+                            self.dialog = Some(Dialog::AddUrls {
+                                ws: ws.id.clone(),
+                                folder: String::new(),
+                                urls: String::new(),
+                            });
+                            ui.close();
+                        }
                         if ui.button("Importa da manifest…").clicked() {
                             self.dialog = Some(Dialog::Import {
                                 ws: ws.id.clone(),
@@ -351,6 +366,54 @@ impl WorkspacePanel {
                             .clicked()
                         {
                             start = Some((Target::Existing(ws.clone()), folder.clone(), String::new()));
+                            close = true;
+                        }
+                        if ui.button("Annulla").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                Dialog::AddUrls { ws, folder, urls } => {
+                    ui.heading("Aggiungi e clona da URL");
+                    path_field(
+                        ui,
+                        "Cartella di destinazione",
+                        folder,
+                        "C:\\percorso\\dei\\servizi",
+                    );
+                    ui.label("Un URL per riga (HTTPS o SSH):");
+                    ui.add(
+                        egui::TextEdit::multiline(urls)
+                            .hint_text("git@github.com:acme/orders.git\nhttps://github.com/acme/payments.git")
+                            .desired_rows(6)
+                            .desired_width(420.0)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    let entries: Vec<RepoEntry> = urls
+                        .lines()
+                        .map(str::trim)
+                        .filter(|u| !u.is_empty())
+                        .filter_map(|url| {
+                            let name = manifest::dir_from_url(url)?;
+                            let mut e = RepoEntry::new(PathBuf::from(folder.trim()).join(name));
+                            e.url = Some(url.to_owned());
+                            Some(e)
+                        })
+                        .collect();
+                    ui.label(
+                        RichText::new(format!("{} da clonare in {}", entries.len(), folder.trim())).small(),
+                    );
+                    ui.horizontal(|ui| {
+                        let ok = !entries.is_empty() && !folder.trim().is_empty();
+                        if ui
+                            .add_enabled(ok, egui::Button::new("Aggiungi e clona"))
+                            .clicked()
+                            && let Some(w) = list.get_mut(ws)
+                        {
+                            w.add_repos(entries.clone());
+                            actions.push(PanelAction::Changed);
+                            actions.push(PanelAction::Select(ws.clone()));
+                            actions.push(PanelAction::Clone(ws.clone(), entries));
                             close = true;
                         }
                         if ui.button("Annulla").clicked() {

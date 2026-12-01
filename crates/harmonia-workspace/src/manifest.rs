@@ -79,8 +79,8 @@ impl LoadedManifest {
     }
 }
 
-/// Nome della cartella da un URL (`git@host:acme/orders.git` → `orders`).
-fn dir_from_url(url: &str) -> Option<String> {
+/// Nome della cartella da un URL (`git@host:acme/orders.git` → `orders`), come fa `git clone`.
+pub fn dir_from_url(url: &str) -> Option<String> {
     let last = url.trim_end_matches('/').rsplit(['/', ':']).next()?;
     let name = last.strip_suffix(".git").unwrap_or(last);
     (!name.is_empty()).then(|| name.to_owned())

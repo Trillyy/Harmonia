@@ -2,6 +2,40 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M4 — 2026-12-01
+
+Esito: **70 test** (4 nuovi, con molte verifiche ciascuno), tutti verdi.
+
+### Aggiunti (`harmonia-workspace/tests/coordinated.rs`)
+
+| Area | Verifiche | Perché |
+|---|---|---|
+| Branch coordinati | crea (salta dove esiste, porta con sé le modifiche); checkout che salta i repo con modifiche e lascia il loro branch invariato, "già attivo", branch solo remoto → locale che lo segue, branch assente saltato o creato da HEAD; elimina: mai il corrente, i non uniti solo con force, assente saltato | Operazioni su decine di repo insieme: un errore si moltiplica |
+| Commit, tag, push, pull | commit coordinato solo dove c'è qualcosa in stage; tag annotato pubblicato sul remote, ripetuto → saltato; push senza upstream saltato o pubblicato con `-u`; pull che salta i repo con modifiche | |
+| Clone in batch | clone riuscito, ripetuto → saltato, URL inesistente → errore **senza cartelle a metà**, voce senza URL → saltata | Un clone fallito non deve lasciare cartelle che poi sembrano repo |
+| Comandi personalizzati | output raccolto, codice di uscita ≠ 0 → errore con il codice, annullamento di un comando lungo in meno di 10 s, cartella mancante → saltato | Processi esterni arbitrari |
+
+### Verificato a schermo (cattura della sola finestra, senza input simulato)
+
+- Dashboard con selezione, Pull All / Push All / Bulk ops… e "Clona i mancanti".
+- Anteprima del checkout coordinato su 46 repo: motivi corretti per ogni repo (modifiche locali, conflitto,
+  branch assente, cartella mancante, già attivo). Durante questa verifica è emerso un **bug**: l'anteprima aperta
+  prima della lettura dello stato restava "congelata" e contava i repo non letti come eseguiti. Corretto: lo stato
+  è letto a ogni frame e l'esecuzione è bloccata finché ci sono repo in lettura.
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| Regole dell'anteprima (`BulkDialog::plan`) | Rispecchiano quelle delle operazioni, che sono testate; l'anteprima è informativa e l'operazione ricontrolla lo stato reale. Candidata a test se le regole divergono |
+| Finestra "Aggiungi da URL", report con output dei comandi | UI |
+| Processi lanciati dai comandi personalizzati dopo l'annullamento | Su Windows `kill` termina `cmd`, non sempre i suoi figli: limite noto, documentato nel codice |
+
+### Da rivedere al prossimo audit (fine M5)
+
+- Merge, rebase, cherry-pick, revert con abort/continue; risoluzione conflitti.
+- Stash parziale, blame, file history; indice di ricerca cross-repo.
+
 ## Audit M3 — 2026-12-01
 
 Esito: **66 test** (17 nuovi), tutti verdi. M3 è la prima milestone che modifica i repository dell'utente: i

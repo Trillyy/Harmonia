@@ -562,7 +562,8 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or(text)
 }
 
-fn valid_branch_name(name: &str) -> bool {
+/// Nome di branch o tag accettabile per git (`git check-ref-format`, regole principali).
+pub(crate) fn valid_branch_name(name: &str) -> bool {
     let n = name.trim();
     !n.is_empty()
         && !n.starts_with('-')

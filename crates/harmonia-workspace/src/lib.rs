@@ -4,6 +4,8 @@
 //! Git duplicata, solo orchestrazione, concorrenza e report.
 
 pub mod bulk;
+pub mod command;
+pub mod coordinated;
 pub mod jobs;
 pub mod manifest;
 pub mod model;

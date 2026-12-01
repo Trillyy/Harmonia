@@ -387,11 +387,17 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 > file usano una sola chiamata.
 
 ### M4 — Operazioni di massa (2 settimane)
-- [ ] Branch coordinati (create/checkout/delete) con policy per repo dove il branch manca
-- [ ] Pull All, Push All, commit coordinato, tag coordinati
-- [ ] Clone in batch da manifest/lista URL
-- [ ] Comandi custom per repo con output aggregato
-- [ ] Anteprima + conferma per operazioni distruttive
+- [x] Branch coordinati (create/checkout/delete) con policy per repo dove il branch manca
+- [x] Pull All, Push All, commit coordinato, tag coordinati
+- [x] Clone in batch da manifest/lista URL
+- [x] Comandi custom per repo con output aggregato
+- [x] Anteprima + conferma per operazioni distruttive
+- [x] Selezione multipla di repo nella dashboard (Ctrl/Maiusc+clic)
+- [x] Audit dei test di fine milestone (§7) → `docs/test-audit.md`
+
+> Regole di sicurezza delle operazioni di massa: anteprima per repo (aggiornata dal vivo, esecuzione bloccata
+> finché lo stato non è letto); checkout e pull saltano di default i repo con modifiche locali; il push di massa
+> non è mai forzato; il branch corrente non si elimina mai; un clone fallito non lascia cartelle a metà.
 
 ### M5 — Funzioni avanzate (3 settimane)
 - [ ] Merge, rebase, cherry-pick, revert, con abort/continue

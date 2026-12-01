@@ -213,3 +213,66 @@ pub(crate) fn push(
     }
     run(&repo_dir(repo), &args, timeout, cancel, progress).map(|_| ())
 }
+
+pub(crate) fn create_tag(repo: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError> {
+    let dir = repo_dir(repo);
+    match message.map(str::trim).filter(|m| !m.is_empty()) {
+        // Annotato: il messaggio passa da un file come per i commit.
+        Some(msg) => {
+            let file = repo.git_dir.join("HARMONIA_TAG_MSG");
+            std::fs::write(&file, msg).map_err(|e| GitError::Command(e.to_string()))?;
+            let file_arg = file.to_string_lossy().into_owned();
+            let result = run_local(&dir, &["tag", "-a", name, "-F", file_arg.as_str()], None).map(|_| ());
+            let _ = std::fs::remove_file(&file);
+            result
+        }
+        None => run_local(&dir, &["tag", name], None).map(|_| ()),
+    }
+}
+
+pub(crate) fn push_tag(
+    repo: &RepoHandle,
+    remote: &str,
+    tag: &str,
+    timeout: Duration,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(), GitError> {
+    let refspec = format!("refs/tags/{tag}");
+    run(
+        &repo_dir(repo),
+        &["push", "--progress", remote, refspec.as_str()],
+        timeout,
+        cancel,
+        progress,
+    )
+    .map(|_| ())
+}
+
+/// `git clone` in `dest` (che non deve esistere o essere vuota). Una cartella lasciata a metà da un clone
+/// fallito o annullato viene rimossa.
+pub(crate) fn clone(
+    url: &str,
+    dest: &Path,
+    branch: Option<&str>,
+    timeout: Duration,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(), GitError> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| GitError::Command("destinazione non valida".into()))?;
+    std::fs::create_dir_all(parent).map_err(|e| GitError::Command(e.to_string()))?;
+    let existed = dest.exists();
+    let dest_arg = dest.to_string_lossy().into_owned();
+    let mut args = vec!["clone", "--progress"];
+    if let Some(b) = branch {
+        args.extend(["--branch", b]);
+    }
+    args.extend(["--", url, dest_arg.as_str()]);
+    let result = run(parent, &args, timeout, cancel, progress).map(|_| ());
+    if result.is_err() && !existed && dest.exists() {
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    result
+}

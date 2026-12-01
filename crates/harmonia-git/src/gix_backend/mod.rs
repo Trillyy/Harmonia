@@ -300,6 +300,57 @@ impl GitBackend for GixBackend {
         crate::write::delete_branch(handle, name, force)
     }
 
+    fn branch_names(&self, handle: &RepoHandle) -> Result<crate::BranchNames, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
+        let platform = repo.references().map_err(|e| err(&e))?;
+        let mut names = crate::BranchNames::default();
+        for r in platform.local_branches().map_err(|e| err(&e))?.flatten() {
+            names.local.push(r.name().shorten().to_string());
+        }
+        for r in platform.remote_branches().map_err(|e| err(&e))?.flatten() {
+            let short = r.name().shorten().to_string();
+            if !short.ends_with("/HEAD") {
+                names.remote.push(short);
+            }
+        }
+        for r in platform.tags().map_err(|e| err(&e))?.flatten() {
+            names.tags.push(r.name().shorten().to_string());
+        }
+        names.remotes = repo.remote_names().iter().map(ToString::to_string).collect();
+        names.local.sort();
+        names.remote.sort();
+        Ok(names)
+    }
+
+    fn create_tag(&self, handle: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError> {
+        crate::write::create_tag(handle, name, message)
+    }
+
+    fn push_tag(
+        &self,
+        handle: &RepoHandle,
+        remote: &str,
+        tag: &str,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError> {
+        crate::write::push_tag(handle, remote, tag, timeout, cancel, progress)
+    }
+
+    fn clone_repo(
+        &self,
+        url: &str,
+        dest: &Path,
+        branch: Option<&str>,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError> {
+        crate::write::clone(url, dest, branch, timeout, cancel, progress)
+    }
+
     fn pull(
         &self,
         handle: &RepoHandle,

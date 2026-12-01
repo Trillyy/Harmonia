@@ -160,7 +160,35 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Senza `force` git rifiuta di eliminare un branch non unito.
     fn delete_branch(&self, repo: &RepoHandle, name: &str, force: bool) -> Result<(), GitError>;
 
+    /// Nomi dei branch locali e remoti (`origin/x`), senza calcolare la divergenza: economico.
+    fn branch_names(&self, repo: &RepoHandle) -> Result<BranchNames, GitError>;
+
+    /// Crea un tag su HEAD: annotato se c'è un messaggio, leggero altrimenti.
+    fn create_tag(&self, repo: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError>;
+
     // --- Rete ---
+
+    /// Pubblica un tag sul remote indicato.
+    fn push_tag(
+        &self,
+        repo: &RepoHandle,
+        remote: &str,
+        tag: &str,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError>;
+
+    /// `git clone url dest` (eventualmente su `branch`). Non richiede un repository esistente.
+    fn clone_repo(
+        &self,
+        url: &str,
+        dest: &Path,
+        branch: Option<&str>,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError>;
 
     fn pull(
         &self,
@@ -198,6 +226,43 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         cancel: &Cancel,
         sink: &mut dyn FnMut(LogEvent),
     ) -> Result<LogOutcome, GitError>;
+}
+
+/// Branch di un repository, solo i nomi.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BranchNames {
+    pub local: Vec<String>,
+    /// Nomi completi dei branch remoti (`origin/main`), senza `HEAD`.
+    pub remote: Vec<String>,
+    /// Remote configurati.
+    pub remotes: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+impl BranchNames {
+    pub fn has_local(&self, name: &str) -> bool {
+        self.local.iter().any(|b| b == name)
+    }
+
+    /// Esiste un branch remoto con questo nome breve (es. `feature/x` → `origin/feature/x`).
+    pub fn has_remote(&self, name: &str) -> bool {
+        self.remote
+            .iter()
+            .any(|b| b.split_once('/').is_some_and(|(_, n)| n == name))
+    }
+
+    pub fn has_tag(&self, name: &str) -> bool {
+        self.tags.iter().any(|t| t == name)
+    }
+
+    /// Remote preferito: `origin` se esiste, altrimenti il primo.
+    pub fn preferred_remote(&self) -> Option<&str> {
+        self.remotes
+            .iter()
+            .find(|r| *r == "origin")
+            .or_else(|| self.remotes.first())
+            .map(String::as_str)
+    }
 }
 
 /// Eventi prodotti da [`GitBackend::log`], in quest'ordine: `Started`, poi zero o più `Batch`.
