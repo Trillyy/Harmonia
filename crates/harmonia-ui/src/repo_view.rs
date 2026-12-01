@@ -463,19 +463,24 @@ impl RepoView {
         let mut stash_action: Option<(usize, StashAction)> = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let files = &info.status.files;
-            let wc = CollapsingHeader::new(section_title("WORKING COPY", files.len(), theme))
-                .id_salt("wc")
-                .default_open(true)
-                .show(ui, |ui| {
-                    if files.is_empty() {
-                        ui.label(RichText::new("Nessuna modifica").color(muted).small());
-                    }
-                    let mut open_wc = false;
-                    for f in files {
-                        open_wc |= file_row(ui, f, theme);
-                    }
-                    open_wc
-                });
+            let wc = CollapsingHeader::new(section_title(
+                crate::icons::Icon::Changes,
+                "WORKING COPY",
+                files.len(),
+                theme,
+            ))
+            .id_salt("wc")
+            .default_open(true)
+            .show(ui, |ui| {
+                if files.is_empty() {
+                    ui.label(RichText::new("Nessuna modifica").color(muted).small());
+                }
+                let mut open_wc = false;
+                for f in files {
+                    open_wc |= file_row(ui, f, theme);
+                }
+                open_wc
+            });
             if wc.body_returned == Some(true) {
                 open.mode = Mode::WorkingCopy;
             }
@@ -485,7 +490,12 @@ impl RepoView {
             let mut dialog: Option<BranchDialog> = None;
             let mut checkout: Option<String> = None;
             ui.horizontal(|ui| {
-                ui.label(section_title("BRANCHES", refs.local.len(), theme));
+                ui.label(section_title(
+                    crate::icons::Icon::Branch,
+                    "BRANCHES",
+                    refs.local.len(),
+                    theme,
+                ));
                 if ui
                     .add_enabled(!busy, egui::Button::new("+").small())
                     .on_hover_text("Nuovo branch da HEAD")
@@ -591,40 +601,53 @@ impl RepoView {
                 open.branch_dialog = dialog;
             }
 
-            CollapsingHeader::new(section_title("REMOTES", refs.remotes.len(), theme))
-                .id_salt("remotes")
-                .default_open(refs.remote.len() <= 30)
-                .show(ui, |ui| {
-                    for remote in &refs.remotes {
-                        let branches: Vec<_> =
-                            refs.remote.iter().filter(|b| b.remote == remote.name).collect();
-                        let header = CollapsingHeader::new(
-                            RichText::new(&remote.name).color(theme.refs.remote_branch),
-                        )
-                        .id_salt(("remote", &remote.name))
-                        .default_open(branches.len() <= 30)
-                        .show(ui, |ui| {
-                            for b in branches {
-                                ui.label(RichText::new(&b.name).color(theme.ui.text));
-                            }
-                        });
-                        if let Some(url) = &remote.fetch_url {
-                            header.header_response.on_hover_text(url);
-                        }
+            CollapsingHeader::new(section_title(
+                crate::icons::Icon::Remote,
+                "REMOTES",
+                refs.remotes.len(),
+                theme,
+            ))
+            .id_salt("remotes")
+            .default_open(refs.remote.len() <= 30)
+            .show(ui, |ui| {
+                for remote in &refs.remotes {
+                    let branches: Vec<_> = refs.remote.iter().filter(|b| b.remote == remote.name).collect();
+                    let header =
+                        CollapsingHeader::new(RichText::new(&remote.name).color(theme.refs.remote_branch))
+                            .id_salt(("remote", &remote.name))
+                            .default_open(branches.len() <= 30)
+                            .show(ui, |ui| {
+                                for b in branches {
+                                    ui.label(RichText::new(&b.name).color(theme.ui.text));
+                                }
+                            });
+                    if let Some(url) = &remote.fetch_url {
+                        header.header_response.on_hover_text(url);
                     }
-                });
+                }
+            });
 
-            CollapsingHeader::new(section_title("TAGS", refs.tags.len(), theme))
-                .id_salt("tags")
-                .default_open(refs.tags.len() <= 30)
-                .show(ui, |ui| {
-                    for t in &refs.tags {
-                        ui.label(RichText::new(&t.name).color(theme.refs.tag));
-                    }
-                });
+            CollapsingHeader::new(section_title(
+                crate::icons::Icon::Tag,
+                "TAGS",
+                refs.tags.len(),
+                theme,
+            ))
+            .id_salt("tags")
+            .default_open(refs.tags.len() <= 30)
+            .show(ui, |ui| {
+                for t in &refs.tags {
+                    ui.label(RichText::new(&t.name).color(theme.refs.tag));
+                }
+            });
 
             ui.horizontal(|ui| {
-                ui.label(section_title("STASH", refs.stashes.len(), theme));
+                ui.label(section_title(
+                    crate::icons::Icon::Stash,
+                    "STASH",
+                    refs.stashes.len(),
+                    theme,
+                ));
                 let dirty = info.status.is_dirty();
                 if ui
                     .add_enabled(!busy && dirty, egui::Button::new("+").small())
@@ -842,8 +865,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
     }
 }
 
-fn section_title(name: &str, count: usize, theme: &Theme) -> RichText {
-    RichText::new(format!("{name}  {count}"))
+fn section_title(icon: crate::icons::Icon, name: &str, count: usize, theme: &Theme) -> RichText {
+    RichText::new(format!("{}  {count}", crate::icons::label(icon, name)))
         .small()
         .strong()
         .color(theme.ui.text_muted)
@@ -871,10 +894,16 @@ fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: boo
         });
     };
     if d.ahead > 0 {
-        put(format!("↑{}", count_text(d.ahead)), theme.status.ahead);
+        put(
+            format!("{}{}", crate::icons::Icon::Ahead.text(), count_text(d.ahead)),
+            theme.status.ahead,
+        );
     }
     if d.behind > 0 {
-        put(format!("↓{}", count_text(d.behind)), theme.status.behind);
+        put(
+            format!("{}{}", crate::icons::Icon::Behind.text(), count_text(d.behind)),
+            theme.status.behind,
+        );
     }
 }
 
@@ -1006,13 +1035,22 @@ impl OpenRepo {
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{} in corso", in_progress_label(op))).strong());
+                    ui.label(
+                        RichText::new(crate::icons::label(
+                            crate::icons::Icon::Merge,
+                            &format!("{} in corso", in_progress_label(op)),
+                        ))
+                        .strong(),
+                    );
                     if conflicts > 0 {
                         ui.label(
-                            RichText::new(crate::dashboard_view::plural(
-                                conflicts,
-                                "conflitto da risolvere",
-                                "conflitti da risolvere",
+                            RichText::new(crate::icons::label(
+                                crate::icons::Icon::Conflict,
+                                &crate::dashboard_view::plural(
+                                    conflicts,
+                                    "conflitto da risolvere",
+                                    "conflitti da risolvere",
+                                ),
                             ))
                             .color(theme.status.conflict),
                         );

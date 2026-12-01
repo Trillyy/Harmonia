@@ -34,6 +34,11 @@ impl Resolver<'_> {
             .collect()
     }
 
+    /// Colore di palette risolto (per l'editor), `None` se non definito o non valido.
+    pub fn palette_lookup(&self, name: &str) -> Option<Color32> {
+        self.palette_color(name, 0).ok()
+    }
+
     fn palette_color(&self, name: &str, depth: usize) -> Result<Color32, String> {
         if depth > MAX_PALETTE_DEPTH {
             return Err(format!(

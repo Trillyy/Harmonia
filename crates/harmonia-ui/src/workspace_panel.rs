@@ -24,6 +24,8 @@ pub enum PanelAction {
     Changed,
     /// Clonare questi repo (appena aggiunti al workspace).
     Clone(WorkspaceId, Vec<RepoEntry>),
+    /// Tema del workspace (`None` = tema globale).
+    SetTheme(WorkspaceId, Option<String>),
 }
 
 #[derive(Debug)]
@@ -171,6 +173,7 @@ impl WorkspacePanel {
         &mut self,
         ui: &mut egui::Ui,
         theme: &Theme,
+        themes: &[(String, String)],
         list: &mut WorkspaceList,
         active_ws: Option<&WorkspaceId>,
         active_repo: Option<&std::path::Path>,
@@ -178,9 +181,21 @@ impl WorkspacePanel {
         let muted = theme.ui.text_muted;
         let mut actions = Vec::new();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("WORKSPACES").color(muted).small().strong());
+            ui.label(
+                RichText::new(crate::icons::label(crate::icons::Icon::Workspace, "WORKSPACES"))
+                    .color(muted)
+                    .small()
+                    .strong(),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("+").on_hover_text("Nuovo workspace").clicked() {
+                if ui
+                    .small_button(match crate::icons::Icon::Add.text() {
+                        "" => "+",
+                        i => i,
+                    })
+                    .on_hover_text("Nuovo workspace")
+                    .clicked()
+                {
                     self.dialog = Some(Dialog::New {
                         name: String::new(),
                         folder: String::new(),
@@ -250,6 +265,22 @@ impl WorkspacePanel {
                             });
                             ui.close();
                         }
+                        ui.menu_button("Tema del workspace", |ui| {
+                            let mut chosen = None;
+                            if ui.radio(ws.theme.is_none(), "Tema globale").clicked() {
+                                chosen = Some(None);
+                            }
+                            ui.separator();
+                            for (id, name) in themes {
+                                if ui.radio(ws.theme.as_deref() == Some(id), name).clicked() {
+                                    chosen = Some(Some(id.clone()));
+                                }
+                            }
+                            if let Some(t) = chosen {
+                                actions.push(PanelAction::SetTheme(ws.id.clone(), t));
+                                ui.close();
+                            }
+                        });
                         ui.separator();
                         if ui.button("Elimina workspace…").clicked() {
                             self.dialog = Some(Dialog::Delete { ws: ws.id.clone() });

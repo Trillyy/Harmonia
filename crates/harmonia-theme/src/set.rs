@@ -94,6 +94,29 @@ impl ThemeSource {
         };
         Ok((source, diagnostics))
     }
+
+    pub(crate) fn table(&self) -> &Table {
+        &self.table
+    }
+
+    pub fn is_builtin(&self) -> bool {
+        self.origin == Origin::Builtin
+    }
+}
+
+/// Valore di un token come scritto nei file (prima della risoluzione) e tema che lo definisce.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawToken {
+    pub text: String,
+    pub defined_in: String,
+}
+
+/// Colore della palette visto da un tema.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaletteEntry {
+    pub name: String,
+    pub raw: RawToken,
+    pub color: Option<egui::Color32>,
 }
 
 /// Tutti i temi disponibili, indicizzati per id.
@@ -185,6 +208,76 @@ impl ThemeSet {
     /// Temi disponibili, ordinati per id.
     pub fn iter(&self) -> impl Iterator<Item = &ThemeSource> {
         self.sources.values()
+    }
+
+    /// Copia del set con `source` aggiunto o sostituito (anteprima dell'editor, senza toccare il disco).
+    pub fn with_source(&self, source: ThemeSource) -> Self {
+        let mut set = self.clone();
+        set.sources.insert(source.id.clone(), source);
+        set
+    }
+
+    /// Catena completa usata nella risoluzione: `extends` più il tema base del `kind`.
+    fn full_chain(&self, id: &str) -> Vec<&ThemeSource> {
+        let (mut chain, _) = self.chain(id);
+        let kind = chain.iter().find_map(|s| s.kind).unwrap_or(ThemeKind::Dark);
+        if let Some(base) = self.sources.get(kind.base_id())
+            && !chain.iter().any(|s| s.id == base.id)
+        {
+            chain.push(base);
+        }
+        chain
+    }
+
+    /// Valore grezzo di `[section].key` per il tema `id`, cercato lungo la catena di ereditarietà.
+    pub fn raw(&self, id: &str, section: &str, key: &str) -> Option<RawToken> {
+        self.full_chain(id).into_iter().find_map(|s| {
+            let value = s.table.get(section)?.get(key)?;
+            let text = match value {
+                toml::Value::String(t) => t.clone(),
+                toml::Value::Array(items) => items
+                    .iter()
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                other => other.to_string(),
+            };
+            Some(RawToken {
+                text,
+                defined_in: s.id.clone(),
+            })
+        })
+    }
+
+    /// Palette effettiva del tema `id` (nomi da tutta la catena), con i colori risolti.
+    pub fn palette(&self, id: &str) -> Vec<PaletteEntry> {
+        let chain = self.full_chain(id);
+        let mut names: Vec<&str> = Vec::new();
+        for s in chain.iter().rev() {
+            if let Some(p) = s.table.get("palette").and_then(|p| p.as_table()) {
+                for k in p.keys() {
+                    if !names.contains(&k.as_str()) {
+                        names.push(k);
+                    }
+                }
+            }
+        }
+        let r = Resolver {
+            theme_id: id,
+            layers: chain.iter().map(|s| &s.table).collect(),
+            diagnostics: Vec::new(),
+        };
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let raw = self.raw(id, "palette", name)?;
+                Some(PaletteEntry {
+                    name: name.to_owned(),
+                    color: r.palette_lookup(name),
+                    raw,
+                })
+            })
+            .collect()
     }
 
     /// Problemi emersi durante il caricamento dei file.

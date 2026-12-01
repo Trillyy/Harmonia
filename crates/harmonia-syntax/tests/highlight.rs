@@ -48,3 +48,19 @@ fn unknown_or_huge_files_are_not_highlighted() {
 fn unknown_syntax_theme_falls_back() {
     assert!(highlight("fn main() {}\n", "a.rs", "tema-inesistente").is_some());
 }
+
+/// Ogni tema integrato deve indicare un tema di sintassi esistente: un nome sbagliato ricadrebbe in silenzio sul
+/// tema di riserva.
+#[test]
+fn builtin_themes_use_existing_syntax_themes() {
+    let names = harmonia_syntax::theme_names();
+    let set = harmonia_theme::ThemeSet::builtin();
+    for id in harmonia_theme::builtin_ids() {
+        let (theme, _) = set.resolve(id, harmonia_theme::ThemeKind::Dark);
+        assert!(
+            names.contains(&theme.diff.syntax_theme),
+            "{id}: tema di sintassi «{}» inesistente",
+            theme.diff.syntax_theme
+        );
+    }
+}

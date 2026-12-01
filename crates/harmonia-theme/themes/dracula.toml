@@ -1,0 +1,47 @@
+# Dracula (https://draculatheme.com). Eredita i token da Harmonia Dark e ne cambia la palette.
+[meta]
+name    = "Dracula"
+author  = "Harmonia (palette: Dracula Theme)"
+kind    = "dark"
+extends = "harmonia-dark"
+
+[palette]
+bg0    = "#282a36"
+bg1    = "#21222c"
+bg2    = "#343746"
+bg3    = "#424450"
+bg4    = "#4d5066"
+fg0    = "#f8f8f2"
+fg1    = "#a0a7c8"
+fg2    = "#ffffff"
+accent = "#bd93f9"
+red    = "#ff5555"
+green  = "#50fa7b"
+yellow = "#f1fa8c"
+blue   = "#8be9fd"
+purple = "#bd93f9"
+cyan   = "#8be9fd"
+orange = "#ffb86c"
+
+[ui]
+extreme_bg   = "#191a21"
+accent_text  = "#282a36"
+selection_bg = "#44475a"
+border       = "#191a21"
+
+[status]
+ahead  = "$cyan"
+behind = "#ff79c6"
+
+[refs]
+remote_branch = "#ff79c6"
+
+[diff]
+added_bg     = "#50fa7b1c"
+removed_bg   = "#ff55551f"
+added_word   = "#50fa7b45"
+removed_word = "#ff555550"
+syntax_theme = "Dracula"
+
+[graph]
+lanes = ["$purple", "#ff79c6", "$green", "$yellow", "$cyan", "$orange", "$red"]

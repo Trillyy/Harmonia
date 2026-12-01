@@ -52,7 +52,8 @@ fn assets() -> &'static Assets {
         let started = std::time::Instant::now();
         let assets = Assets {
             syntaxes: two_face::syntax::extra_newlines(),
-            themes: ThemeSet::load_defaults(),
+            // Temi di syntect più quelli di bat (Nord, Dracula, Gruvbox, GitHub...), usati dai temi integrati.
+            themes: ThemeSet::from(two_face::theme::extra()),
         };
         tracing::info!(elapsed = ?started.elapsed(), "definizioni di sintassi caricate");
         assets

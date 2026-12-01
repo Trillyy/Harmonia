@@ -2464,6 +2464,7 @@ name = "harmonia-syntax"
 version = "0.1.0"
 dependencies = [
  "egui",
+ "harmonia-theme",
  "syntect",
  "tracing",
  "two-face",

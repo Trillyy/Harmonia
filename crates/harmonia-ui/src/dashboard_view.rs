@@ -437,9 +437,21 @@ impl DashboardView {
             ui.label(RichText::new(self.summary()).color(muted).small());
         });
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, DashTab::Repos, "Repo");
-            ui.selectable_value(&mut self.tab, DashTab::Search, "Ricerca");
-            ui.selectable_value(&mut self.tab, DashTab::Timeline, "Timeline");
+            ui.selectable_value(
+                &mut self.tab,
+                DashTab::Repos,
+                crate::icons::label(crate::icons::Icon::List, "Repo"),
+            );
+            ui.selectable_value(
+                &mut self.tab,
+                DashTab::Search,
+                crate::icons::label(crate::icons::Icon::Search, "Ricerca"),
+            );
+            ui.selectable_value(
+                &mut self.tab,
+                DashTab::Timeline,
+                crate::icons::label(crate::icons::Icon::Timeline, "Timeline"),
+            );
         });
         ui.add_space(4.0);
         match self.tab {
@@ -653,10 +665,16 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
             }
             Some(d) => {
                 if d.ahead > 0 {
-                    ui.label(mono(format!("↑{}", count(d.ahead)), theme.status.ahead));
+                    ui.label(mono(
+                        format!("{}{}", crate::icons::Icon::Ahead.text(), count(d.ahead)),
+                        theme.status.ahead,
+                    ));
                 }
                 if d.behind > 0 {
-                    ui.label(mono(format!("↓{}", count(d.behind)), theme.status.behind));
+                    ui.label(mono(
+                        format!("{}{}", crate::icons::Icon::Behind.text(), count(d.behind)),
+                        theme.status.behind,
+                    ));
                 }
             }
         },

@@ -1,0 +1,37 @@
+# Solarized Dark (https://ethanschoonover.com/solarized). Eredita i token da Harmonia Dark.
+[meta]
+name    = "Solarized Dark"
+author  = "Harmonia (palette: Ethan Schoonover)"
+kind    = "dark"
+extends = "harmonia-dark"
+
+[palette]
+bg0    = "#002b36"
+bg1    = "#073642"
+bg2    = "#0b3f4d"
+bg3    = "#124b5a"
+bg4    = "#1a5868"
+fg0    = "#a3b0b0"
+fg1    = "#839496"
+fg2    = "#eee8d5"
+accent = "#268bd2"
+red    = "#ec5f5b"
+green  = "#99b11a"
+yellow = "#c79a1a"
+blue   = "#3a9de0"
+purple = "#8f93e0"
+cyan   = "#2aa198"
+orange = "#e06a34"
+
+[ui]
+extreme_bg   = "#00212b"
+accent_text  = "#00161c"
+selection_bg = "#268bd240"
+border       = "#073642"
+
+[diff]
+added_bg     = "#85990022"
+removed_bg   = "#dc322f22"
+added_word   = "#85990055"
+removed_word = "#dc322f55"
+syntax_theme = "Solarized (dark)"

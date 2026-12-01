@@ -1,0 +1,37 @@
+# Alto contrasto, scuro: testo bianco su nero, colori saturi, bordi visibili (WCAG AAA per il testo).
+[meta]
+name    = "High Contrast Dark"
+author  = "Harmonia"
+kind    = "dark"
+extends = "harmonia-dark"
+
+[palette]
+bg0    = "#000000"
+bg1    = "#0a0a0a"
+bg2    = "#1a1a1a"
+bg3    = "#2a2a2a"
+bg4    = "#3d3d3d"
+fg0    = "#ffffff"
+fg1    = "#d0d0d0"
+fg2    = "#ffffff"
+accent = "#4dc3ff"
+red    = "#ff6b6b"
+green  = "#5cff5c"
+yellow = "#ffe14d"
+blue   = "#6cb6ff"
+purple = "#e08cff"
+cyan   = "#4dffff"
+orange = "#ffa64d"
+
+[ui]
+extreme_bg   = "#000000"
+accent_text  = "#000000"
+selection_bg = "#4dc3ff60"
+border       = "#8a8a8a"
+
+[diff]
+added_bg     = "#5cff5c30"
+removed_bg   = "#ff6b6b30"
+added_word   = "#5cff5c70"
+removed_word = "#ff6b6b70"
+syntax_theme = "Monokai Extended"

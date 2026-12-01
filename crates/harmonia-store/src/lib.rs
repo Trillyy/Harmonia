@@ -61,6 +61,11 @@ impl AppDirs {
         self.config.join("themes")
     }
 
+    /// Cartella dei font utente (`*.ttf`, `*.otf`): il nome del file senza estensione è il nome del font.
+    pub fn fonts(&self) -> PathBuf {
+        self.config.join("fonts")
+    }
+
     pub fn workspaces_file(&self) -> PathBuf {
         self.config.join("workspaces.toml")
     }
@@ -71,7 +76,13 @@ impl AppDirs {
 
     /// Crea le directory se mancano.
     pub fn ensure(&self) -> Result<(), StoreError> {
-        for dir in [&self.config, &self.themes(), &self.logs, &self.cache] {
+        for dir in [
+            &self.config,
+            &self.themes(),
+            &self.fonts(),
+            &self.logs,
+            &self.cache,
+        ] {
             std::fs::create_dir_all(dir).map_err(io_err(dir))?;
         }
         Ok(())
@@ -97,6 +108,26 @@ pub struct AppearanceSettings {
     pub light_theme: String,
     /// Tema usato in modalità scura.
     pub dark_theme: String,
+    /// Font dell'interfaccia (nome di un file nella cartella `fonts/`). `None` = quello del tema.
+    pub ui_font: Option<String>,
+    /// Font a spaziatura fissa (codice, diff, SHA). `None` = quello del tema.
+    pub mono_font: Option<String>,
+    /// Densità (`compact`, `normal`, `comfortable`). `None` = quella del tema.
+    pub density: Option<String>,
+    pub icons: IconSet,
+}
+
+/// Set di icone dell'interfaccia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IconSet {
+    /// Phosphor, tratto sottile.
+    #[default]
+    Phosphor,
+    /// Phosphor, icone piene.
+    PhosphorFill,
+    /// Nessun font di icone: solo testo e frecce Unicode.
+    Symbols,
 }
 
 impl Default for AppearanceSettings {
@@ -105,6 +136,10 @@ impl Default for AppearanceSettings {
             mode: ThemeMode::System,
             light_theme: "harmonia-light".into(),
             dark_theme: "harmonia-dark".into(),
+            ui_font: None,
+            mono_font: None,
+            density: None,
+            icons: IconSet::default(),
         }
     }
 }

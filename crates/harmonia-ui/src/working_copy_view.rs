@@ -550,11 +550,20 @@ impl WorkingCopyView {
                 action = Some(RowAction::Select { staged });
             }
             response.context_menu(|ui| {
-                if ui.button("History del file").clicked() {
+                if ui
+                    .button(crate::icons::label(
+                        crate::icons::Icon::History,
+                        "History del file",
+                    ))
+                    .clicked()
+                {
                     action = Some(RowAction::History);
                     ui.close();
                 }
-                if ui.button("Blame").clicked() {
+                if ui
+                    .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
+                    .clicked()
+                {
                     action = Some(RowAction::Blame);
                     ui.close();
                 }

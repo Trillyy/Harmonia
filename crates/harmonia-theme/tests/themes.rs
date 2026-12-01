@@ -4,7 +4,7 @@
 #![allow(clippy::disallowed_methods)] // i test confrontano con colori letterali.
 
 use egui::Color32;
-use harmonia_theme::{Level, ThemeKind, ThemeSet, contrast_ratio, parse_hex};
+use harmonia_theme::{Level, ThemeKind, ThemeSet, builtin_ids, parse_hex};
 
 /// Crea una cartella temi temporanea con i file indicati (`id`, contenuto).
 fn user_set(files: &[(&str, &str)]) -> (tempfile::TempDir, ThemeSet) {
@@ -14,6 +14,24 @@ fn user_set(files: &[(&str, &str)]) -> (tempfile::TempDir, ThemeSet) {
     }
     let set = ThemeSet::with_user_dir(dir.path());
     (dir, set)
+}
+
+/// Tutti i temi integrati con il tipo atteso (dal nome).
+fn builtin() -> Vec<(&'static str, ThemeKind)> {
+    let all: Vec<_> = builtin_ids()
+        .map(|id| {
+            (
+                id,
+                if id.contains("light") {
+                    ThemeKind::Light
+                } else {
+                    ThemeKind::Dark
+                },
+            )
+        })
+        .collect();
+    assert!(all.len() >= 10, "temi integrati: {all:?}");
+    all
 }
 
 fn hex(s: &str) -> Color32 {
@@ -37,10 +55,7 @@ fn parse_hex_formats() {
 fn builtin_themes_are_complete_and_clean() {
     let set = ThemeSet::builtin();
     assert!(set.load_diagnostics().is_empty(), "{:?}", set.load_diagnostics());
-    for (id, kind) in [
-        ("harmonia-dark", ThemeKind::Dark),
-        ("harmonia-light", ThemeKind::Light),
-    ] {
+    for (id, kind) in builtin() {
         let (theme, diags) = set.resolve(id, kind);
         assert!(diags.is_empty(), "{id}: {diags:?}");
         assert_eq!(theme.kind, kind);
@@ -56,37 +71,12 @@ fn builtin_themes_are_complete_and_clean() {
 fn builtin_themes_have_sufficient_contrast() {
     let set = ThemeSet::builtin();
     let mut failures = Vec::new();
-    for (id, kind) in [
-        ("harmonia-dark", ThemeKind::Dark),
-        ("harmonia-light", ThemeKind::Light),
-    ] {
+    for (id, kind) in builtin() {
         let (t, _) = set.resolve(id, kind);
-        let mut check = |what: &str, fg: Color32, bg: Color32, min: f32| {
-            let ratio = contrast_ratio(fg, bg);
-            if ratio < min {
-                failures.push(format!("{id}: {what} {ratio:.2} < {min}"));
+        for c in harmonia_theme::edit::contrast_report(&t) {
+            if !c.passes() {
+                failures.push(format!("{id}: {} {:.2} < {}", c.what, c.ratio, c.min));
             }
-        };
-        for (bg_name, bg) in [("window_bg", t.ui.window_bg), ("panel_bg", t.ui.panel_bg)] {
-            check(&format!("text/{bg_name}"), t.ui.text, bg, 4.5);
-            check(&format!("text_muted/{bg_name}"), t.ui.text_muted, bg, 3.0);
-            for (name, c) in [
-                ("status.ok", t.status.ok),
-                ("status.dirty", t.status.dirty),
-                ("status.ahead", t.status.ahead),
-                ("status.behind", t.status.behind),
-                ("status.conflict", t.status.conflict),
-                ("refs.head", t.refs.head),
-                ("refs.local_branch", t.refs.local_branch),
-                ("refs.remote_branch", t.refs.remote_branch),
-                ("refs.tag", t.refs.tag),
-            ] {
-                check(&format!("{name}/{bg_name}"), c, bg, 3.0);
-            }
-        }
-        check("text/surface_bg", t.ui.text, t.ui.surface_bg, 4.5);
-        for (i, &lane) in t.graph.lanes.iter().enumerate() {
-            check(&format!("graph.lanes[{i}]/window_bg"), lane, t.ui.window_bg, 3.0);
         }
     }
     assert!(
@@ -223,4 +213,91 @@ fn loading_problems_are_reported_not_fatal() {
     assert!(msgs.contains(&("syntax-error", Level::Error)), "{msgs:?}");
     let typo_warnings = msgs.iter().filter(|m| **m == ("typos", Level::Warning)).count();
     assert_eq!(typo_warnings, 3, "kind, sezione e chiave sconosciute: {msgs:?}");
+}
+
+#[test]
+fn draft_duplicate_edit_save_and_import() {
+    use harmonia_theme::edit::{ThemeDraft, token_color};
+
+    let dir = tempfile::tempdir().unwrap();
+    let set = ThemeSet::with_user_dir(dir.path());
+    let (nord, _) = set.resolve("nord", ThemeKind::Dark);
+
+    // Duplicato: identico all'originale, id ricavato dal nome e mai in conflitto.
+    let mut draft = ThemeDraft::duplicate(&set, "nord", "Nord (mio)");
+    assert_eq!(draft.id, "nord-mio");
+    let preview = |d: &ThemeDraft| {
+        let (source, diags) = d.source(dir.path()).unwrap();
+        assert!(diags.is_empty(), "{diags:?}");
+        set.with_source(source).resolve(&d.id, ThemeKind::Light).0
+    };
+    let t = preview(&draft);
+    assert_eq!(
+        (t.kind, &t.ui, &t.graph),
+        (ThemeKind::Dark, &nord.ui, &nord.graph)
+    );
+
+    // Un colore di palette cambia tutti i token che lo usano, anche quelli ereditati.
+    draft.set("palette", "accent", "#ff0000");
+    draft.set("status", "ok", "#00ff00");
+    let t = preview(&draft);
+    assert_eq!(t.ui.accent, hex("#ff0000"));
+    assert_eq!(t.refs.head, hex("#ff0000"), "refs.head = $accent ereditato");
+    assert_eq!(token_color(&t, "status", "ok"), Some(hex("#00ff00")));
+    assert_eq!(draft.raw("status", "ok").as_deref(), Some("#00ff00"));
+    let lanes = vec!["$red".to_owned(), "#123456".to_owned()];
+    draft.set_list("graph", "lanes", &lanes);
+    assert_eq!(preview(&draft).graph.lanes[1], hex("#123456"));
+
+    // Azzerare torna al valore ereditato; la sezione vuota sparisce dal file.
+    draft.unset("status", "ok");
+    assert_eq!(preview(&draft).status.ok, nord.status.ok);
+    assert!(!draft.to_toml().contains("[status]"), "{}", draft.to_toml());
+
+    // Salvataggio e ricarica dalla cartella dei temi: stesso risultato dell'anteprima.
+    let expected = preview(&draft);
+    draft.save(dir.path()).unwrap();
+    let reloaded = ThemeSet::with_user_dir(dir.path());
+    assert!(
+        reloaded.load_diagnostics().is_empty(),
+        "{:?}",
+        reloaded.load_diagnostics()
+    );
+    let (t, diags) = reloaded.resolve("nord-mio", ThemeKind::Light);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(t, expected);
+    let raw = reloaded.raw("nord-mio", "ui", "accent").unwrap();
+    assert_eq!(
+        (raw.text.as_str(), raw.defined_in.as_str()),
+        ("$accent", "harmonia-dark")
+    );
+    let accent = reloaded
+        .palette("nord-mio")
+        .into_iter()
+        .find(|p| p.name == "accent")
+        .unwrap();
+    assert_eq!(
+        (accent.raw.defined_in.as_str(), accent.color),
+        ("nord-mio", Some(hex("#ff0000")))
+    );
+
+    // Importazione: id nuovo se il nome è già usato; TOML non valido o senza nome rifiutato.
+    let imported = ThemeDraft::import(&reloaded, &draft.to_toml()).unwrap();
+    assert_eq!(imported.id, "nord-mio-2");
+    assert!(
+        ThemeDraft::import(
+            &reloaded,
+            "[meta
+name = 1"
+        )
+        .is_err()
+    );
+    assert!(
+        ThemeDraft::import(
+            &reloaded,
+            "[ui]
+text = \"#fff\""
+        )
+        .is_err()
+    );
 }

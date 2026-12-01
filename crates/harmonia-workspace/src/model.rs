@@ -79,6 +79,9 @@ impl RepoEntry {
 pub struct Workspace {
     pub id: WorkspaceId,
     pub name: String,
+    /// Tema usato quando il workspace è attivo (sostituisce quello globale). `None` = tema globale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     #[serde(default, rename = "repo")]
     pub repos: Vec<RepoEntry>,
 }
@@ -88,6 +91,7 @@ impl Workspace {
         Self {
             id: WorkspaceId::generate(),
             name: name.into(),
+            theme: None,
             repos: Vec::new(),
         }
     }

@@ -9,11 +9,14 @@ mod bulk_view;
 mod dashboard_view;
 mod detail_view;
 mod file_view;
+mod fonts;
 mod history_view;
+mod icons;
 mod repo_view;
 mod repo_watch;
 mod search_view;
 mod task;
+mod theme_editor;
 mod theme_preview;
 mod working_copy_view;
 mod workspace_panel;
@@ -26,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Frame, Margin, RichText};
 use harmonia_git::{GitBackend, GixBackend};
-use harmonia_store::{AppDirs, Settings, ThemeMode};
+use harmonia_store::{AppDirs, IconSet, Settings, ThemeMode};
 use harmonia_theme::{Diagnostic, Level, ThemeKind, ThemeSet};
 use harmonia_watch::DirWatcher;
 use harmonia_workspace::model::same_path;
@@ -74,6 +77,14 @@ pub struct HarmoniaApp {
     /// Impostato dal watcher della cartella temi; letto in `logic`.
     themes_changed: Arc<AtomicBool>,
     _themes_watcher: Option<DirWatcher>,
+    theme_editor: Option<theme_editor::ThemeEditor>,
+    /// Font installati in egui: si ricostruiscono solo quando cambia la scelta.
+    fonts_applied: Option<fonts::FontChoice>,
+    font_problems: Vec<String>,
+    /// Font della cartella `fonts/`, letti all'apertura del menu Aspetto.
+    font_list: Option<Vec<String>>,
+    /// (id, nome) dei temi, per il menu "Tema del workspace".
+    theme_names: Vec<(String, String)>,
     launch: LaunchOptions,
     frames: u64,
     backend: Arc<dyn GitBackend>,
@@ -150,6 +161,11 @@ impl HarmoniaApp {
             themes,
             themes_changed,
             _themes_watcher: watcher,
+            theme_editor: None,
+            fonts_applied: None,
+            font_problems: Vec::new(),
+            font_list: None,
+            theme_names: Vec::new(),
             repo_input: launch
                 .repo
                 .as_ref()
@@ -170,8 +186,9 @@ impl HarmoniaApp {
             launch,
             frames: 0,
         };
-        app.apply_theme(&cc.egui_ctx);
         let mut app = app;
+        app.theme_names = theme_names(&app.themes);
+        app.apply_theme(&cc.egui_ctx);
         if let Some(path) = app.launch.repo.clone() {
             app.open_repo(&path, &cc.egui_ctx);
         } else if let Some(last) = app.settings.last_workspace.clone().map(WorkspaceId)
@@ -191,6 +208,14 @@ impl HarmoniaApp {
                 if let Some(d) = &mut app.bulk_dialog {
                     d.set_name(name);
                 }
+            }
+        }
+        if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
+            && let Some(rest) = view.strip_prefix("theme-editor")
+        {
+            app.open_theme_editor(&cc.egui_ctx);
+            if let (Some(e), Some(tab)) = (&mut app.theme_editor, rest.strip_prefix(':')) {
+                e.open_tab(tab);
             }
         }
         app
@@ -217,8 +242,12 @@ impl HarmoniaApp {
                 ctx,
             ));
         }
+        let changed = self.active_ws.as_ref() != Some(id);
         self.active_ws = Some(id.clone());
         self.center = Center::Dashboard;
+        if changed {
+            self.apply_theme(ctx); // il workspace può avere un tema suo
+        }
         if self.settings.last_workspace.as_deref() != Some(id.0.as_str()) {
             self.settings.last_workspace = Some(id.0.clone());
             self.save_settings();
@@ -236,8 +265,12 @@ impl HarmoniaApp {
             match action {
                 PanelAction::Select(id) => self.select_workspace(&id, ctx),
                 PanelAction::OpenRepo(id, entry) => {
+                    let changed = self.active_ws.as_ref() != Some(&id);
                     self.active_ws = Some(id);
                     self.open_repo(&entry.path, ctx);
+                    if changed {
+                        self.apply_theme(ctx);
+                    }
                 }
                 PanelAction::Clone(_, entries) => {
                     if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
@@ -253,6 +286,13 @@ impl HarmoniaApp {
                             ctx,
                         ));
                     }
+                }
+                PanelAction::SetTheme(id, theme) => {
+                    if let Some(ws) = self.workspaces.get_mut(&id) {
+                        ws.theme = theme;
+                    }
+                    self.save_workspaces();
+                    self.apply_theme(ctx);
                 }
                 PanelAction::Changed => {
                     self.save_workspaces();
@@ -432,17 +472,86 @@ impl HarmoniaApp {
         }
     }
 
-    fn apply_theme(&self, ctx: &egui::Context) {
-        let a = &self.settings.appearance;
-        let (light, mut diags) = self.themes.resolve(&a.light_theme, ThemeKind::Light);
-        let (dark, dark_diags) = self.themes.resolve(&a.dark_theme, ThemeKind::Dark);
-        diags.extend(dark_diags);
-        log_diagnostics(&diags);
-        let preference = match a.mode {
-            ThemeMode::System => egui::ThemePreference::System,
-            ThemeMode::Light => egui::ThemePreference::Light,
-            ThemeMode::Dark => egui::ThemePreference::Dark,
+    /// Installa i temi. Priorità: anteprima dell'editor, tema del workspace attivo, temi globali. Poi applica le
+    /// preferenze personali (densità, font, icone).
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        let a = self.settings.appearance.clone();
+        let fixed = |t: Arc<harmonia_theme::Theme>| {
+            let preference = match t.kind {
+                ThemeKind::Light => egui::ThemePreference::Light,
+                ThemeKind::Dark => egui::ThemePreference::Dark,
+            };
+            (Arc::clone(&t), t, preference)
         };
+        let ws_theme = self
+            .active_ws
+            .as_ref()
+            .and_then(|id| self.workspaces.get(id))
+            .and_then(|w| w.theme.clone());
+        let preview = self
+            .theme_editor
+            .as_ref()
+            .and_then(theme_editor::ThemeEditor::preview);
+        let previewing = preview.is_some();
+        let (mut light, mut dark, preference) = if let Some(t) = preview {
+            fixed(t)
+        } else if let Some(id) = ws_theme {
+            let (t, diags) = self.themes.resolve(&id, ThemeKind::Dark);
+            log_diagnostics(&diags);
+            fixed(t)
+        } else {
+            let (light, mut diags) = self.themes.resolve(&a.light_theme, ThemeKind::Light);
+            let (dark, dark_diags) = self.themes.resolve(&a.dark_theme, ThemeKind::Dark);
+            diags.extend(dark_diags);
+            log_diagnostics(&diags);
+            let preference = match a.mode {
+                ThemeMode::System => egui::ThemePreference::System,
+                ThemeMode::Light => egui::ThemePreference::Light,
+                ThemeMode::Dark => egui::ThemePreference::Dark,
+            };
+            (light, dark, preference)
+        };
+        // Densità personale (non durante l'anteprima: l'editor deve mostrare quella del tema).
+        if !previewing && let Some(d) = a.density.as_deref().and_then(harmonia_theme::Density::parse) {
+            for t in [&mut light, &mut dark] {
+                if t.typography.density != d {
+                    Arc::make_mut(t).typography.density = d;
+                }
+            }
+        }
+        // Font: impostazione personale, altrimenti quello indicato dal tema in uso.
+        let shown = match preference {
+            egui::ThemePreference::Light => &light,
+            egui::ThemePreference::Dark => &dark,
+            egui::ThemePreference::System => match ctx.theme() {
+                egui::Theme::Light => &light,
+                egui::Theme::Dark => &dark,
+            },
+        };
+        let from_theme = |f: &str| (f != "default").then(|| f.to_owned());
+        let choice = fonts::FontChoice {
+            ui: a
+                .ui_font
+                .clone()
+                .or_else(|| from_theme(&shown.typography.ui_font)),
+            mono: a
+                .mono_font
+                .clone()
+                .or_else(|| from_theme(&shown.typography.mono_font)),
+            icons: a.icons,
+        };
+        if self.fonts_applied.as_ref() != Some(&choice) {
+            let started = Instant::now();
+            let (defs, problems) = fonts::build(&self.dirs.fonts(), &choice);
+            for p in &problems {
+                tracing::warn!("{p}");
+            }
+            ctx.set_fonts(defs);
+            icons::set(choice.icons);
+            tracing::info!(elapsed = ?started.elapsed(), ?choice, "font installati");
+            self.font_problems = problems;
+            self.fonts_applied = Some(choice);
+        }
         harmonia_theme::install(ctx, light, dark, preference);
     }
 
@@ -450,6 +559,7 @@ impl HarmoniaApp {
         let started = Instant::now();
         self.themes = ThemeSet::with_user_dir(&self.dirs.themes());
         log_diagnostics(self.themes.load_diagnostics());
+        self.theme_names = theme_names(&self.themes);
         self.apply_theme(ctx);
         tracing::info!(elapsed = ?started.elapsed(), "temi ricaricati");
     }
@@ -475,7 +585,10 @@ impl HarmoniaApp {
                 "Scarica le novità da tutti i remote"
             };
             if ui
-                .add_enabled(targets.is_some() && !busy, egui::Button::new(fetch_label))
+                .add_enabled(
+                    targets.is_some() && !busy,
+                    egui::Button::new(icons::label(icons::Icon::Fetch, fetch_label)),
+                )
                 .on_hover_text(hover)
                 .clicked()
                 && let Some((label, repos)) = targets
@@ -487,22 +600,40 @@ impl HarmoniaApp {
             let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
             let in_repo = self.center == Center::Repo && self.repo.is_some();
             if in_dashboard {
-                if ui.add_enabled(!busy, egui::Button::new("Pull All")).clicked() {
+                if ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new(icons::label(icons::Icon::Pull, "Pull All")),
+                    )
+                    .clicked()
+                {
                     self.open_bulk(bulk_dialog::BulkKind::PullAll);
                 }
-                if ui.add_enabled(!busy, egui::Button::new("Push All")).clicked() {
+                if ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new(icons::label(icons::Icon::Push, "Push All")),
+                    )
+                    .clicked()
+                {
                     self.open_bulk(bulk_dialog::BulkKind::PushAll);
                 }
             } else {
                 if ui
-                    .add_enabled(in_repo && !busy, egui::Button::new("Pull"))
+                    .add_enabled(
+                        in_repo && !busy,
+                        egui::Button::new(icons::label(icons::Icon::Pull, "Pull")),
+                    )
                     .on_hover_text("Integra le novità del remote")
                     .clicked()
                 {
                     self.net_dialog = Some(NetDialog::Pull(harmonia_core::repo::PullMode::default()));
                 }
                 if ui
-                    .add_enabled(in_repo && !busy, egui::Button::new("Push"))
+                    .add_enabled(
+                        in_repo && !busy,
+                        egui::Button::new(icons::label(icons::Icon::Push, "Push")),
+                    )
                     .on_hover_text("Pubblica il branch corrente")
                     .clicked()
                 {
@@ -516,7 +647,10 @@ impl HarmoniaApp {
             }
             let can_stash = in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash);
             if ui
-                .add_enabled(can_stash, egui::Button::new("Stash"))
+                .add_enabled(
+                    can_stash,
+                    egui::Button::new(icons::label(icons::Icon::Stash, "Stash")),
+                )
                 .on_hover_text("Metti da parte le modifiche (anche solo alcuni file)")
                 .clicked()
                 && let Some(repo) = &mut self.repo
@@ -525,7 +659,7 @@ impl HarmoniaApp {
             }
             ui.separator();
             ui.add_enabled_ui(in_dashboard && !busy, |ui| {
-                ui.menu_button("Bulk ops…", |ui| {
+                ui.menu_button(icons::label(icons::Icon::Bulk, "Bulk ops…"), |ui| {
                     for kind in bulk_dialog::BulkKind::MENU {
                         if ui.button(kind.title()).clicked() {
                             self.open_bulk(kind);
@@ -541,13 +675,18 @@ impl HarmoniaApp {
                     .desired_width(320.0),
             );
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Apri").clicked() || enter) && !self.repo_input.trim().is_empty() {
+            if (ui.button(icons::label(icons::Icon::Open, "Apri")).clicked() || enter)
+                && !self.repo_input.trim().is_empty()
+            {
                 let path = PathBuf::from(self.repo_input.trim());
                 self.open_repo(&path, ui.ctx());
             }
             let can_refresh = self.center != Center::Welcome;
             let refresh = ui
-                .add_enabled(can_refresh, egui::Button::new("Aggiorna"))
+                .add_enabled(
+                    can_refresh,
+                    egui::Button::new(icons::label(icons::Icon::Refresh, "Aggiorna")),
+                )
                 .on_hover_text("F5")
                 .clicked()
                 || ui.input(|i| i.key_pressed(egui::Key::F5));
@@ -574,7 +713,8 @@ impl HarmoniaApp {
 
     fn appearance_menu(&mut self, ui: &mut egui::Ui) {
         let before = self.settings.appearance.clone();
-        ui.menu_button("Aspetto", |ui| {
+        let mut open_editor = false;
+        let menu = ui.menu_button(icons::label(icons::Icon::Appearance, "Aspetto"), |ui| {
             let a = &mut self.settings.appearance;
             ui.label(RichText::new("Modalità").strong());
             ui.radio_value(&mut a.mode, ThemeMode::System, "Segui il sistema");
@@ -590,14 +730,115 @@ impl HarmoniaApp {
             );
             theme_combo(ui, "Tema scuro", &self.themes, ThemeKind::Dark, &mut a.dark_theme);
             ui.separator();
+            ui.label(RichText::new("Caratteri e icone").strong());
+            let fonts = self
+                .font_list
+                .get_or_insert_with(|| fonts::list(&self.dirs.fonts()));
+            font_combo(ui, "Testo", fonts, &mut a.ui_font);
+            font_combo(ui, "Codice", fonts, &mut a.mono_font);
+            for p in &self.font_problems {
+                ui.label(
+                    RichText::new(p)
+                        .small()
+                        .color(harmonia_theme::current(ui.ctx()).ui.warning),
+                );
+            }
+            if ui
+                .button("Apri cartella font")
+                .on_hover_text(
+                    "Copia qui file .ttf o .otf: compaiono nell'elenco alla prossima apertura del menu",
+                )
+                .clicked()
+            {
+                open_in_file_manager(&self.dirs.fonts());
+                ui.close();
+            }
+            ui.horizontal(|ui| {
+                ui.label("Densità");
+                for (value, label) in [
+                    (None, "Dal tema"),
+                    (Some("compact"), "Compatta"),
+                    (Some("normal"), "Normale"),
+                    (Some("comfortable"), "Ariosa"),
+                ] {
+                    if ui
+                        .selectable_label(a.density.as_deref() == value, label)
+                        .clicked()
+                    {
+                        a.density = value.map(str::to_owned);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Icone");
+                ui.selectable_value(&mut a.icons, IconSet::Phosphor, "Contorno");
+                ui.selectable_value(&mut a.icons, IconSet::PhosphorFill, "Piene");
+                ui.selectable_value(&mut a.icons, IconSet::Symbols, "Solo testo");
+            });
+            ui.separator();
+            if ui.button("Editor dei temi…").clicked() {
+                open_editor = true;
+                ui.close();
+            }
             if ui.button("Apri cartella temi").clicked() {
                 open_in_file_manager(&self.dirs.themes());
                 ui.close();
             }
         });
+        if menu.inner.is_none() {
+            self.font_list = None; // menu chiuso: alla prossima apertura si rilegge la cartella
+        }
         if self.settings.appearance != before {
             self.apply_theme(ui.ctx());
             self.save_settings();
+        }
+        if open_editor {
+            self.open_theme_editor(ui.ctx());
+        }
+    }
+
+    fn open_theme_editor(&mut self, ctx: &egui::Context) {
+        let active = harmonia_theme::current(ctx).id.clone();
+        self.theme_editor = Some(theme_editor::ThemeEditor::new(
+            self.dirs.themes(),
+            &self.themes,
+            &active,
+        ));
+        self.apply_theme(ctx);
+    }
+
+    fn show_theme_editor(&mut self, ctx: &egui::Context) {
+        let Some(editor) = &mut self.theme_editor else {
+            return;
+        };
+        let theme = harmonia_theme::current(ctx);
+        match editor.show(ctx, &self.themes, &theme) {
+            None => {}
+            Some(theme_editor::EditorEvent::PreviewChanged) => self.apply_theme(ctx),
+            Some(theme_editor::EditorEvent::Saved { id, kind }) => {
+                let a = &mut self.settings.appearance;
+                match kind {
+                    ThemeKind::Light => a.light_theme = id,
+                    ThemeKind::Dark => a.dark_theme = id,
+                }
+                self.save_settings();
+                self.reload_themes(ctx);
+            }
+            Some(theme_editor::EditorEvent::Deleted(id)) => {
+                let a = &mut self.settings.appearance;
+                if a.light_theme == id {
+                    a.light_theme = harmonia_theme::BASE_LIGHT.to_owned();
+                }
+                if a.dark_theme == id {
+                    a.dark_theme = harmonia_theme::BASE_DARK.to_owned();
+                }
+                self.save_settings();
+                self.reload_themes(ctx);
+            }
+            Some(theme_editor::EditorEvent::Closed) => {
+                self.theme_editor = None;
+                self.apply_theme(ctx);
+            }
         }
     }
 }
@@ -621,6 +862,27 @@ fn theme_combo(ui: &mut egui::Ui, label: &str, themes: &ThemeSet, kind: ThemeKin
             .show_ui(ui, |ui| {
                 for source in themes.iter().filter(|s| themes.kind_of(&s.id) == Some(kind)) {
                     ui.selectable_value(selected, source.id.clone(), &source.name);
+                }
+            });
+    });
+}
+
+fn theme_names(set: &ThemeSet) -> Vec<(String, String)> {
+    set.iter().map(|s| (s.id.clone(), s.name.clone())).collect()
+}
+
+fn font_combo(ui: &mut egui::Ui, label: &str, fonts: &[String], selected: &mut Option<String>) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        egui::ComboBox::from_id_salt(("font", label))
+            .selected_text(selected.as_deref().unwrap_or("Dal tema"))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(selected, None, "Dal tema");
+                for f in fonts {
+                    ui.selectable_value(selected, Some(f.clone()), f);
+                }
+                if fonts.is_empty() {
+                    ui.label("Nessun font nella cartella");
                 }
             });
     });
@@ -721,6 +983,7 @@ impl eframe::App for HarmoniaApp {
         self.net_dialog(&ui.ctx().clone());
         let bulk_theme = harmonia_theme::current(ui.ctx());
         self.show_bulk_dialog(&ui.ctx().clone(), &bulk_theme);
+        self.show_theme_editor(&ui.ctx().clone());
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
@@ -785,6 +1048,7 @@ impl eframe::App for HarmoniaApp {
                 let actions = self.panel.show(
                     ui,
                     &theme,
+                    &self.theme_names,
                     &mut self.workspaces,
                     self.active_ws.as_ref(),
                     active_repo.as_deref(),

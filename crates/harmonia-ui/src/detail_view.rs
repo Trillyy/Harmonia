@@ -399,11 +399,20 @@ fn file_list(
                     clicked = Some(i);
                 }
                 response.context_menu(|ui| {
-                    if ui.button("History del file").clicked() {
+                    if ui
+                        .button(crate::icons::label(
+                            crate::icons::Icon::History,
+                            "History del file",
+                        ))
+                        .clicked()
+                    {
                         request = Some((f.path.clone(), crate::file_view::FileTab::History));
                         ui.close();
                     }
-                    if ui.button("Blame").clicked() {
+                    if ui
+                        .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
+                        .clicked()
+                    {
                         request = Some((f.path.clone(), crate::file_view::FileTab::Blame));
                         ui.close();
                     }

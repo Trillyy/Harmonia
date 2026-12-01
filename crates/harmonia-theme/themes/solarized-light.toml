@@ -1,0 +1,37 @@
+# Solarized Light (https://ethanschoonover.com/solarized). Eredita i token da Harmonia Light.
+[meta]
+name    = "Solarized Light"
+author  = "Harmonia (palette: Ethan Schoonover)"
+kind    = "light"
+extends = "harmonia-light"
+
+[palette]
+bg0    = "#fdf6e3"
+bg1    = "#eee8d5"
+bg2    = "#e6dfc8"
+bg3    = "#ddd5bc"
+bg4    = "#d2c9ad"
+fg0    = "#3b4d55"
+fg1    = "#5f6f72"
+fg2    = "#002b36"
+accent = "#1f6fa8"
+red    = "#b8282a"
+green  = "#5e6c00"
+yellow = "#7d6000"
+blue   = "#1f6fa8"
+purple = "#5458a8"
+cyan   = "#1d726c"
+orange = "#a33d0f"
+
+[ui]
+extreme_bg   = "#ffffff"
+accent_text  = "#fdf6e3"
+selection_bg = "#268bd230"
+border       = "#e0d8bf"
+
+[diff]
+added_bg     = "#85990022"
+removed_bg   = "#dc322f1c"
+added_word   = "#85990050"
+removed_word = "#dc322f45"
+syntax_theme = "Solarized (light)"

@@ -12,6 +12,7 @@
 #![allow(clippy::disallowed_methods)] // unico crate autorizzato a costruire Color32 da valori.
 
 mod color;
+pub mod edit;
 mod egui_map;
 mod model;
 mod resolve;
@@ -20,7 +21,7 @@ mod set;
 pub use color::{contrast_ratio, parse_hex};
 pub use egui_map::{current, install, style_for};
 pub use model::*;
-pub use set::{Origin, ThemeSet, ThemeSource};
+pub use set::{Origin, PaletteEntry, RawToken, ThemeSet, ThemeSource};
 
 use std::fmt;
 
@@ -57,4 +58,23 @@ pub const BASE_LIGHT: &str = "harmonia-light";
 pub(crate) const BUILTIN: &[(&str, &str)] = &[
     (BASE_DARK, include_str!("../themes/harmonia-dark.toml")),
     (BASE_LIGHT, include_str!("../themes/harmonia-light.toml")),
+    (
+        "high-contrast-dark",
+        include_str!("../themes/high-contrast-dark.toml"),
+    ),
+    (
+        "high-contrast-light",
+        include_str!("../themes/high-contrast-light.toml"),
+    ),
+    ("solarized-dark", include_str!("../themes/solarized-dark.toml")),
+    ("solarized-light", include_str!("../themes/solarized-light.toml")),
+    ("nord", include_str!("../themes/nord.toml")),
+    ("dracula", include_str!("../themes/dracula.toml")),
+    ("gruvbox-dark", include_str!("../themes/gruvbox-dark.toml")),
+    ("gruvbox-light", include_str!("../themes/gruvbox-light.toml")),
 ];
+
+/// Id di tutti i temi integrati, nell'ordine in cui vanno proposti.
+pub fn builtin_ids() -> impl Iterator<Item = &'static str> {
+    BUILTIN.iter().map(|(id, _)| *id)
+}

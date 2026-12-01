@@ -18,6 +18,14 @@ macro_rules! color_group {
             pub(crate) fn resolve(r: &mut Resolver<'_>) -> Self {
                 Self { $($field: r.color($section, stringify!($field)),)* }
             }
+
+            /// Token per nome (editor di temi).
+            pub fn get(&self, key: &str) -> Option<Color32> {
+                match key {
+                    $(stringify!($field) => Some(self.$field),)*
+                    _ => None,
+                }
+            }
         }
     };
 }

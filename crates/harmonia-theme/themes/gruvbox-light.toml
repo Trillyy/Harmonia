@@ -1,0 +1,37 @@
+# Gruvbox Light (https://github.com/morhetz/gruvbox). Eredita i token da Harmonia Light.
+[meta]
+name    = "Gruvbox Light"
+author  = "Harmonia (palette: Pavel Pertsev)"
+kind    = "light"
+extends = "harmonia-light"
+
+[palette]
+bg0    = "#fbf1c7"
+bg1    = "#f2e5bc"
+bg2    = "#ebdbb2"
+bg3    = "#d5c4a1"
+bg4    = "#bdae93"
+fg0    = "#3c3836"
+fg1    = "#6f6259"
+fg2    = "#282828"
+accent = "#076678"
+red    = "#9d0006"
+green  = "#6b6a0e"
+yellow = "#8a5a07"
+blue   = "#076678"
+purple = "#8f3f71"
+cyan   = "#427b58"
+orange = "#af3a03"
+
+[ui]
+extreme_bg   = "#f9f5d7"
+accent_text  = "#fbf1c7"
+selection_bg = "#07667830"
+border       = "#d5c4a1"
+
+[diff]
+added_bg     = "#79740e22"
+removed_bg   = "#9d000620"
+added_word   = "#79740e50"
+removed_word = "#9d000650"
+syntax_theme = "gruvbox-light"

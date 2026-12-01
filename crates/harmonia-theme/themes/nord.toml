@@ -1,0 +1,37 @@
+# Nord (https://www.nordtheme.com). Eredita i token da Harmonia Dark e ne cambia la palette.
+[meta]
+name    = "Nord"
+author  = "Harmonia (palette: Arctic Ice Studio)"
+kind    = "dark"
+extends = "harmonia-dark"
+
+[palette]
+bg0    = "#2e3440"
+bg1    = "#3b4252"
+bg2    = "#434c5e"
+bg3    = "#4c566a"
+bg4    = "#566278"
+fg0    = "#e5e9f0"
+fg1    = "#a3adbf"
+fg2    = "#eceff4"
+accent = "#88c0d0"
+red    = "#e0757e"
+green  = "#a3be8c"
+yellow = "#ebcb8b"
+blue   = "#81a1c1"
+purple = "#c49fc0"
+cyan   = "#8fbcbb"
+orange = "#d08770"
+
+[ui]
+extreme_bg   = "#242933"
+accent_text  = "#2e3440"
+selection_bg = "#88c0d040"
+border       = "#3b4252"
+
+[diff]
+added_bg     = "#a3be8c22"
+removed_bg   = "#bf616a2a"
+added_word   = "#a3be8c55"
+removed_word = "#bf616a66"
+syntax_theme = "Nord"

@@ -1,0 +1,36 @@
+# Alto contrasto, chiaro: testo nero su bianco, colori scuri e saturi, bordi visibili (WCAG AAA per il testo).
+[meta]
+name    = "High Contrast Light"
+author  = "Harmonia"
+kind    = "light"
+extends = "harmonia-light"
+
+[palette]
+bg0    = "#ffffff"
+bg1    = "#ffffff"
+bg2    = "#ececec"
+bg3    = "#dcdcdc"
+bg4    = "#c4c4c4"
+fg0    = "#000000"
+fg1    = "#333333"
+fg2    = "#000000"
+accent = "#0047b3"
+red    = "#b00000"
+green  = "#006400"
+yellow = "#6b4a00"
+blue   = "#0047b3"
+purple = "#6a1fb0"
+cyan   = "#005f66"
+orange = "#8f3a00"
+
+[ui]
+accent_text  = "#ffffff"
+selection_bg = "#0047b340"
+border       = "#5a5a5a"
+
+[diff]
+added_bg     = "#00640025"
+removed_bg   = "#b0000025"
+added_word   = "#00640060"
+removed_word = "#b0000060"
+syntax_theme = "GitHub"
