@@ -165,9 +165,8 @@ impl FileView {
             Some(Ok(h)) => h.clone(),
         };
         let mut clicked = None;
-        egui::Panel::left("file_history_list")
+        let file_history_list_panel = crate::layout::left(ui.ctx(), "file_history_list", 380.0)
             .resizable(true)
-            .default_size(380.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme.ui.panel_bg)
@@ -210,6 +209,7 @@ impl FileView {
                     },
                 );
             });
+        crate::layout::remember_width(ui.ctx(), "file_history_list", &file_history_list_panel);
         if let Some(i) = clicked {
             self.select_commit(i, ctx);
         }

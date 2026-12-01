@@ -410,8 +410,9 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 - [x] Tutti i temi integrati (High Contrast chiaro/scuro, Solarized chiaro/scuro, Nord, Dracula, Gruvbox chiaro/scuro), ciascuno con il proprio tema di sintassi (two-face); contrasto WCAG AA verificato da test
 - [x] Editor di temi in-app con anteprima live, duplica/esporta/importa, controllo contrasto WCAG — esporta/importa via appunti (TOML) e cartella temi, senza dialoghi di sistema
 - [x] Font, densità, set di icone, tema per workspace — font utente da `fonts/` (nessuna dipendenza), icone Phosphor contorno/piene integrate (~0,94 MB, nessun costo misurabile all'avvio), "solo testo" come alternativa; il tema del workspace sostituisce quello globale
-- [ ] Layout dei pannelli salvato per workspace, colonne dashboard configurabili
-- [ ] Scorciatoie rimappabili con preset
+- [x] Layout dei pannelli salvato per workspace, colonne dashboard configurabili (mostra/nascondi, larghezze) — salvato a mouse rilasciato, al più una volta al secondo
+- [x] Scorciatoie rimappabili con preset (Predefinito, Tasti funzione), conflitti segnalati
+- [x] Audit dei test di fine milestone (§7)
 
 ### M6 — Rifinitura e rilascio 1.0 (2 settimane)
 - [ ] Performance: repo da 100k+ commit, workspace da 50+ repo (target: dashboard < 1 s a cache calda)

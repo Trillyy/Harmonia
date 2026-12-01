@@ -191,6 +191,15 @@ impl DashboardView {
     }
 
     /// Repo su cui agiscono le operazioni di massa con una descrizione dell'ambito.
+    /// Scheda Ricerca (`true`) o Timeline (`false`).
+    pub fn show_tab(&mut self, search: bool) {
+        self.tab = if search {
+            DashTab::Search
+        } else {
+            DashTab::Timeline
+        };
+    }
+
     /// Apre la scheda indicata all'avvio (sviluppo e verifiche).
     pub fn start_view(&mut self, view: &str) {
         if let Some(text) = view.strip_prefix("search:") {
@@ -479,6 +488,8 @@ impl DashboardView {
             ui.checkbox(&mut self.filter.behind, "Indietro");
             ui.checkbox(&mut self.filter.ahead, "Avanti");
             ui.checkbox(&mut self.filter.problems, "Problemi");
+            ui.separator();
+            columns_menu(ui);
         });
         ui.horizontal(|ui| {
             let n = self.selection.len();
@@ -542,61 +553,50 @@ impl DashboardView {
             }
         };
         let mut sort = self.sort;
+        let ctx = ui.ctx().clone();
+        let cols: Vec<Col> = Col::ALL
+            .iter()
+            .copied()
+            .filter(|c| *c == Col::Repo || !crate::layout::hidden(&ctx, c.key()))
+            .collect();
         // Area figlia: la tabella disegna i separatori di colonna fino al fondo del suo contenitore, che altrimenti
         // includerebbe anche il pannello del report sotto.
         let size = ui.available_size();
+        let mut widths = vec![0.0_f32; cols.len()];
         ui.allocate_ui(size, |ui| {
-            TableBuilder::new(ui)
-                .id_salt(("dashboard", &self.workspace))
+            let mut table = TableBuilder::new(ui)
+                // L'id cambia con il workspace e con le colonne visibili: le larghezze iniziali sono quelle salvate.
+                .id_salt(("dashboard", crate::layout::salt(&ctx, "dashboard"), &cols))
                 .striped(true)
                 .resizable(true)
                 .sense(Sense::click())
-                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::initial(200.0).at_least(100.0).clip(true))
-                .column(Column::initial(150.0).at_least(80.0).clip(true))
-                .column(Column::initial(80.0).at_least(60.0))
-                .column(Column::initial(140.0).at_least(90.0).clip(true))
-                .column(Column::initial(110.0).at_least(70.0))
-                .column(Column::remainder().at_least(200.0).clip(true))
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+            for (i, c) in cols.iter().enumerate() {
+                let column = if i + 1 == cols.len() {
+                    Column::remainder()
+                } else {
+                    let w = crate::layout::size(&ctx, &c.size_key()).unwrap_or(c.default_width());
+                    Column::initial(w)
+                };
+                table = table.column(column.at_least(c.min_width()).clip(c.clip()));
+            }
+            table
                 .header(row_h, |mut h| {
-                    h.col(|ui| header(ui, "REPO", SortKey::Name, &mut sort));
-                    h.col(|ui| header(ui, "BRANCH", SortKey::Branch, &mut sort));
-                    h.col(|ui| header(ui, "SYNC", SortKey::Sync, &mut sort));
-                    h.col(|ui| header(ui, "STATO", SortKey::Changes, &mut sort));
-                    h.col(|ui| header(ui, "ULTIMO FETCH", SortKey::LastFetch, &mut sort));
-                    h.col(|ui| header(ui, "ULTIMO COMMIT", SortKey::LastCommit, &mut sort));
+                    for (i, c) in cols.iter().enumerate() {
+                        h.col(|ui| {
+                            widths[i] = ui.max_rect().width();
+                            header(ui, c.title(), c.sort(), &mut sort);
+                        });
+                    }
                 })
                 .body(|body| {
                     body.rows(row_h, order.len(), |mut table_row| {
                         let row = &self.rows[order[table_row.index()]];
                         table_row.set_selected(self.is_selected(&row.entry.path));
                         let snap = snapshot(row);
-                        table_row.col(|ui| {
-                            ui.label(RichText::new(row.entry.name()).color(theme.ui.text_strong))
-                                .on_hover_text(row.entry.path.display().to_string());
-                            for tag in &row.entry.tags {
-                                ui.label(RichText::new(tag).small().color(muted));
-                            }
-                        });
-                        table_row.col(|ui| {
-                            if let Some(s) = snap {
-                                ui.label(RichText::new(s.branch()).color(theme.refs.head));
-                            }
-                        });
-                        table_row.col(|ui| sync_cell(ui, theme, snap));
-                        table_row.col(|ui| status_cell(ui, theme, row));
-                        table_row.col(|ui| {
-                            let text =
-                                snap.map_or(String::new(), |s| s.last_fetch.map_or("mai".into(), ago_system));
-                            ui.label(RichText::new(text).color(muted));
-                        });
-                        table_row.col(|ui| {
-                            if let Some(c) = snap.and_then(|s| s.head_commit.as_ref()) {
-                                ui.label(RichText::new(ago_unix(c.time)).color(muted));
-                                ui.label(RichText::new(&c.summary).color(theme.ui.text))
-                                    .on_hover_text(format!("{} — {}", c.author, c.id.short(10)));
-                            }
-                        });
+                        for c in &cols {
+                            table_row.col(|ui| cell(ui, theme, *c, row, snap));
+                        }
                         let response = table_row.response();
                         if response.clicked() {
                             clicked = Some((table_row.index(), response.ctx.input(|i| i.modifiers)));
@@ -607,12 +607,158 @@ impl DashboardView {
                     });
                 });
         });
+        // Larghezze delle colonne (non l'ultima, che occupa lo spazio rimasto).
+        for (c, w) in cols.iter().zip(&widths).take(cols.len().saturating_sub(1)) {
+            crate::layout::remember(&ctx, &c.size_key(), *w);
+        }
         self.sort = sort;
         if let Some((position, modifiers)) = clicked {
             self.click(&order, position, modifiers);
         }
         action
     }
+}
+
+/// Colonne della tabella dei repo. `Repo` è sempre visibile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Col {
+    Repo,
+    Branch,
+    Sync,
+    Status,
+    LastFetch,
+    LastCommit,
+}
+
+impl Col {
+    const ALL: [Self; 6] = [
+        Self::Repo,
+        Self::Branch,
+        Self::Sync,
+        Self::Status,
+        Self::LastFetch,
+        Self::LastCommit,
+    ];
+
+    /// Nome nel file delle impostazioni.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Repo => "repo",
+            Self::Branch => "branch",
+            Self::Sync => "sync",
+            Self::Status => "status",
+            Self::LastFetch => "last_fetch",
+            Self::LastCommit => "last_commit",
+        }
+    }
+
+    fn size_key(self) -> String {
+        format!("column.{}", self.key())
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Repo => "REPO",
+            Self::Branch => "BRANCH",
+            Self::Sync => "SYNC",
+            Self::Status => "STATO",
+            Self::LastFetch => "ULTIMO FETCH",
+            Self::LastCommit => "ULTIMO COMMIT",
+        }
+    }
+
+    /// Nome nel menu "Colonne".
+    fn label(self) -> &'static str {
+        match self {
+            Self::Repo => "Repo",
+            Self::Branch => "Branch",
+            Self::Sync => "Avanti/indietro",
+            Self::Status => "Stato",
+            Self::LastFetch => "Ultimo fetch",
+            Self::LastCommit => "Ultimo commit",
+        }
+    }
+
+    fn sort(self) -> SortKey {
+        match self {
+            Self::Repo => SortKey::Name,
+            Self::Branch => SortKey::Branch,
+            Self::Sync => SortKey::Sync,
+            Self::Status => SortKey::Changes,
+            Self::LastFetch => SortKey::LastFetch,
+            Self::LastCommit => SortKey::LastCommit,
+        }
+    }
+
+    fn default_width(self) -> f32 {
+        match self {
+            Self::Repo => 200.0,
+            Self::Branch => 150.0,
+            Self::Sync => 80.0,
+            Self::Status => 140.0,
+            Self::LastFetch => 110.0,
+            Self::LastCommit => 300.0,
+        }
+    }
+
+    fn min_width(self) -> f32 {
+        match self {
+            Self::Repo => 100.0,
+            Self::Branch => 80.0,
+            Self::Sync => 60.0,
+            Self::Status => 90.0,
+            Self::LastFetch => 70.0,
+            Self::LastCommit => 200.0,
+        }
+    }
+
+    fn clip(self) -> bool {
+        !matches!(self, Self::Sync | Self::LastFetch)
+    }
+}
+
+fn cell(ui: &mut egui::Ui, theme: &Theme, col: Col, row: &Row, snap: Option<&RepoSnapshot>) {
+    let muted = theme.ui.text_muted;
+    match col {
+        Col::Repo => {
+            ui.label(RichText::new(row.entry.name()).color(theme.ui.text_strong))
+                .on_hover_text(row.entry.path.display().to_string());
+            for tag in &row.entry.tags {
+                ui.label(RichText::new(tag).small().color(muted));
+            }
+        }
+        Col::Branch => {
+            if let Some(s) = snap {
+                ui.label(RichText::new(s.branch()).color(theme.refs.head));
+            }
+        }
+        Col::Sync => sync_cell(ui, theme, snap),
+        Col::Status => status_cell(ui, theme, row),
+        Col::LastFetch => {
+            let text = snap.map_or(String::new(), |s| s.last_fetch.map_or("mai".into(), ago_system));
+            ui.label(RichText::new(text).color(muted));
+        }
+        Col::LastCommit => {
+            if let Some(c) = snap.and_then(|s| s.head_commit.as_ref()) {
+                ui.label(RichText::new(ago_unix(c.time)).color(muted));
+                ui.label(RichText::new(&c.summary).color(theme.ui.text))
+                    .on_hover_text(format!("{} — {}", c.author, c.id.short(10)));
+            }
+        }
+    }
+}
+
+/// Menu per mostrare o nascondere le colonne (ricordato per workspace).
+fn columns_menu(ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    ui.menu_button("Colonne", |ui| {
+        for c in Col::ALL.iter().copied().filter(|c| *c != Col::Repo) {
+            let mut shown = !crate::layout::hidden(&ctx, c.key());
+            if ui.checkbox(&mut shown, c.label()).changed() {
+                crate::layout::set_hidden(&ctx, c.key(), !shown);
+            }
+        }
+    });
 }
 
 fn snapshot(row: &Row) -> Option<&RepoSnapshot> {

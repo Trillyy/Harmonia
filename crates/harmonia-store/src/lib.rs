@@ -2,6 +2,7 @@
 //!
 //! Un file di impostazioni illeggibile o non valido non blocca l'avvio: si usano i default e si registra un warning.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -144,6 +145,35 @@ impl Default for AppearanceSettings {
     }
 }
 
+/// Scorciatoie da tastiera: un preset più le modifiche dell'utente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShortcutSettings {
+    /// `default` o `function-keys`.
+    pub preset: String,
+    /// Azione → combinazione (`"Ctrl+Shift+F"`); stringa vuota = nessuna scorciatoia.
+    pub overrides: BTreeMap<String, String>,
+}
+
+impl Default for ShortcutSettings {
+    fn default() -> Self {
+        Self {
+            preset: "default".into(),
+            overrides: BTreeMap::new(),
+        }
+    }
+}
+
+/// Dimensioni dei pannelli e colonne visibili, ricordate per workspace.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelLayout {
+    /// Dimensione (in punti) per nome: pannelli (`sidebar`, `commit_detail`...) e colonne (`column.branch`...).
+    pub sizes: BTreeMap<String, f32>,
+    /// Colonne della dashboard nascoste (per chiave: `branch`, `sync`...).
+    pub hidden_columns: Vec<String>,
+}
+
 /// Esecuzione dei job in background.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -161,6 +191,9 @@ pub struct Settings {
     pub last_workspace: Option<String>,
     /// Comandi personalizzati usati di recente (il primo è il più recente).
     pub recent_commands: Vec<String>,
+    /// Layout dei pannelli per workspace (chiave: id del workspace, o `global` fuori da un workspace).
+    pub layouts: BTreeMap<String, PanelLayout>,
+    pub shortcuts: ShortcutSettings,
 }
 
 impl Settings {

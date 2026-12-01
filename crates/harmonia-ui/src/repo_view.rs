@@ -370,9 +370,8 @@ impl RepoView {
                 }
                 if open.history.selected_commit().is_some() || open.stash_shown.is_some() {
                     let height = ui.available_height();
-                    egui::Panel::bottom("commit_detail")
+                    let commit_detail_panel = crate::layout::bottom(ui.ctx(), "commit_detail", height * 0.5)
                         .resizable(true)
-                        .default_size(height * 0.5)
                         .size_range(120.0..=height * 0.85)
                         .frame(egui::Frame::new().fill(theme.ui.window_bg))
                         .show(ui, |ui| {
@@ -381,6 +380,7 @@ impl RepoView {
                             ui.set_min_height(ui.available_height());
                             open.detail.show(ui, theme);
                         });
+                    crate::layout::remember_height(ui.ctx(), "commit_detail", &commit_detail_panel);
                 }
                 open.history.show(ui, theme);
             }
@@ -1262,6 +1262,22 @@ enum StashAction {
 }
 
 impl RepoView {
+    /// Mostra la history (`false`) o la working copy (`true`).
+    pub fn show_working_copy(&mut self, working: bool) {
+        if let State::Open(open) = &mut self.state {
+            open.mode = if working { Mode::WorkingCopy } else { Mode::History };
+        }
+    }
+
+    /// Commit da scorciatoia: solo se la working copy è in vista.
+    pub fn request_commit(&mut self) {
+        if let State::Open(open) = &mut self.state
+            && open.mode == Mode::WorkingCopy
+        {
+            open.working.request_commit();
+        }
+    }
+
     /// Seleziona un commit nella history (aperta da ricerca o timeline).
     pub fn reveal(&mut self, id: harmonia_core::Oid) {
         if let State::Open(open) = &mut self.state {

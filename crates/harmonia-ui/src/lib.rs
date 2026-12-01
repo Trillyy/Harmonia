@@ -12,9 +12,12 @@ mod file_view;
 mod fonts;
 mod history_view;
 mod icons;
+mod layout;
 mod repo_view;
 mod repo_watch;
 mod search_view;
+mod shortcut_window;
+mod shortcuts;
 mod task;
 mod theme_editor;
 mod theme_preview;
@@ -85,6 +88,13 @@ pub struct HarmoniaApp {
     font_list: Option<Vec<String>>,
     /// (id, nome) dei temi, per il menu "Tema del workspace".
     theme_names: Vec<(String, String)>,
+    /// Chiave del layout dei pannelli attivo (workspace o `global`).
+    layout_key: Option<String>,
+    layout_saved: Instant,
+    keymap: shortcuts::Keymap,
+    /// Azione da scorciatoia arrivata in questo frame (per i pulsanti della toolbar).
+    fired: Option<shortcuts::Action>,
+    shortcut_window: Option<shortcut_window::ShortcutWindow>,
     launch: LaunchOptions,
     frames: u64,
     backend: Arc<dyn GitBackend>,
@@ -166,6 +176,11 @@ impl HarmoniaApp {
             font_problems: Vec::new(),
             font_list: None,
             theme_names: Vec::new(),
+            layout_key: None,
+            layout_saved: Instant::now(),
+            keymap: shortcuts::Keymap::new(&harmonia_store::ShortcutSettings::default()),
+            fired: None,
+            shortcut_window: None,
             repo_input: launch
                 .repo
                 .as_ref()
@@ -188,6 +203,7 @@ impl HarmoniaApp {
         };
         let mut app = app;
         app.theme_names = theme_names(&app.themes);
+        app.keymap = shortcuts::Keymap::new(&app.settings.shortcuts);
         app.apply_theme(&cc.egui_ctx);
         if let Some(path) = app.launch.repo.clone() {
             app.open_repo(&path, &cc.egui_ctx);
@@ -209,6 +225,9 @@ impl HarmoniaApp {
                     d.set_name(name);
                 }
             }
+        }
+        if std::env::var("HARMONIA_START_VIEW").is_ok_and(|v| v == "shortcuts") {
+            app.shortcut_window = Some(shortcut_window::ShortcutWindow::default());
         }
         if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
             && let Some(rest) = view.strip_prefix("theme-editor")
@@ -296,6 +315,15 @@ impl HarmoniaApp {
                 }
                 PanelAction::Changed => {
                     self.save_workspaces();
+                    // Layout dei workspace eliminati: non servono più.
+                    let before = self.settings.layouts.len();
+                    let workspaces = &self.workspaces;
+                    self.settings.layouts.retain(|k, _| {
+                        k == layout::GLOBAL || workspaces.get(&WorkspaceId(k.clone())).is_some()
+                    });
+                    if self.settings.layouts.len() != before {
+                        self.save_settings();
+                    }
                     let ws = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id));
                     match (&mut self.dashboard, ws) {
                         (Some(d), Some(ws)) => d.sync(ws, ctx),
@@ -573,6 +601,16 @@ impl HarmoniaApp {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let busy = self.fetch.as_ref().is_some_and(BulkRun::is_running);
+            let fired = self.fired;
+            let ctx = ui.ctx().clone();
+            let keys = self.keymap.clone();
+            // Tooltip con la scorciatoia; `run` = clic o scorciatoia, solo se il pulsante è abilitato.
+            let tip = |text: &str, a: shortcuts::Action| match keys.hint(&ctx, a) {
+                h if h.is_empty() => text.to_owned(),
+                h => format!("{text} ({h})"),
+            };
+            let run =
+                |r: &egui::Response, a: shortcuts::Action| r.clicked() || (r.enabled() && fired == Some(a));
             let targets = self.fetch_targets();
             let fetch_label = if self.center == Center::Dashboard {
                 "Fetch All"
@@ -584,13 +622,13 @@ impl HarmoniaApp {
             } else {
                 "Scarica le novità da tutti i remote"
             };
-            if ui
+            let fetch_button = ui
                 .add_enabled(
                     targets.is_some() && !busy,
                     egui::Button::new(icons::label(icons::Icon::Fetch, fetch_label)),
                 )
-                .on_hover_text(hover)
-                .clicked()
+                .on_hover_text(tip(hover, shortcuts::Action::Fetch));
+            if run(&fetch_button, shortcuts::Action::Fetch)
                 && let Some((label, repos)) = targets
             {
                 let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
@@ -600,43 +638,47 @@ impl HarmoniaApp {
             let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
             let in_repo = self.center == Center::Repo && self.repo.is_some();
             if in_dashboard {
-                if ui
+                let r = ui
                     .add_enabled(
                         !busy,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull All")),
                     )
-                    .clicked()
-                {
+                    .on_hover_text(tip(
+                        "Pull di tutti i repo, con anteprima",
+                        shortcuts::Action::Pull,
+                    ));
+                if run(&r, shortcuts::Action::Pull) {
                     self.open_bulk(bulk_dialog::BulkKind::PullAll);
                 }
-                if ui
+                let r = ui
                     .add_enabled(
                         !busy,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push All")),
                     )
-                    .clicked()
-                {
+                    .on_hover_text(tip(
+                        "Push di tutti i repo, con anteprima",
+                        shortcuts::Action::Push,
+                    ));
+                if run(&r, shortcuts::Action::Push) {
                     self.open_bulk(bulk_dialog::BulkKind::PushAll);
                 }
             } else {
-                if ui
+                let r = ui
                     .add_enabled(
                         in_repo && !busy,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull")),
                     )
-                    .on_hover_text("Integra le novità del remote")
-                    .clicked()
-                {
+                    .on_hover_text(tip("Integra le novità del remote", shortcuts::Action::Pull));
+                if run(&r, shortcuts::Action::Pull) {
                     self.net_dialog = Some(NetDialog::Pull(harmonia_core::repo::PullMode::default()));
                 }
-                if ui
+                let r = ui
                     .add_enabled(
                         in_repo && !busy,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push")),
                     )
-                    .on_hover_text("Pubblica il branch corrente")
-                    .clicked()
-                {
+                    .on_hover_text(tip("Pubblica il branch corrente", shortcuts::Action::Push));
+                if run(&r, shortcuts::Action::Push) {
                     let upstream = self.repo.as_ref().and_then(repo_view::RepoView::push_info);
                     self.net_dialog = Some(NetDialog::Push {
                         info: upstream.unwrap_or_default(),
@@ -646,13 +688,16 @@ impl HarmoniaApp {
                 }
             }
             let can_stash = in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash);
-            if ui
+            let r = ui
                 .add_enabled(
                     can_stash,
                     egui::Button::new(icons::label(icons::Icon::Stash, "Stash")),
                 )
-                .on_hover_text("Metti da parte le modifiche (anche solo alcuni file)")
-                .clicked()
+                .on_hover_text(tip(
+                    "Metti da parte le modifiche (anche solo alcuni file)",
+                    shortcuts::Action::Stash,
+                ));
+            if run(&r, shortcuts::Action::Stash)
                 && let Some(repo) = &mut self.repo
             {
                 repo.open_stash_dialog();
@@ -682,14 +727,13 @@ impl HarmoniaApp {
                 self.open_repo(&path, ui.ctx());
             }
             let can_refresh = self.center != Center::Welcome;
-            let refresh = ui
+            let r = ui
                 .add_enabled(
                     can_refresh,
                     egui::Button::new(icons::label(icons::Icon::Refresh, "Aggiorna")),
                 )
-                .on_hover_text("F5")
-                .clicked()
-                || ui.input(|i| i.key_pressed(egui::Key::F5));
+                .on_hover_text(tip("Rileggi lo stato", shortcuts::Action::Refresh));
+            let refresh = run(&r, shortcuts::Action::Refresh);
             if refresh {
                 match self.center {
                     Center::Repo => {
@@ -776,6 +820,10 @@ impl HarmoniaApp {
                 ui.selectable_value(&mut a.icons, IconSet::Symbols, "Solo testo");
             });
             ui.separator();
+            if ui.button("Scorciatoie da tastiera…").clicked() {
+                self.shortcut_window = Some(shortcut_window::ShortcutWindow::default());
+                ui.close();
+            }
             if ui.button("Editor dei temi…").clicked() {
                 open_editor = true;
                 ui.close();
@@ -794,6 +842,78 @@ impl HarmoniaApp {
         }
         if open_editor {
             self.open_theme_editor(ui.ctx());
+        }
+    }
+
+    /// Layout dei pannelli: carica quello del workspace attivo quando cambia; salva le modifiche a mouse
+    /// rilasciato (al più una volta al secondo), al cambio di workspace e alla chiusura.
+    fn sync_layout(&mut self, ctx: &egui::Context) {
+        let key = self
+            .active_ws
+            .as_ref()
+            .map_or_else(|| layout::GLOBAL.to_owned(), |id| id.0.clone());
+        let switching = self.layout_key.as_deref() != Some(key.as_str());
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        let idle = !ctx.input(|i| i.pointer.any_down());
+        if (switching || closing || (idle && self.layout_saved.elapsed() >= Duration::from_secs(1)))
+            && let Some((k, l)) = layout::take_dirty(ctx)
+        {
+            self.settings.layouts.insert(k, l);
+            self.save_settings();
+            self.layout_saved = Instant::now();
+        }
+        if switching {
+            let saved = self.settings.layouts.get(&key).cloned().unwrap_or_default();
+            layout::load(ctx, &key, saved);
+            self.layout_key = Some(key);
+        }
+    }
+
+    fn handle_shortcut(&mut self, action: shortcuts::Action, ctx: &egui::Context) {
+        use shortcuts::Action as A;
+        match action {
+            // Azioni della toolbar: le esegue il pulsante, che conosce le condizioni per abilitarle.
+            A::Refresh | A::Fetch | A::Pull | A::Push | A::Stash => self.fired = Some(action),
+            A::Commit => {
+                if self.center == Center::Repo
+                    && let Some(repo) = &mut self.repo
+                {
+                    repo.request_commit();
+                }
+            }
+            A::Dashboard => {
+                if let Some(id) = self.active_ws.clone() {
+                    self.select_workspace(&id, ctx);
+                }
+            }
+            A::History | A::WorkingCopy => {
+                if let Some(repo) = &mut self.repo {
+                    repo.show_working_copy(action == A::WorkingCopy);
+                    self.center = Center::Repo;
+                }
+            }
+            A::Search | A::Timeline => {
+                if let Some(d) = &mut self.dashboard {
+                    d.show_tab(action == A::Search);
+                    self.center = Center::Dashboard;
+                }
+            }
+        }
+    }
+
+    fn show_shortcut_window(&mut self, ctx: &egui::Context) {
+        let Some(window) = &mut self.shortcut_window else {
+            return;
+        };
+        let theme = harmonia_theme::current(ctx);
+        let before = self.settings.shortcuts.clone();
+        let open = window.show(ctx, &theme, &mut self.settings.shortcuts);
+        if self.settings.shortcuts != before {
+            self.keymap = shortcuts::Keymap::new(&self.settings.shortcuts);
+            self.save_settings();
+        }
+        if !open {
+            self.shortcut_window = None;
         }
     }
 
@@ -948,6 +1068,15 @@ impl HarmoniaApp {
 
 impl eframe::App for HarmoniaApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.sync_layout(ctx);
+        if !self
+            .shortcut_window
+            .as_ref()
+            .is_some_and(shortcut_window::ShortcutWindow::is_capturing)
+            && let Some(action) = self.keymap.consume(ctx)
+        {
+            self.handle_shortcut(action, ctx);
+        }
         if self.themes_changed.swap(false, Ordering::AcqRel) {
             self.reload_themes(ctx);
         }
@@ -984,6 +1113,7 @@ impl eframe::App for HarmoniaApp {
         let bulk_theme = harmonia_theme::current(ui.ctx());
         self.show_bulk_dialog(&ui.ctx().clone(), &bulk_theme);
         self.show_theme_editor(&ui.ctx().clone());
+        self.show_shortcut_window(&ui.ctx().clone());
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
@@ -1034,10 +1164,9 @@ impl eframe::App for HarmoniaApp {
                 });
             });
 
-        egui::Panel::left("sidebar")
+        let sidebar_panel = crate::layout::left(ui.ctx(), "sidebar", 220.0)
             .frame(panel_frame)
             .resizable(true)
-            .default_size(220.0)
             .size_range(160.0..=480.0)
             .show(ui, |ui| {
                 let active_repo = if self.center == Center::Repo {
@@ -1062,6 +1191,7 @@ impl eframe::App for HarmoniaApp {
                     repo.sidebar(ui, &theme);
                 }
             });
+        crate::layout::remember_width(ui.ctx(), "sidebar", &sidebar_panel);
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.window_bg).inner_margin(Margin::same(16)))
@@ -1069,14 +1199,14 @@ impl eframe::App for HarmoniaApp {
                 if let Some(run) = &mut self.fetch
                     && run.visible
                 {
-                    egui::Panel::bottom("bulk_report")
+                    let bulk_report_panel = crate::layout::bottom(ui.ctx(), "bulk_report", 180.0)
                         .resizable(true)
-                        .default_size(180.0)
                         .frame(Frame::new().fill(tokens.panel_bg).inner_margin(Margin::same(8)))
                         .show(ui, |ui| {
                             ui.set_min_height(ui.available_height());
                             run.show(ui, &theme);
                         });
+                    crate::layout::remember_height(ui.ctx(), "bulk_report", &bulk_report_panel);
                 }
                 match self.center {
                     Center::Repo => {
@@ -1117,6 +1247,7 @@ impl eframe::App for HarmoniaApp {
                 theme_preview::show(ui, &theme);
             });
 
+        self.fired = None;
         self.frames += 1;
         if self.frames == 1 {
             tracing::info!(elapsed = ?self.launch.started.elapsed(), "primo frame");

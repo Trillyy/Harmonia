@@ -2,6 +2,44 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M5b — 2026-12-01
+
+Esito: **86 test** (5 nuovi, più l'estensione di due esistenti), tutti verdi; clippy (tutte le feature), fmt e
+cargo-deny puliti; nessun `Color32::from_*` fuori da `harmonia-theme`.
+
+### Aggiunti o estesi
+
+| Area | Verifiche | Perché |
+|---|---|---|
+| Temi integrati (`harmonia-theme/tests/themes.rs`) | i 10 temi si caricano senza diagnostica e sono completi; contrasto WCAG AA di testo, stato, ref, lane **e testo sopra l'accento** su tutti i temi, con le stesse regole della scheda Contrasto dell'editor (`edit::contrast_report`) | Il test ha trovato due problemi reali in Solarized Dark (testo base sulle superfici, testo sull'accento), corretti |
+| Temi di sintassi (`harmonia-syntax/tests/highlight.rs`) | ogni tema integrato indica un tema di sintassi esistente | Un nome sbagliato ricadrebbe in silenzio sul tema di riserva |
+| Editor dei temi (`themes.rs`, `draft_duplicate_edit_save_and_import`) | duplicato identico all'originale e id senza conflitti; palette che cambia anche i token ereditati; token, liste di lane, azzeramento (la sezione vuota sparisce dal file); salvataggio e ricarica dalla cartella con risultato identico all'anteprima; origine dei valori (`raw`, `palette`); importazione con id nuovo, TOML non valido o senza nome rifiutato | L'editor scrive file che l'app poi carica: anteprima e file devono coincidere |
+| Scorciatoie (`harmonia-ui/src/shortcuts.rs`, test unitari) | lettura e scrittura delle combinazioni (ordine dei modificatori libero, combinazioni non valide rifiutate); preset completi e senza conflitti; modifiche che sostituiscono, disattivano e creano conflitti segnalati; preset sconosciuto → predefinito | Logica pura, facile da rompere modificando i preset |
+
+### Misurato
+
+- Caricamento di sintassi e 32 temi di sintassi: 5 ms, in background.
+- Font utente: due file installati in 0,6 ms; font di icone incluso nell'eseguibile (+0,94 MB): primo frame 186–192 ms
+  con e senza icone, nessuna differenza misurabile.
+
+### Verificato a schermo (cattura della sola finestra, senza input simulato)
+
+- Nord, Gruvbox Light, Dracula come tema del workspace (sostituisce la modalità chiara globale).
+- Editor dei temi: token con origine, anteprima live su tutta l'app, scheda Contrasto con le coppie sotto soglia.
+  Durante la verifica è emerso un difetto di layout (righe disposte in orizzontale, finestra a tutto schermo), corretto.
+- Icone Phosphor (contorno e piene) in toolbar, sidebar, banner; font utente (Segoe UI, Consolas).
+- Layout per workspace: tre avvii senza modifiche danno valori identici (nessuna deriva delle misure); sidebar,
+  larghezza e visibilità delle colonne ripristinate dalle impostazioni.
+- Finestra delle scorciatoie con modifica, disattivazione e conflitto segnalato.
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| `layout.rs` (salvataggio dimensioni) | Poche righe di stato; il rischio vero (deriva delle misure) dipende da egui ed è stato verificato con avvii ripetuti. Candidato a test se il meccanismo cresce |
+| `fonts.rs` | Elenco della cartella e costruzione delle definizioni di egui; un font non valido viene scartato da egui con un avviso |
+| Pulsanti "Salva e usa", "Elimina" dell'editor e cattura del tasto nella finestra scorciatoie | Interazioni di UI senza clic simulati; la logica sottostante (bozza, salvataggio, parsing) è testata |
+
 ## Audit M5 — 2026-12-01
 
 Esito: **81 test** (11 nuovi), tutti verdi; clippy (tutte le feature), fmt e cargo-deny puliti.

@@ -9,7 +9,8 @@
 //! - `HARMONIA_CONFIG_DIR` — config dir alternativa.
 //! - `HARMONIA_START_VIEW=working-copy` — apre il repo indicato direttamente sulla working copy.
 //! - `HARMONIA_START_VIEW=search:<testo>` / `timeline` — apre la ricerca o la timeline dell'ultimo workspace.
-//! - `HARMONIA_START_VIEW=theme-editor` — apre l'editor dei temi.
+//! - `HARMONIA_START_VIEW=theme-editor[:contrast]` — apre l'editor dei temi.
+//! - `HARMONIA_START_VIEW=shortcuts` — apre la finestra delle scorciatoie.
 //! - `HARMONIA_START_VIEW=bulk-checkout:<branch>` — apre l'anteprima del checkout coordinato sull'ultimo workspace.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]

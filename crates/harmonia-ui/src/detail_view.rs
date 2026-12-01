@@ -226,9 +226,8 @@ impl DetailView {
         };
 
         let mut clicked_file = None;
-        egui::Panel::left("detail_meta")
+        let detail_meta_panel = crate::layout::left(ui.ctx(), "detail_meta", 340.0)
             .resizable(true)
-            .default_size(340.0)
             .size_range(220.0..=700.0)
             .frame(
                 egui::Frame::new()
@@ -244,6 +243,7 @@ impl DetailView {
                     self.file_request = request;
                 }
             });
+        crate::layout::remember_width(ui.ctx(), "detail_meta", &detail_meta_panel);
         if let Some(i) = clicked_file
             && Some(i) != self.file
         {

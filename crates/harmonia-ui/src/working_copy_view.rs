@@ -70,6 +70,8 @@ pub struct AfterWrite {
 
 #[derive(Debug)]
 pub struct WorkingCopyView {
+    /// Commit chiesto da scorciatoia: eseguito al prossimo frame se possibile.
+    commit_requested: bool,
     backend: Arc<dyn GitBackend>,
     runner: Arc<JobRunner>,
     repo: RepoHandle,
@@ -110,6 +112,7 @@ impl WorkingCopyView {
             subject: String::new(),
             body: String::new(),
             amend: false,
+            commit_requested: false,
             signoff: false,
             amend_task: None,
             job: None,
@@ -124,6 +127,11 @@ impl WorkingCopyView {
             return Some((job.label.as_str(), false));
         }
         self.message.as_ref().map(|(t, e)| (t.as_str(), *e))
+    }
+
+    /// Commit da scorciatoia (stesse condizioni del pulsante).
+    pub fn request_commit(&mut self) {
+        self.commit_requested = true;
     }
 
     pub fn is_busy(&self) -> bool {
@@ -352,9 +360,8 @@ impl WorkingCopyView {
                 );
             }
         }
-        egui::Panel::left("wc_files")
+        let wc_files_panel = crate::layout::left(ui.ctx(), "wc_files", 340.0)
             .resizable(true)
-            .default_size(340.0)
             .size_range(240.0..=640.0)
             .frame(
                 egui::Frame::new()
@@ -366,6 +373,7 @@ impl WorkingCopyView {
                 ui.separator();
                 self.file_lists(ui, theme, status, &ctx);
             });
+        crate::layout::remember_width(ui.ctx(), "wc_files", &wc_files_panel);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme.ui.window_bg))
             .show(ui, |ui| self.diff_panel(ui, theme, &ctx));
@@ -623,7 +631,8 @@ impl WorkingCopyView {
             && status.conflicts() == 0;
         ui.horizontal(|ui| {
             let label = if self.amend { "Amend commit" } else { "Commit" };
-            if ui.add_enabled(can_commit, egui::Button::new(label)).clicked() {
+            let requested = std::mem::take(&mut self.commit_requested);
+            if ui.add_enabled(can_commit, egui::Button::new(label)).clicked() || (requested && can_commit) {
                 let message = if self.body.trim().is_empty() {
                     self.subject.trim().to_owned()
                 } else {
