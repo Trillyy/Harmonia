@@ -1,0 +1,31 @@
+[package]
+name = "harmonia"
+description = "Harmonia — client Git desktop multi-repository"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "harmonia"
+path = "src/main.rs"
+
+[features]
+# Backend grafico. Misura M0 (Windows, RTX 5060): primo frame glow ~170 ms, wgpu 360–490 ms.
+# glow è il default; wgpu resta opzionale (`--features wgpu`, poi HARMONIA_RENDERER=wgpu).
+default = ["glow"]
+wgpu = ["eframe/wgpu"]
+glow = ["eframe/glow"]
+
+[dependencies]
+anyhow.workspace = true
+eframe.workspace = true
+harmonia-store.workspace = true
+harmonia-ui.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

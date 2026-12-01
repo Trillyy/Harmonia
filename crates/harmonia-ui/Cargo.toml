@@ -1,0 +1,19 @@
+[package]
+name = "harmonia-ui"
+description = "Applicazione egui di Harmonia"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+harmonia-store.workspace = true
+harmonia-theme.workspace = true
+harmonia-watch.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

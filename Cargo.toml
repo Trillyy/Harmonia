@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Crate interni
+harmonia-core = { path = "crates/harmonia-core" }
+harmonia-git = { path = "crates/harmonia-git" }
+harmonia-workspace = { path = "crates/harmonia-workspace" }
+harmonia-watch = { path = "crates/harmonia-watch" }
+harmonia-store = { path = "crates/harmonia-store" }
+harmonia-theme = { path = "crates/harmonia-theme" }
+harmonia-ui = { path = "crates/harmonia-ui" }
+
+# Esterni
+anyhow = "1"
+directories = "6"
+eframe = { version = "0.37", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "wayland",
+    "x11",
+] }
+egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+notify-debouncer-full = "0.8"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "1"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+# Regola del piano: nessun colore scritto a mano fuori da harmonia-theme (vedi clippy.toml).
+disallowed_methods = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+# Dipendenze ottimizzate anche in debug: egui/wgpu in debug puro sono lenti a renderizzare.
+opt-level = 2

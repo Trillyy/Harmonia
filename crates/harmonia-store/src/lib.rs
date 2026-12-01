@@ -1,0 +1,140 @@
+//! Persistenza di Harmonia: directory dell'app e impostazioni utente.
+//!
+//! Un file di impostazioni illeggibile o non valido non blocca l'avvio: si usano i default e si registra un warning.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Variabile d'ambiente che sostituisce la config dir (installazioni portable, test).
+pub const CONFIG_DIR_ENV: &str = "HARMONIA_CONFIG_DIR";
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("impossibile determinare la home directory dell'utente")]
+    NoHomeDir,
+    #[error("I/O su {path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("serializzazione delle impostazioni: {0}")]
+    Serialize(#[from] toml::ser::Error),
+}
+
+fn io_err(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
+    move |source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+/// Directory usate dall'app.
+#[derive(Debug, Clone)]
+pub struct AppDirs {
+    /// `%APPDATA%\Harmonia\config`, `~/.config/harmonia`, `~/Library/Application Support/Harmonia`.
+    pub config: PathBuf,
+    /// Log rotanti, nella data dir locale (non sincronizzata dai profili roaming).
+    pub logs: PathBuf,
+    /// Cache (grafo, indice di ricerca).
+    pub cache: PathBuf,
+}
+
+impl AppDirs {
+    pub fn discover() -> Result<Self, StoreError> {
+        if let Some(root) = std::env::var_os(CONFIG_DIR_ENV) {
+            let root = PathBuf::from(root);
+            return Ok(Self {
+                logs: root.join("logs"),
+                cache: root.join("cache"),
+                config: root,
+            });
+        }
+        let dirs = directories::ProjectDirs::from("", "", "Harmonia").ok_or(StoreError::NoHomeDir)?;
+        Ok(Self {
+            config: dirs.config_dir().to_path_buf(),
+            logs: dirs.data_local_dir().join("logs"),
+            cache: dirs.cache_dir().to_path_buf(),
+        })
+    }
+
+    /// Cartella dei temi utente (`*.toml`).
+    pub fn themes(&self) -> PathBuf {
+        self.config.join("themes")
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.config.join("settings.toml")
+    }
+
+    /// Crea le directory se mancano.
+    pub fn ensure(&self) -> Result<(), StoreError> {
+        for dir in [&self.config, &self.themes(), &self.logs, &self.cache] {
+            std::fs::create_dir_all(dir).map_err(io_err(dir))?;
+        }
+        Ok(())
+    }
+}
+
+/// Modalità chiaro/scuro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    /// Segue l'impostazione del sistema operativo.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearanceSettings {
+    pub mode: ThemeMode,
+    /// Tema usato in modalità chiara (id = nome del file senza estensione, o id di un tema integrato).
+    pub light_theme: String,
+    /// Tema usato in modalità scura.
+    pub dark_theme: String,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            mode: ThemeMode::System,
+            light_theme: "harmonia-light".into(),
+            dark_theme: "harmonia-dark".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub appearance: AppearanceSettings,
+}
+
+impl Settings {
+    /// Legge le impostazioni; se il file manca o non è valido restituisce i default.
+    pub fn load_or_default(path: &Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
+                tracing::warn!(path = %path.display(), %error, "impostazioni non valide, uso i default");
+                Self::default()
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "impostazioni illeggibili, uso i default");
+                Self::default()
+            }
+        }
+    }
+
+    /// Salva in modo atomico (file temporaneo + rename).
+    pub fn save(&self, path: &Path) -> Result<(), StoreError> {
+        let text = toml::to_string_pretty(self)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(io_err(parent))?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text).map_err(io_err(&tmp))?;
+        std::fs::rename(&tmp, path).map_err(io_err(path))
+    }
+}

@@ -1,0 +1,77 @@
+# Tema base scuro: deve definire TUTTI i token. I temi scuri senza `extends` ereditano da qui.
+[meta]
+name   = "Harmonia Dark"
+author = "Harmonia"
+kind   = "dark"
+
+[palette]
+bg0    = "#16191f"
+bg1    = "#1c2027"
+bg2    = "#252a33"
+bg3    = "#2e3440"
+bg4    = "#394150"
+fg0    = "#d7dce4"
+fg1    = "#8b93a3"
+fg2    = "#f2f4f8"
+accent = "#4fa3ff"
+red    = "#e06c75"
+green  = "#98c379"
+yellow = "#e5c07b"
+blue   = "#61afef"
+purple = "#c678dd"
+cyan   = "#56b6c2"
+orange = "#d19a66"
+
+[ui]
+window_bg         = "$bg0"
+panel_bg          = "$bg1"
+surface_bg        = "$bg2"
+surface_hover_bg  = "$bg3"
+surface_active_bg = "$bg4"
+extreme_bg        = "#101318"
+code_bg           = "$bg2"
+text              = "$fg0"
+text_muted        = "$fg1"
+text_strong       = "$fg2"
+accent            = "$accent"
+accent_text       = "#0b1220"
+selection_bg      = "#4fa3ff40"
+border            = "#2b313c"
+link              = "$accent"
+warning           = "$yellow"
+error             = "$red"
+
+[status]
+ok       = "$green"
+dirty    = "$yellow"
+ahead    = "$blue"
+behind   = "$purple"
+conflict = "$red"
+
+[diff]
+added_fg     = "$green"
+removed_fg   = "$red"
+added_bg     = "#98c37922"
+removed_bg   = "#e06c7522"
+added_word   = "#98c37955"
+removed_word = "#e06c7555"
+syntax_theme = "base16-ocean.dark"
+
+[refs]
+head          = "$accent"
+local_branch  = "$green"
+remote_branch = "$purple"
+tag           = "$yellow"
+stash         = "$fg1"
+
+[graph]
+lanes = ["$blue", "$purple", "$green", "$yellow", "$red", "$cyan", "$orange"]
+head  = "$accent"
+
+[typography]
+ui_font     = "default"
+mono_font   = "default"
+size        = 13.0
+line_height = 1.35
+ligatures   = true
+density     = "normal"

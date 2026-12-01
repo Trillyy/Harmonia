@@ -1,0 +1,14 @@
+[package]
+name = "harmonia-git"
+description = "Trait GitBackend e implementazioni (gix, git2, CLI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+harmonia-core.workspace = true
+
+[lints]
+workspace = true

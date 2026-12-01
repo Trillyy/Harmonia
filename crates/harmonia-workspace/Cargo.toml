@@ -1,0 +1,15 @@
+[package]
+name = "harmonia-workspace"
+description = "Workspace, manifest e orchestrazione multi-repo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+harmonia-core.workspace = true
+harmonia-git.workspace = true
+
+[lints]
+workspace = true

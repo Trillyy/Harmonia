@@ -1,0 +1,15 @@
+[package]
+name = "harmonia-watch"
+description = "File watcher con debounce"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+notify-debouncer-full.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

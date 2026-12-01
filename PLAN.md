@@ -1,0 +1,467 @@
+# Harmonia — Piano di progetto
+
+> Client Git desktop in Rust, ispirato a SourceTree, pensato fin dall'inizio per gestire **più repository insieme**
+> (es. un sistema a microservizi con un repo per servizio).
+
+---
+
+## 1. Visione e obiettivi
+
+**Problema.** I client Git classici (SourceTree, GitKraken, Fork) ragionano "un repo alla volta". Chi lavora su
+N microservizi deve aprire N tab, fare N fetch, creare N branch con lo stesso nome, controllare N stati a mano.
+
+**Harmonia** offre:
+
+1. Tutto ciò che ci si aspetta da un client Git grafico per **un singolo repo** (history graph, staging, diff, commit,
+   branch, merge/rebase, stash, remote).
+2. Un livello **Workspace**: un gruppo nominato di repository (es. `ecommerce-platform` = `api-gateway`, `orders`,
+   `payments`, `catalog`, …) su cui fare **operazioni di massa** e avere una **dashboard di stato unificata**.
+
+### Non-obiettivi (per la v1)
+
+- Hosting/gestione Pull Request lato GitHub/GitLab (valutare in v2 come integrazione).
+- Editor di codice integrato (solo diff/blame in sola lettura, più staging di hunk/righe).
+- Supporto a VCS diversi da Git.
+
+---
+
+## 2. Funzionalità
+
+### 2.1 Singolo repository (parità con SourceTree, priorità MVP)
+
+| Area | Funzionalità |
+|---|---|
+| History | Grafo dei commit (lane colorate), virtualizzato per repo con 100k+ commit; filtro per branch/autore/testo/path |
+| Dettaglio commit | Metadati, file modificati, diff, copia SHA |
+| Working copy | Lista file modificati/staged/untracked, stage/unstage file, **hunk e singole righe**, discard |
+| Commit | Messaggio (subject/body), amend, sign-off, GPG/SSH signing (delegato a git) |
+| Branch | Crea, checkout, rinomina, elimina, tracking upstream, ahead/behind |
+| Remote | Fetch, pull (merge/rebase), push (con/ senza force-with-lease), gestione remote |
+| Merge/Rebase | Merge, rebase, cherry-pick, revert, abort/continue; risoluzione conflitti (ours/theirs + tool esterno) |
+| Stash | Crea (anche parziale), applica, pop, drop, visualizza |
+| Tag | Crea (lightweight/annotated), elimina, push |
+| Altro | Blame, file history, submodule (sola visualizzazione in v1), `.gitignore` da UI |
+
+### 2.2 Multi-repository (il differenziatore)
+
+| Funzionalità | Descrizione |
+|---|---|
+| **Workspace** | Gruppo nominato di repo; un repo può stare in più workspace. Import da cartella (scan ricorsivo di `.git`), da lista di URL (clone in batch) o da file manifest |
+| **Dashboard** | Tabella con una riga per repo: branch corrente, ahead/behind, dirty/clean, conflitti, ultimo fetch, ultimo commit. Ordinabile e filtrabile ("solo dirty", "solo behind") |
+| **Fetch/Pull All** | Su tutti i repo del workspace in parallelo, con concorrenza limitata e report esiti |
+| **Branch coordinati** | Crea / checkout / elimina lo stesso branch (es. `feature/JIRA-123`) su una selezione di repo |
+| **Commit coordinato** | Stesso messaggio di commit su più repo (ognuno con il proprio staging) |
+| **Push coordinato** | Push del branch corrente su tutti i repo selezionati |
+| **Tag/Release coordinati** | Tag con lo stesso nome su più repo |
+| **Ricerca cross-repo** | Cerca commit per messaggio/autore/SHA/ID ticket in tutti i repo del workspace |
+| **Timeline unificata** | Vista cronologica dei commit di tutti i repo del workspace (utile per capire "cosa è cambiato ieri") |
+| **Profili per workspace** | Identità git (nome/email), comandi custom, filtri salvati |
+| **Comandi custom** | Script utente eseguibili su ogni repo (es. `cargo build`, `mvn test`) con output aggregato |
+| **Manifest** | File `harmonia.toml` versionabile che descrive il workspace (repo, URL, branch di default), così un team può condividerlo |
+
+Ogni operazione di massa produce un **report per repo** (✅ ok, ⚠️ skip con motivo, ❌ errore con dettaglio) e non si
+blocca al primo fallimento. Le operazioni distruttive mostrano un'anteprima e chiedono conferma.
+
+### 2.3 Personalizzazione e temi (requisito di primo livello)
+
+La personalizzazione non è una rifinitura finale: il sistema di temi entra nell'architettura da M0 e **nessun colore,
+font o spaziatura è scritto a mano nei widget**. Ogni widget legge i valori da token semantici del tema attivo.
+
+| Funzionalità | Descrizione |
+|---|---|
+| **Temi integrati** | Almeno: Harmonia Light, Harmonia Dark, High Contrast, Solarized Light/Dark, Nord, Dracula, Gruvbox |
+| **Temi utente** | File `.toml` nella cartella `themes/` della config dir; caricati all'avvio e **ricaricati a caldo** quando cambiano |
+| **Ereditarietà** | Un tema può dichiarare `extends = "harmonia-dark"` e ridefinire solo alcuni token |
+| **Editor di temi in-app** | Color picker per ogni token, anteprima live su una schermata campione (grafo, diff, dashboard), "Duplica e modifica", esporta/importa `.toml` |
+| **Segui il sistema** | Cambio automatico chiaro/scuro in base all'OS, con un tema scelto per ciascuna modalità |
+| **Tema per workspace** | Opzionale: un accento o tema diverso per workspace (riconoscere a colpo d'occhio "sto lavorando su infra") |
+| **Tipografia** | Font UI e font monospace (diff, SHA) separati, dimensione, interlinea, legature on/off; caricamento di font utente |
+| **Densità** | Compatta / normale / comoda (altezza righe, padding) |
+| **Colori del dominio** | Palette delle lane del grafo, colori diff (aggiunte/rimozioni/intra-riga), badge di stato, colori dei ref (branch locali, remoti, tag, HEAD), tema di syntax highlighting (`syntect`) abbinato |
+| **Layout** | Pannelli ridimensionabili, mostrabili o nascosti e riordinabili, salvati per workspace; colonne della dashboard configurabili |
+| **Scorciatoie** | Tutte rimappabili (file `keybindings.toml` + UI), preset "SourceTree" e "VS Code" |
+| **Icone** | Set di icone sostituibile (SVG), colorate dal tema |
+
+Formato tema (bozza):
+
+```toml
+[meta]
+name    = "Midnight Ocean"
+author  = "…"
+extends = "harmonia-dark"     # opzionale
+kind    = "dark"              # dark | light
+
+[palette]                     # colori base riutilizzabili nei token
+bg0 = "#0b1220"
+bg1 = "#111a2e"
+fg0 = "#d8e1f0"
+accent = "#4fb3ff"
+
+[ui]                          # token semantici: si possono riferire alla palette con "$nome"
+window_bg      = "$bg0"
+panel_bg       = "$bg1"
+text           = "$fg0"
+text_muted     = "#7a879e"
+accent         = "$accent"
+selection_bg   = "#4fb3ff33"
+border         = "#1f2a44"
+
+[status]
+dirty    = "#e5c07b"
+ahead    = "#61afef"
+behind   = "#c678dd"
+conflict = "#e06c75"
+ok       = "#98c379"
+
+[diff]
+added_bg     = "#98c37922"
+removed_bg   = "#e06c7522"
+added_word   = "#98c37955"
+removed_word = "#e06c7555"
+syntax_theme = "base16-ocean.dark"
+
+[graph]
+lanes = ["#61afef", "#c678dd", "#98c379", "#e5c07b", "#e06c75", "#56b6c2"]
+head  = "$accent"
+
+[typography]
+ui_font    = "Inter"
+mono_font  = "JetBrains Mono"
+size       = 13.0
+density    = "normal"         # compact | normal | comfortable
+```
+
+Validazione: i temi utente non validi o incompleti non bloccano l'app. I token mancanti ricadono sul tema padre o su
+quello di default, e gli errori compaiono nell'editor di temi. Un controllo di contrasto (WCAG AA) segnala le
+combinazioni testo/sfondo poco leggibili.
+
+---
+
+## 3. Scelte tecnologiche
+
+| Ambito | Scelta | Motivazione |
+|---|---|---|
+| Linguaggio | Rust stable (edition 2024) | Requisito; performance e sicurezza |
+| GUI | **`egui` / `eframe`** (backend `glow`, misurato in M0) | Puro Rust, cross-platform, ottimo per liste virtualizzate e disegno custom (grafo commit) tramite `Painter`, iterazione molto rapida. La UI resta un sottile strato sopra i crate di dominio, quindi sostituibile (es. Iced) senza toccare la logica |
+| Git — lettura | **`gix` (gitoxide)** | Veloce, puro Rust, ottimo per revwalk, status, diff, lettura oggetti su repo grandi |
+| Git — scrittura locale | **`git2` (libgit2)** dove `gix` non copre ancora (rebase, cherry-pick, stash, merge) | Maturo e completo |
+| Git — rete e hook | **CLI `git`** invocata come processo | Rispetta al 100% la configurazione utente: SSH agent, credential manager, hook, signing, proxy. Evita di reimplementare l'autenticazione |
+| Async / job | `tokio` (runtime multi-thread) + canali verso la UI | Esecuzione parallela di operazioni su N repo senza bloccare il rendering |
+| File watching | `notify` (+ debounce) | Aggiornamento automatico di status/dashboard |
+| Config & persistenza | `serde` + `toml`, `directories` | Config utente e lista workspace in `%APPDATA%\Harmonia` / `~/.config/harmonia` |
+| Cache | `redb` (o SQLite via `rusqlite`) | Cache del grafo/indice di ricerca cross-repo |
+| Errori | `thiserror` (librerie), `anyhow` (app) | Standard |
+| Logging | `tracing` + `tracing-subscriber` (file rotanti) | Diagnostica |
+| Syntax highlight diff | `syntect` | Diff colorati per linguaggio, tema abbinato al tema UI |
+| Temi | Crate dedicato `harmonia-theme`: token → `egui::Visuals`/`Style` + token di dominio; hot-reload via `notify` | Personalizzazione profonda senza toccare i widget |
+| Icone | SVG via `egui_extras` (`resvg`), tinta dal tema | Set di icone sostituibile |
+| Test | `tempfile`, `insta` (snapshot), `rstest` | Repo fixture generati al volo |
+
+> **Regola:** l'astrazione `GitBackend` nasconde quale implementazione (gix / git2 / CLI) serve ciascuna operazione.
+> Si parte con quella più affidabile e si migra a `gix` man mano che copre più casi.
+
+---
+
+## 4. Architettura
+
+### 4.1 Struttura della cargo workspace
+
+```
+harmonia/
+├── Cargo.toml                 # [workspace]
+├── PLAN.md
+├── crates/
+│   ├── harmonia-core/         # Tipi di dominio puri: RepoId, Commit, Branch, FileStatus, Diff, errori. Nessuna I/O
+│   ├── harmonia-git/          # Trait GitBackend + impl (gix, git2, cli). Operazioni su UN repo
+│   ├── harmonia-workspace/    # Workspace, manifest, orchestrazione multi-repo, job runner, report
+│   ├── harmonia-watch/        # File watcher e invalidazione cache
+│   ├── harmonia-store/        # Persistenza config, workspace, cache
+│   ├── harmonia-theme/        # Modello tema, parsing/validazione TOML, ereditarietà, temi integrati, mappatura su egui
+│   ├── harmonia-ui/           # App egui: viste, widget (grafo, diff, dashboard), stato UI. Usa SOLO token del tema
+│   └── harmonia-cli/          # (opzionale) CLI headless: `harmonia ws fetch ecommerce`
+├── app/                       # binario `harmonia` (main, packaging, icone)
+└── tests/fixtures/            # script per generare repo di test
+```
+
+### 4.2 Flusso dei dati
+
+```
+ ┌───────────── UI (egui, thread principale) ─────────────┐
+ │  Viste leggono uno snapshot immutabile di AppState      │
+ │  Le azioni utente diventano Command inviati al runtime  │
+ └───────────────▲───────────────────────────┬────────────┘
+                 │ Event (progress, result)  │ Command
+ ┌───────────────┴───────────────────────────▼────────────┐
+ │  JobRunner (tokio)  — coda, concorrenza max N,          │
+ │  cancellazione, timeout, un lock per repo               │
+ └───────────────▲───────────────────────────┬────────────┘
+                 │                           │
+        harmonia-workspace           harmonia-git (GitBackend)
+                 │                           │
+            harmonia-watch  ◄──── filesystem / .git
+```
+
+Principi:
+
+- **La UI non fa mai I/O.** Invia `Command`, riceve `Event`, ridisegna.
+- **Un lock per repository**: due operazioni di scrittura sullo stesso repo sono serializzate; repo diversi lavorano
+  in parallelo.
+- **Operazioni di massa = fan-out di operazioni singole**, con report aggregato. Nessuna logica Git duplicata.
+- **Cancellabili**: ogni job ha un `CancellationToken`; i processi `git` figli vengono terminati.
+
+### 4.3 Interfacce chiave (bozza)
+
+```rust
+pub trait GitBackend: Send + Sync {
+    fn status(&self, repo: &RepoHandle) -> Result<RepoStatus>;
+    fn log(&self, repo: &RepoHandle, query: &LogQuery) -> Result<CommitPage>;
+    fn diff(&self, repo: &RepoHandle, target: DiffTarget) -> Result<Diff>;
+    fn stage(&self, repo: &RepoHandle, sel: &Selection) -> Result<()>;
+    fn commit(&self, repo: &RepoHandle, msg: &CommitMessage, opts: CommitOpts) -> Result<Oid>;
+    fn checkout(&self, repo: &RepoHandle, target: &RefName, opts: CheckoutOpts) -> Result<()>;
+    async fn fetch(&self, repo: &RepoHandle, opts: FetchOpts, progress: ProgressSink) -> Result<FetchSummary>;
+    async fn push(&self, repo: &RepoHandle, opts: PushOpts, progress: ProgressSink) -> Result<PushSummary>;
+    // ...
+}
+
+pub struct Workspace {
+    pub id: WorkspaceId,
+    pub name: String,
+    pub repos: Vec<RepoEntry>,       // path, alias, remote URL, default branch, tag/gruppi
+    pub profile: Option<GitIdentity>,
+}
+
+pub enum BulkOp {
+    Fetch, Pull(PullMode), Push(PushOpts),
+    CreateBranch { name: String, from: BaseRef, checkout: bool },
+    Checkout { branch: String, if_missing: MissingPolicy },
+    Commit { message: CommitMessage },
+    Tag { name: String, message: Option<String> },
+    RunCommand { cmd: String },
+}
+
+pub struct BulkReport { pub results: Vec<(RepoId, Outcome)> }   // Ok | Skipped(reason) | Failed(error)
+```
+
+### 4.4 Formato manifest (`harmonia.toml`)
+
+```toml
+[workspace]
+name = "ecommerce-platform"
+root = "."                      # path relativo dei repo
+
+[[repo]]
+name   = "api-gateway"
+url    = "git@github.com:acme/api-gateway.git"
+path   = "api-gateway"
+branch = "main"
+tags   = ["edge"]
+
+[[repo]]
+name   = "orders"
+url    = "git@github.com:acme/orders.git"
+path   = "services/orders"
+branch = "develop"
+tags   = ["core"]
+```
+
+---
+
+## 4.5 Performance (requisito di primo livello)
+
+**Regola di processo:** prima di implementare qualcosa che può rallentare in modo sensibile l'app (avvio, frame,
+refresh dello stato, operazioni di massa), lo si **segnala e se ne discutono le alternative prima di scrivere codice**.
+
+Budget di riferimento (macchina di sviluppo media, cache calda):
+
+| Scenario | Budget |
+|---|---|
+| Avvio a finestra utilizzabile | < 500 ms |
+| Frame UI (scroll del grafo, dashboard) | < 8 ms (120 fps), mai lavoro I/O sul thread UI |
+| Apertura history di un repo da 100k+ commit | prima pagina < 150 ms, il resto caricato in streaming |
+| Status di un repo medio (~10k file) | < 100 ms |
+| Dashboard di 50 repo | < 1 s con stato completo, prime righe subito |
+| Apertura diff di un file | < 50 ms per i primi 1000 righe |
+| Memoria a riposo con 1 workspace da 20 repo | < 200 MB |
+
+Principi:
+
+- **Repaint solo su eventi**: egui ridisegna solo su input o `Event` dal runtime, niente loop continuo a riposo.
+- **Virtualizzazione ovunque**: grafo, liste file, diff, dashboard renderizzano solo le righe visibili.
+- **Lavoro pigro e incrementale**: revwalk paginato, layout delle lane calcolato a blocchi e messo in cache,
+  syntax highlighting solo delle righe visibili e in background.
+- **Status economico**: sfruttare `core.untrackedCache` e `core.fsmonitor` dove disponibili; il watcher osserva
+  `.git` e la working tree escludendo i path ignorati (`target/`, `node_modules/`, …).
+- **Concorrenza limitata** nelle operazioni di massa (default = n. core, configurabile) per non saturare disco e rete.
+- **Misurare, non indovinare**: `tracing` con span sui percorsi critici, benchmark `criterion` sui budget sopra,
+  profiling con `cargo flamegraph` / Tracy prima di ottimizzare.
+
+### Punti di attenzione già noti nel piano
+
+| Punto | Rischio | Mitigazione prevista |
+|---|---|---|
+| Processi `git` CLI per fetch/pull/push | Su Windows avviare un processo costa ~10–30 ms; con molti repo si somma | Solo per operazioni di rete (già lente per natura); mai per status/log |
+| Status con `git2` su working tree grandi (Windows) | Può richiedere secondi | Status via `gix` (o `git status --porcelain=v2` con fsmonitor), `git2` escluso dallo status |
+| `syntect` su diff grandi | Highlighting lento (decine di ms per migliaia di righe) | Solo righe visibili, in background, cache per blob; oltre una soglia diff senza colori |
+| File watcher su molti repo | Molti handle e raffiche di eventi | Debounce, esclusione dei path ignorati, pausa dei watcher dei workspace non attivi |
+| Ricerca e timeline cross-repo | Scansione di tutta la history di N repo | Indice incrementale in cache (`redb`), aggiornato dopo i fetch |
+| Due backend Git (`gix` + `git2`) | Binario più grande, compilazione più lenta (non runtime) | Accettabile; `git2` rimovibile quando `gix` copre le scritture |
+| Avvio di `wgpu` | Inizializzazione GPU può costare 100–300 ms | **Misurato in M0** (Windows 11, RTX 5060, release): primo frame `glow` ~170 ms, `wgpu` 360–490 ms. Scelto `glow` come default; `wgpu` resta feature opzionale (`--features wgpu`, `HARMONIA_RENDERER=wgpu`) |
+| Hot-reload dei temi | Trascurabile | — |
+
+## 5. UI / UX
+
+Layout principale (stile SourceTree):
+
+```
+┌──────────────┬─────────────────────────────────────────────────────────┐
+│ WORKSPACES   │  Toolbar: Fetch  Pull  Push  Branch  Stash  ▸ Bulk ops  │
+│ ▾ ecommerce  ├─────────────────────────────────────────────────────────┤
+│   ● gateway  │                                                         │
+│   ● orders ↑2│   Vista centrale:                                       │
+│   ● payments*│    - Dashboard (workspace selezionato)                  │
+│ ▸ infra      │    - History graph (repo selezionato)                   │
+│──────────────│    - Working copy / staging                             │
+│ BRANCHES     ├─────────────────────────────────────────────────────────┤
+│ REMOTES      │   Pannello dettaglio: diff / commit info / report bulk  │
+│ TAGS, STASH  │                                                         │
+└──────────────┴─────────────────────────────────────────────────────────┘
+│ Status bar: job in corso (3/12 fetch…) · notifiche                      │
+```
+
+- **Sidebar ad albero**: workspace → repo, con badge (↑ ahead, ↓ behind, `*` dirty, ⚠ conflitto).
+- **Selezione multipla di repo** (Ctrl/Shift) abilita il menu "Bulk ops" sulla selezione.
+- **Command palette** (Ctrl+K / Ctrl+Shift+P) per tutte le azioni, incluso "Cambia tema" con anteprima al passaggio.
+- **Impostazioni → Aspetto**: selettore temi con miniature, editor di temi, font, densità, layout (vedi §2.3).
+- i18n (it/en) con `fluent`.
+
+---
+
+## 6. Roadmap per milestone
+
+Ogni milestone termina con una build utilizzabile e con l'audit dei test descritto al §7.
+
+### M0 — Fondamenta (1–2 settimane)
+- [x] Cargo workspace e crate vuoti, lint (`clippy -D warnings`, `rustfmt`), `cargo-deny`
+- [x] CI GitHub Actions: build + clippy + test esistenti su Windows, macOS, Linux *(scritta; da verificare al primo push)*
+- [x] Finestra `eframe` vuota, logging `tracing`, config dir
+- [x] Misura del tempo di avvio con `wgpu` vs `glow` e scelta del backend grafico → **glow** (vedi §4.5)
+- [x] **`harmonia-theme`**: modello token, parsing TOML, ereditarietà `extends`, fallback, mappatura su `egui::Visuals`
+- [x] Temi integrati Harmonia Light e Harmonia Dark, "segui il sistema", hot-reload dei temi utente
+- [ ] Audit dei test di fine milestone (§7)
+
+### M1 — Repo singolo in sola lettura (2–3 settimane)
+- [ ] Apri repo, `RepoStatus` (branch, ahead/behind, file modificati)
+- [ ] History con paginazione + **grafo commit** (algoritmo lane assignment) virtualizzato
+- [ ] Dettaglio commit + diff con syntax highlight
+- [ ] Sidebar branch/remote/tag/stash
+- [ ] File watcher → refresh automatico
+
+### M2 — Workspace e dashboard (2 settimane)
+- [ ] Modello `Workspace`, persistenza, CRUD da UI
+- [ ] Import: scan cartella, manifest `harmonia.toml`
+- [ ] Dashboard multi-repo con stato live, filtri e ordinamento
+- [ ] JobRunner con concorrenza limitata, progress, cancellazione
+- [ ] **Fetch All** con report
+
+### M3 — Working copy e commit (2–3 settimane)
+- [ ] Stage/unstage file, hunk, righe; discard
+- [ ] Commit, amend, firma (delegata a git)
+- [ ] Checkout, crea/rinomina/elimina branch
+- [ ] Pull (merge/rebase) e push con progress, gestione errori di autenticazione
+
+### M4 — Operazioni di massa (2 settimane)
+- [ ] Branch coordinati (create/checkout/delete) con policy per repo dove il branch manca
+- [ ] Pull All, Push All, commit coordinato, tag coordinati
+- [ ] Clone in batch da manifest/lista URL
+- [ ] Comandi custom per repo con output aggregato
+- [ ] Anteprima + conferma per operazioni distruttive
+
+### M5 — Funzioni avanzate (3 settimane)
+- [ ] Merge, rebase, cherry-pick, revert, con abort/continue
+- [ ] UI risoluzione conflitti + integrazione merge tool esterno
+- [ ] Stash completo (anche parziale), blame, file history
+- [ ] Ricerca cross-repo e timeline unificata (con indice in cache)
+
+### M5b — Personalizzazione completa (1–2 settimane)
+- [ ] Tutti i temi integrati (High Contrast, Solarized, Nord, Dracula, Gruvbox)
+- [ ] Editor di temi in-app con anteprima live, duplica/esporta/importa, controllo contrasto WCAG
+- [ ] Font, densità, set di icone, tema per workspace
+- [ ] Layout dei pannelli salvato per workspace, colonne dashboard configurabili
+- [ ] Scorciatoie rimappabili con preset
+
+### M6 — Rifinitura e rilascio 1.0 (2 settimane)
+- [ ] Performance: repo da 100k+ commit, workspace da 50+ repo (target: dashboard < 1 s a cache calda)
+- [ ] Command palette, i18n
+- [ ] Packaging: MSI (`cargo-wix`), `.dmg`, AppImage/`.deb` (`cargo-packager` o `cargo-dist`), auto-update
+- [ ] Documentazione utente
+
+### Dopo la 1.0 (backlog)
+- Integrazione GitHub/GitLab/Azure DevOps (PR, CI status per repo nella dashboard)
+- Git LFS, submodule completi, worktree
+- Grafo delle dipendenze tra microservizi (da manifest)
+- Plugin / scripting
+
+---
+
+## 7. Strategia di test
+
+**Approccio: audit periodico, non test a ogni modifica.** Non si scrivono test insieme a ogni singola richiesta o
+feature. Al termine di ogni milestone, o quando si sospetta una regressione, si fa un **audit dei test su tutta
+l'applicazione**:
+
+1. Mappare i moduli e le funzionalità esistenti e i test che li coprono (`cargo llvm-cov` per un report di copertura
+   come supporto, non come obiettivo numerico).
+2. Individuare i buchi **che contano**: logica Git che può corrompere o perdere dati (staging, commit, rebase, operazioni
+   di massa, discard), algoritmi non banali (lane del grafo, parsing di diff e manifest, risoluzione dei temi),
+   gestione degli errori parziali nelle operazioni multi-repo.
+3. Scrivere i test **solo dove servono**. Codice di UI banale, getter e glue code non vanno testati per principio.
+4. Annotare l'esito dell'audit (cosa è stato aggiunto e cosa è stato volutamente lasciato scoperto) in `docs/test-audit.md`.
+
+Tipologie di test da usare quando l'audit le ritiene necessarie:
+
+| Livello | Cosa | Come |
+|---|---|---|
+| Unit | Tipi di dominio, algoritmo lane del grafo, parser manifest | test puri, `insta` per snapshot del layout grafo |
+| Temi | Parsing, ereditarietà, fallback, temi integrati validi e con contrasto sufficiente | test puri su `harmonia-theme` |
+| Integrazione `harmonia-git` | Ogni operazione del `GitBackend` | Repo reali creati in `tempfile`, confronto con output `git` CLI |
+| Integrazione multi-repo | Operazioni di massa, errori parziali, cancellazione | Workspace fixture con 5–10 repo + remote bare locali |
+| UI | Logica di stato (Command → Event → AppState) | Test sul reducer, senza rendering |
+| Performance | Repo grandi (es. clone di `linux` o `rust`) | Benchmark `criterion` su log/status/grafo |
+
+Il generatore di repo fixture viene costruito al primo audit che ne ha bisogno, non in anticipo.
+
+---
+
+## 8. Rischi e mitigazioni
+
+| Rischio | Mitigazione |
+|---|---|
+| `gix` non copre tutte le operazioni di scrittura | Astrazione `GitBackend` con fallback su `git2` / CLI |
+| Autenticazione (SSH, HTTPS, 2FA, credential manager) complessa | Delegata interamente alla CLI `git` installata; Harmonia ne verifica la presenza all'avvio |
+| Performance UI con grafi enormi | Virtualizzazione, paginazione del revwalk, cache del layout delle lane |
+| Operazioni di massa che lasciano repo in stati misti | Pre-check (dirty, conflitti) prima di eseguire, report chiaro, nessuna azione distruttiva implicita |
+| Colori scritti a mano che sfuggono al sistema di temi | Regola: i widget leggono solo token del tema; lint/grep in CI per `Color32::from_rgb` fuori da `harmonia-theme` |
+| Temi utente rotti o illeggibili | Validazione con fallback, controllo contrasto, ripristino rapido del tema di default (anche da riga di comando) |
+| Limiti di egui (testo ricco, accessibilità) | UI isolata nel crate `harmonia-ui`; logica e stato indipendenti dal framework |
+| Differenze tra OS (path, line ending, case sensitivity) | CI su 3 OS fin da M0, test fixture con CRLF e nomi file unicode |
+
+---
+
+## 9. Convenzioni di sviluppo
+
+- Branch `main` sempre compilabile; feature branch + PR con CI verde.
+- Conventional Commits (`feat:`, `fix:`, `refactor:` …) per generare changelog.
+- `#![deny(unsafe_code)]` nei crate di dominio; `unsafe` solo dove inevitabile e documentato.
+- Nessun `unwrap()` fuori dai test; errori tipizzati con contesto.
+- Licenza da definire (suggerito: MIT OR Apache-2.0, coerente con l'ecosistema Rust; attenzione: `git2` linka libgit2 con licenza GPLv2 + linking exception, compatibile).
+
+---
+
+## 10. Prossimi passi immediati
+
+1. `git init`, creazione della cargo workspace e dei crate vuoti (M0).
+2. Spike tecnico di 2–3 giorni: grafo commit in egui su un repo grande con `gix`, **già colorato tramite token di
+   tema**, per validare insieme GUI, backend e sistema di temi.
+3. Definire i tipi di `harmonia-core`, il trait `GitBackend` e il modello token di `harmonia-theme`.
+4. Avviare M1.

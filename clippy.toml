@@ -1,0 +1,11 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# I widget devono leggere i colori dai token del tema. harmonia-theme fa `#![allow(clippy::disallowed_methods)]`.
+disallowed-methods = [
+    { path = "egui::Color32::from_rgb", reason = "usa un token di harmonia-theme" },
+    { path = "egui::Color32::from_rgba_unmultiplied", reason = "usa un token di harmonia-theme" },
+    { path = "egui::Color32::from_rgba_premultiplied", reason = "usa un token di harmonia-theme" },
+    { path = "egui::Color32::from_gray", reason = "usa un token di harmonia-theme" },
+    { path = "egui::Color32::from_hex", reason = "usa un token di harmonia-theme" },
+]
