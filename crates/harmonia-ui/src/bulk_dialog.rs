@@ -325,19 +325,23 @@ impl BulkDialog {
                         .desired_width(400.0),
                 );
                 ui.label(RichText::new(tr().bulk_delete_note()).small());
-                ui.checkbox(&mut self.force, tr().bulk_force_delete());
+                ui.checkbox(&mut self.force, tr().bulk_force_delete())
+                    .on_hover_text(tr().help_force_delete());
                 if self.force {
                     warn(ui, tr().bulk_force_delete_warning());
                 }
             }
             BulkKind::PullAll => {
-                ui.radio_value(&mut self.pull_mode, PullMode::Merge, "Merge");
-                ui.radio_value(&mut self.pull_mode, PullMode::Rebase, "Rebase");
+                ui.radio_value(&mut self.pull_mode, PullMode::Merge, "Merge")
+                    .on_hover_text(tr().help_merge());
+                ui.radio_value(&mut self.pull_mode, PullMode::Rebase, "Rebase")
+                    .on_hover_text(tr().help_rebase());
                 ui.radio_value(
                     &mut self.pull_mode,
                     PullMode::FastForwardOnly,
                     tr().bulk_ff_only(),
-                );
+                )
+                .on_hover_text(tr().help_ff());
                 ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
             }
             BulkKind::PushAll => {
@@ -351,7 +355,8 @@ impl BulkDialog {
                         .desired_rows(3)
                         .desired_width(400.0),
                 );
-                ui.checkbox(&mut self.signoff, "Sign-off");
+                ui.checkbox(&mut self.signoff, "Sign-off")
+                    .on_hover_text(tr().help_signoff());
                 ui.label(RichText::new(tr().bulk_commit_note()).small());
             }
             BulkKind::Tag => {
@@ -365,7 +370,8 @@ impl BulkDialog {
                         .hint_text(tr().bulk_tag_message_hint())
                         .desired_rows(2)
                         .desired_width(400.0),
-                );
+                )
+                .on_hover_text(tr().help_tag_annotated());
                 ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
             BulkKind::Clone => {

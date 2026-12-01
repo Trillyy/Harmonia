@@ -4,6 +4,7 @@ mod app;
 mod bulk;
 mod common;
 mod dashboard;
+mod help;
 mod history;
 mod menu;
 mod remote;

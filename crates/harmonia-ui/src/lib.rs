@@ -396,9 +396,12 @@ impl HarmoniaApp {
                 NetDialog::Pull(mode) => {
                     use harmonia_core::repo::PullMode;
                     ui.heading(tr().pull_of(&entry.name()));
-                    ui.radio_value(mode, PullMode::Merge, tr().pull_merge());
-                    ui.radio_value(mode, PullMode::Rebase, tr().pull_rebase());
-                    ui.radio_value(mode, PullMode::FastForwardOnly, tr().pull_ff_only());
+                    ui.radio_value(mode, PullMode::Merge, tr().pull_merge())
+                        .on_hover_text(tr().help_merge());
+                    ui.radio_value(mode, PullMode::Rebase, tr().pull_rebase())
+                        .on_hover_text(tr().help_rebase());
+                    ui.radio_value(mode, PullMode::FastForwardOnly, tr().pull_ff_only())
+                        .on_hover_text(tr().help_ff());
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("Pull").clicked() {
@@ -419,12 +422,13 @@ impl HarmoniaApp {
                     ui.heading(tr().push_of(&entry.name()));
                     match &info.branch {
                         None => {
-                            ui.label(tr().push_detached());
+                            ui.label(tr().push_detached()).on_hover_text(tr().help_detached());
                         }
                         Some(branch) => {
                             match &info.upstream {
                                 Some(up) => {
-                                    ui.label(format!("{branch} → {up}"));
+                                    ui.label(format!("{branch} → {up}"))
+                                        .on_hover_text(tr().help_upstream());
                                     ui.label(tr().commits_to_push(info.ahead as usize));
                                     if info.behind > 0 {
                                         ui.label(RichText::new(tr().remote_ahead(info.behind as usize)));
@@ -432,7 +436,8 @@ impl HarmoniaApp {
                                 }
                                 None => match info.remote.clone() {
                                     Some(remote) => {
-                                        ui.checkbox(set_upstream, tr().push_set_upstream(&remote, branch));
+                                        ui.checkbox(set_upstream, tr().push_set_upstream(&remote, branch))
+                                            .on_hover_text(tr().help_set_upstream());
                                         if info.remotes.len() > 1 {
                                             let mut chosen = remote;
                                             egui::ComboBox::from_label(tr().push_remote_label())
@@ -450,7 +455,8 @@ impl HarmoniaApp {
                                     }
                                 },
                             }
-                            ui.checkbox(force, tr().push_force());
+                            ui.checkbox(force, tr().push_force())
+                                .on_hover_text(tr().help_force_lease());
                             if *force {
                                 ui.label(RichText::new(tr().push_force_warning()).strong());
                             }

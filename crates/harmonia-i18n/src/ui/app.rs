@@ -20,13 +20,13 @@ strings! {
 
     // Toolbar
     network_busy => "Un'operazione di rete è già in corso", "A network operation is already running";
-    fetch_hint => "Scarica le novità da tutti i remote", "Download changes from all remotes";
+    fetch_hint => "Fetch: scarica le novità da tutti i remote senza toccare i tuoi branch né i file. Dopo, ↓ mostra quanti commit puoi integrare con pull.", "Fetch: downloads changes from all remotes without touching your branches or files. Afterwards, ↓ shows how many commits you can integrate with pull.";
     pull_all_hint => "Pull di tutti i repo, con anteprima", "Pull all repos, with preview";
     push_all_hint => "Push di tutti i repo, con anteprima", "Push all repos, with preview";
-    pull_hint => "Integra le novità del remote", "Integrate the remote's changes";
+    pull_hint => "Pull: fetch + integrazione delle novità del remote nel branch corrente (merge, rebase o solo fast-forward).", "Pull: fetch + integration of the remote's changes into the current branch (merge, rebase or fast-forward only).";
     push_hint => "Pubblica il branch corrente", "Push the current branch";
     stash_hint => "Metti da parte le modifiche (anche solo alcuni file)", "Set changes aside (even just some files)";
-    bulk_ops => "Bulk ops…", "Bulk ops…";
+    bulk_ops => "Operazioni di massa…", "Bulk ops…";
     repo_path_hint => "Percorso di un repository", "Path of a repository";
     open => "Apri", "Open";
     refresh => "Aggiorna", "Refresh";

@@ -14,7 +14,6 @@ strings! {
     wc_discard_changes => "Scarta modifiche…", "Discard changes…";
     wc_subject_hint => "Oggetto (riga di riepilogo)", "Subject (summary line)";
     wc_body_hint => "Descrizione (facoltativa)", "Description (optional)";
-    wc_amend_hint => "Sostituisce l'ultimo commit", "Replaces the last commit";
     wc_resolve_conflicts_first => "risolvi prima i conflitti", "resolve the conflicts first";
     wc_select_file => "Seleziona un file per vederne le modifiche", "Select a file to see its changes";
     wc_staged => "in stage", "staged";
@@ -37,10 +36,10 @@ strings! {
     // Conflitti
     conflict_in_conflict => "in conflitto", "conflicted";
     conflict_all_ours => "Tutto nostro", "All ours";
-    conflict_all_ours_hint => "Versione del branch corrente (ours)", "Version from the current branch (ours)";
+    conflict_all_ours_hint => "Nostra (ours): la versione del branch corrente. Durante un rebase è invertito: «nostra» è il branch su cui stai riapplicando i commit.", "Ours: the current branch's version. During a rebase it is reversed: “ours” is the branch you are replaying commits onto.";
     conflict_use_ours => "Usa la versione nostra", "Use our version";
     conflict_all_theirs => "Tutto loro", "All theirs";
-    conflict_all_theirs_hint => "Versione che si sta integrando (theirs)", "Version being integrated (theirs)";
+    conflict_all_theirs_hint => "Loro (theirs): la versione che stai integrando (il branch del merge, il commit del cherry-pick). Durante un rebase è il tuo commit che viene riapplicato.", "Theirs: the version you are integrating (the merged branch, the cherry-picked commit). During a rebase it is your commit being replayed.";
     conflict_use_theirs => "Usa la versione loro", "Use their version";
     conflict_open_tool => "Apri merge tool", "Open merge tool";
     conflict_open_tool_hint => "Il tool configurato in git (merge.tool); Harmonia aspetta che venga chiuso", "The tool configured in git (merge.tool); Harmonia waits until it is closed";

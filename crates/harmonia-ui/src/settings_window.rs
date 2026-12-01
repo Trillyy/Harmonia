@@ -533,9 +533,12 @@ impl SettingsWindow {
         let mut mode = crate::prefs::parse_pull_mode(&g.pull_mode);
         ui.horizontal(|ui| {
             ui.label(tr().set_pull_mode());
-            ui.radio_value(&mut mode, PullMode::Merge, "Merge");
-            ui.radio_value(&mut mode, PullMode::Rebase, "Rebase");
-            ui.radio_value(&mut mode, PullMode::FastForwardOnly, tr().pull_ff_only());
+            ui.radio_value(&mut mode, PullMode::Merge, "Merge")
+                .on_hover_text(tr().help_merge());
+            ui.radio_value(&mut mode, PullMode::Rebase, "Rebase")
+                .on_hover_text(tr().help_rebase());
+            ui.radio_value(&mut mode, PullMode::FastForwardOnly, tr().pull_ff_only())
+                .on_hover_text(tr().help_ff());
         });
         let key = crate::prefs::pull_mode_key(mode);
         if g.pull_mode != key {

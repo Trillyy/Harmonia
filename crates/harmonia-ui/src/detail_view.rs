@@ -339,7 +339,8 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
                     .on_hover_text(format_signature(&c.committer));
                 ui.end_row();
             }
-            ui.label(RichText::new(tr().detail_parents()).color(muted).small());
+            ui.label(RichText::new(tr().detail_parents()).color(muted).small())
+                .on_hover_text(tr().help_parents());
             let parents: Vec<String> = c.parents.iter().map(|p| p.short(8)).collect();
             ui.label(
                 RichText::new(if parents.is_empty() {

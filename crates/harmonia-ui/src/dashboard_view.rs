@@ -789,7 +789,11 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
     match s.status.upstream.as_ref() {
         None => {
             ui.label(RichText::new("—").color(theme.ui.text_muted))
-                .on_hover_text(tr().dash_no_upstream());
+                .on_hover_text(format!(
+                    "{}\n\n{}",
+                    tr().dash_no_upstream(),
+                    tr().help_no_upstream()
+                ));
         }
         Some(u) => match u.divergence {
             None => {
@@ -805,13 +809,15 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
                     ui.label(mono(
                         format!("{}{}", crate::icons::Icon::Ahead.text(), count(d.ahead)),
                         theme.status.ahead,
-                    ));
+                    ))
+                    .on_hover_text(tr().help_divergence());
                 }
                 if d.behind > 0 {
                     ui.label(mono(
                         format!("{}{}", crate::icons::Icon::Behind.text(), count(d.behind)),
                         theme.status.behind,
-                    ));
+                    ))
+                    .on_hover_text(tr().help_divergence());
                 }
             }
         },

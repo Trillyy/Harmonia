@@ -460,7 +460,10 @@ impl RepoView {
                 Head::Branch { name, .. } | Head::Unborn { name } => name.clone(),
                 Head::Detached(id) => tr().repo_detached_at(&id.short(8)),
             };
-            ui.label(RichText::new(branch).color(theme.refs.head).small().strong());
+            let label = ui.label(RichText::new(branch).color(theme.refs.head).small().strong());
+            if matches!(s.head, Head::Detached(_)) {
+                label.on_hover_text(tr().help_detached());
+            }
             if let Some(d) = s.upstream.as_ref().and_then(|u| u.divergence) {
                 divergence_labels(ui, theme, d, true);
             }
@@ -540,7 +543,11 @@ impl RepoView {
                 ));
                 if ui
                     .add_enabled(!busy, egui::Button::new("+").small())
-                    .on_hover_text(tr().repo_new_branch_from_head())
+                    .on_hover_text(format!(
+                        "{}\n\n{}",
+                        tr().repo_new_branch_from_head(),
+                        tr().help_head()
+                    ))
                     .clicked()
                 {
                     dialog = Some(BranchDialog::New {
@@ -569,12 +576,18 @@ impl RepoView {
                             }
                         });
                         let can_switch = !b.is_head && !busy;
-                        let mut response = row.response.interact(egui::Sense::click()).on_hover_text(
-                            b.upstream.as_ref().map_or_else(
-                                || tr().repo_no_upstream().to_owned(),
-                                |u| tr().repo_upstream(&u.name),
-                            ),
+                        let mut tip = b.upstream.as_ref().map_or_else(
+                            || format!("{}\n\n{}", tr().repo_no_upstream(), tr().help_no_upstream()),
+                            |u| format!("{}\n\n{}", tr().repo_upstream(&u.name), tr().help_upstream()),
                         );
+                        if b.upstream
+                            .as_ref()
+                            .and_then(|u| u.divergence)
+                            .is_some_and(|d| d.ahead + d.behind > 0)
+                        {
+                            tip = format!("{tip}\n\n{}", tr().help_divergence());
+                        }
+                        let mut response = row.response.interact(egui::Sense::click()).on_hover_text(tip);
                         if can_switch {
                             response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                         }
@@ -606,6 +619,7 @@ impl RepoView {
                                     !b.is_head && !busy,
                                     egui::Button::new(tr().repo_merge_into_current()),
                                 )
+                                .on_hover_text(tr().help_merge())
                                 .clicked()
                             {
                                 history_action = Some(HistoryAction::Merge(b.name.clone()));
@@ -616,6 +630,7 @@ impl RepoView {
                                     !b.is_head && !busy,
                                     egui::Button::new(tr().repo_rebase_current_onto()),
                                 )
+                                .on_hover_text(tr().help_rebase())
                                 .clicked()
                             {
                                 history_action = Some(HistoryAction::Rebase(b.name.clone()));
@@ -710,6 +725,7 @@ impl RepoView {
                                     }
                                     if ui
                                         .add_enabled(!busy, egui::Button::new(tr().repo_merge_into_current()))
+                                        .on_hover_text(tr().help_merge())
                                         .clicked()
                                     {
                                         history_action = Some(HistoryAction::Merge(b.full_name()));
@@ -790,11 +806,12 @@ impl RepoView {
                     "STASH",
                     refs.stashes.len(),
                     theme,
-                ));
+                ))
+                .on_hover_text(tr().help_stash());
                 let dirty = info.status.is_dirty();
                 if ui
                     .add_enabled(!busy && dirty, egui::Button::new("+").small())
-                    .on_hover_text(tr().repo_stash_hint())
+                    .on_hover_text(format!("{}\n\n{}", tr().repo_stash_hint(), tr().help_stash()))
                     .clicked()
                 {
                     stash_action = Some((0, StashAction::New));
@@ -829,14 +846,23 @@ impl RepoView {
                             stash_action = Some((s.index, StashAction::Show(s.target)));
                         }
                         response.context_menu(|ui| {
-                            for (text, action) in [
-                                (tr().stash_show(), StashAction::Show(s.target)),
-                                (tr().stash_apply(), StashAction::Apply),
-                                (tr().stash_pop(), StashAction::Pop),
-                                (tr().repo_delete(), StashAction::Drop(s.message.clone())),
+                            for (text, help, action) in [
+                                (tr().stash_show(), None, StashAction::Show(s.target)),
+                                (
+                                    tr().stash_apply(),
+                                    Some(tr().help_stash_apply()),
+                                    StashAction::Apply,
+                                ),
+                                (tr().stash_pop(), Some(tr().help_stash_pop()), StashAction::Pop),
+                                (tr().repo_delete(), None, StashAction::Drop(s.message.clone())),
                             ] {
                                 let enabled = !busy || matches!(action, StashAction::Show(_));
-                                if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
+                                let button = ui.add_enabled(enabled, egui::Button::new(text));
+                                let button = match help {
+                                    Some(h) => button.on_hover_text(h),
+                                    None => button,
+                                };
+                                if button.clicked() {
                                     stash_action = Some((s.index, action));
                                     ui.close();
                                 }
@@ -1166,7 +1192,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                         .hint_text(tr().tag_message())
                         .desired_rows(2)
                         .desired_width(400.0),
-                );
+                )
+                .on_hover_text(tr().help_tag_annotated());
                 ui.checkbox(push, tr().tag_push());
                 let ok = valid_branch_name(name);
                 if !name.is_empty() && !ok {
@@ -1185,7 +1212,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             BranchDialog::Delete { name, force } => {
                 ui.heading(tr().branch_delete_title(name));
                 ui.label(tr().branch_delete_note());
-                ui.checkbox(force, tr().branch_force_delete());
+                ui.checkbox(force, tr().branch_force_delete())
+                    .on_hover_text(tr().help_force_delete());
                 if *force {
                     ui.label(
                         RichText::new(
@@ -1293,7 +1321,8 @@ fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: boo
             t.size(theme.typography.size * 0.8)
         } else {
             t
-        });
+        })
+        .on_hover_text(tr().help_divergence());
     };
     if d.ahead > 0 {
         put(
@@ -1426,6 +1455,7 @@ impl OpenRepo {
                     ui.separator();
                     if ui
                         .add_enabled(!busy && conflicts == 0, egui::Button::new(tr().op_continue()))
+                        .on_hover_text(tr().help_continue())
                         .clicked()
                     {
                         action = Some(Sequence::Continue);
@@ -1442,6 +1472,7 @@ impl OpenRepo {
                     }
                     if ui
                         .add_enabled(!busy, egui::Button::new(tr().op_abort_menu()))
+                        .on_hover_text(tr().help_abort())
                         .clicked()
                     {
                         self.confirm = Some(RepoConfirm::Abort(op));

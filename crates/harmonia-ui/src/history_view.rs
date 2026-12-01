@@ -205,27 +205,51 @@ impl HistoryView {
                     ui.label(RichText::new(format!("{} {short}", id.short(8))).small());
                     ui.separator();
                     let target = branch.clone().unwrap_or_else(|| id.to_string());
-                    let mut item = |ui: &mut egui::Ui, text: &str, action: HistoryAction| {
-                        if ui.button(text).clicked() {
-                            chosen = Some(action);
-                            ui.close();
-                        }
-                    };
-                    item(ui, tr().hist_cherry_pick(), HistoryAction::CherryPick(*id));
-                    item(ui, tr().hist_revert(), HistoryAction::Revert(*id));
+                    // `help`: spiegazione del concetto git, mostrata come tooltip.
+                    let mut item =
+                        |ui: &mut egui::Ui, text: &str, help: Option<&str>, action: HistoryAction| {
+                            let button = ui.button(text);
+                            let button = match help {
+                                Some(h) => button.on_hover_text(h),
+                                None => button,
+                            };
+                            if button.clicked() {
+                                chosen = Some(action);
+                                ui.close();
+                            }
+                        };
+                    item(
+                        ui,
+                        tr().hist_cherry_pick(),
+                        Some(tr().help_cherry_pick()),
+                        HistoryAction::CherryPick(*id),
+                    );
+                    item(
+                        ui,
+                        tr().hist_revert(),
+                        Some(tr().help_revert()),
+                        HistoryAction::Revert(*id),
+                    );
                     item(
                         ui,
                         &tr().hist_merge_into_current(branch.as_deref().unwrap_or(tr().hist_this_commit())),
+                        Some(tr().help_merge()),
                         HistoryAction::Merge(target.clone()),
                     );
-                    item(ui, tr().hist_rebase_onto(), HistoryAction::Rebase(target.clone()));
+                    item(
+                        ui,
+                        tr().hist_rebase_onto(),
+                        Some(tr().help_rebase()),
+                        HistoryAction::Rebase(target.clone()),
+                    );
                     ui.separator();
                     item(
                         ui,
                         tr().hist_new_branch(),
+                        None,
                         HistoryAction::NewBranch(id.to_string()),
                     );
-                    item(ui, tr().hist_copy_sha(), HistoryAction::CopySha(*id));
+                    item(ui, tr().hist_copy_sha(), None, HistoryAction::CopySha(*id));
                 });
                 if chosen.is_some() {
                     self.action = chosen;

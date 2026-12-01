@@ -416,7 +416,8 @@ impl WorkingCopyView {
                             .small()
                             .strong()
                             .color(muted),
-                    );
+                    )
+                    .on_hover_text(tr().help_staged());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add_enabled(
@@ -442,7 +443,8 @@ impl WorkingCopyView {
                             .small()
                             .strong()
                             .color(muted),
-                    );
+                    )
+                    .on_hover_text(tr().help_unstaged());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add_enabled(
@@ -633,13 +635,14 @@ impl WorkingCopyView {
         ui.horizontal(|ui| {
             if ui
                 .checkbox(&mut self.amend, "Amend")
-                .on_hover_text(tr().wc_amend_hint())
+                .on_hover_text(tr().help_amend())
                 .changed()
                 && self.amend
             {
                 self.load_amend_message(&status.head, ctx);
             }
-            ui.checkbox(&mut self.signoff, "Sign-off");
+            ui.checkbox(&mut self.signoff, "Sign-off")
+                .on_hover_text(tr().help_signoff());
         });
         let can_commit = !self.is_busy()
             && !self.subject.trim().is_empty()
@@ -1235,12 +1238,14 @@ impl WorkingCopyView {
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(RichText::new(tr().conflict_number(i + 1)).strong());
-                                        ui.selectable_value(choice, Some(Choice::Ours), tr().conflict_ours());
+                                        ui.selectable_value(choice, Some(Choice::Ours), tr().conflict_ours())
+                                            .on_hover_text(tr().conflict_all_ours_hint());
                                         ui.selectable_value(
                                             choice,
                                             Some(Choice::Theirs),
                                             tr().conflict_theirs(),
-                                        );
+                                        )
+                                        .on_hover_text(tr().conflict_all_theirs_hint());
                                         ui.selectable_value(
                                             choice,
                                             Some(Choice::OursThenTheirs),
@@ -1266,7 +1271,10 @@ impl WorkingCopyView {
                                         ui,
                                         theme,
                                         &font,
-                                        &tr().conflict_ours_label(&c.ours_label),
+                                        (
+                                            &tr().conflict_ours_label(&c.ours_label),
+                                            tr().conflict_all_ours_hint(),
+                                        ),
                                         &c.ours,
                                         ours_active,
                                         theme.refs.local_branch,
@@ -1276,7 +1284,7 @@ impl WorkingCopyView {
                                             ui,
                                             theme,
                                             &font,
-                                            tr().conflict_base(),
+                                            (tr().conflict_base(), tr().help_base()),
                                             base,
                                             false,
                                             muted,
@@ -1286,7 +1294,10 @@ impl WorkingCopyView {
                                         ui,
                                         theme,
                                         &font,
-                                        &tr().conflict_theirs_label(&c.theirs_label),
+                                        (
+                                            &tr().conflict_theirs_label(&c.theirs_label),
+                                            tr().conflict_all_theirs_hint(),
+                                        ),
                                         &c.theirs,
                                         theirs_active,
                                         theme.refs.remote_branch,
@@ -1320,12 +1331,13 @@ fn conflict_side(
     ui: &mut egui::Ui,
     theme: &Theme,
     font: &FontId,
-    label: &str,
+    (label, help): (&str, &str),
     text: &str,
     active: bool,
     color: Color32,
 ) {
-    ui.label(RichText::new(label).small().color(color));
+    ui.label(RichText::new(label).small().color(color))
+        .on_hover_text(help);
     let fill = if active {
         theme.ui.selection_bg
     } else {
