@@ -1,0 +1,165 @@
+//! Vista del repository: schede, barra laterale (branch, remote, tag, stash), dialoghi, operazioni in corso.
+
+use crate::{Tr, choose, strings};
+
+strings! {
+    repo_close_file_tab => "Chiudi la scheda del file", "Close the file tab";
+    repo_reading_status => "Lettura dello stato…", "Reading the status…";
+    repo_clean => "pulito", "clean";
+    repo_unavailable => "Repository non disponibile", "Repository not available";
+    repo_no_changes => "Nessuna modifica", "No changes";
+    repo_new_branch_from_head => "Nuovo branch da HEAD", "New branch from HEAD";
+    repo_local => "locali", "local";
+    repo_no_upstream => "nessun upstream", "no upstream";
+    repo_new_branch_here => "Nuovo branch da qui…", "New branch from here…";
+    repo_merge_into_current => "Merge nel branch corrente", "Merge into the current branch";
+    repo_rebase_current_onto => "Rebase del corrente su questo…", "Rebase the current branch onto this…";
+    repo_rename => "Rinomina…", "Rename…";
+    repo_delete => "Elimina…", "Delete…";
+    repo_stash_hint => "Metti da parte le modifiche", "Set changes aside";
+    repo_saved => "salvati", "saved";
+    stash_show => "Mostra", "Show";
+    stash_apply => "Applica", "Apply";
+    stash_pop => "Applica ed elimina", "Apply and delete";
+    stash_apply_label => "Applica stash", "Apply stash";
+    stash_pop_label => "Applica ed elimina stash", "Apply and delete stash";
+
+    // Dialoghi dei branch
+    branch_new => "Nuovo branch", "New branch";
+    branch_switch => "Passa al nuovo branch", "Switch to the new branch";
+    branch_invalid_name => "Nome non valido per git (spazi, `..`, `~^:?*[\\`…)", "Invalid name for git (spaces, `..`, `~^:?*[\\`…)";
+    create => "Crea", "Create";
+    rename => "Rinomina", "Rename";
+    delete => "Elimina", "Delete";
+    branch_delete_note => "Il branch locale viene eliminato; quello remoto non viene toccato.", "The local branch is deleted; the remote one is not touched.";
+    branch_force_delete => "Elimina anche se non è unito (-D)", "Delete even if not merged (-D)";
+
+    // Operazioni in corso
+    integration_done => "completato", "completed";
+    integration_conflicts => "conflitti da risolvere nella Working copy", "conflicts to resolve in the Working copy";
+    op_open_working_copy => "Apri working copy", "Open working copy";
+    op_conflicts_resolved => "conflitti risolti: puoi continuare", "conflicts resolved: you can continue";
+    op_continue => "Continua", "Continue";
+    op_skip => "Salta", "Skip";
+    op_skip_hint => "Salta il commit corrente e prosegue con i successivi", "Skip the current commit and go on with the next ones";
+    op_abort_menu => "Annulla operazione…", "Abort operation…";
+    op_abort => "Annulla operazione", "Abort operation";
+    confirm => "Conferma", "Confirm";
+    back => "Indietro", "Back";
+    rebase_warning => "Il rebase riscrive i commit: se il branch è già pubblicato, servirà un push forzato e chi lo usa dovrà riallinearsi.", "Rebase rewrites commits: if the branch is already pushed, a force push will be needed and anyone using it will have to realign.";
+    stash_drop_warning => "Le modifiche salvate nello stash andranno perse.", "The changes saved in the stash will be lost.";
+
+    // Finestra Stash
+    stash_intro => "Mette da parte le modifiche e riporta i file all'ultimo commit.", "Sets changes aside and restores files to the last commit.";
+    stash_description_hint => "Descrizione (facoltativa)", "Description (optional)";
+    stash_include_untracked => "Includi i file non tracciati", "Include untracked files";
+    stash_files => "File da mettere da parte:", "Files to set aside:";
+}
+
+impl Tr {
+    pub fn repo_opening(self, path: impl std::fmt::Display) -> String {
+        choose!(self, format!("Apertura di {path}…"), format!("Opening {path}…"))
+    }
+
+    pub fn repo_detached_at(self, short: &str) -> String {
+        choose!(
+            self,
+            format!("HEAD staccato su {short}"),
+            format!("HEAD detached at {short}")
+        )
+    }
+
+    pub fn repo_in_progress(self, op: &str) -> String {
+        choose!(self, format!("{op} in corso"), format!("{op} in progress"))
+    }
+
+    pub fn repo_upstream(self, name: &str) -> String {
+        format!("upstream: {name}")
+    }
+
+    pub fn repo_checkout_of(self, name: &str) -> String {
+        choose!(self, format!("Checkout di {name}"), format!("Checkout {name}"))
+    }
+
+    pub fn stash_tooltip(self, index: usize, message: &str) -> String {
+        choose!(
+            self,
+            format!("stash@{{{index}}}: {message}\nclic per vederne il contenuto"),
+            format!("stash@{{{index}}}: {message}\nclick to see its contents")
+        )
+    }
+
+    pub fn branch_from(self, start: &str) -> String {
+        choose!(self, format!("Da: {start}"), format!("From: {start}"))
+    }
+
+    pub fn branch_rename_title(self, old: &str) -> String {
+        choose!(self, format!("Rinomina {old}"), format!("Rename {old}"))
+    }
+
+    pub fn branch_delete_title(self, name: &str) -> String {
+        choose!(self, format!("Elimina {name}"), format!("Delete {name}"))
+    }
+
+    pub fn branch_new_label(self, name: &str) -> String {
+        choose!(self, format!("Nuovo branch {name}"), format!("New branch {name}"))
+    }
+
+    pub fn merge_of(self, target: &str) -> String {
+        choose!(self, format!("Merge di {target}"), format!("Merge {target}"))
+    }
+
+    pub fn rebase_onto(self, target: &str) -> String {
+        choose!(
+            self,
+            format!("Rebase su {target}"),
+            format!("Rebase onto {target}")
+        )
+    }
+
+    pub fn n_conflicts_to_resolve(self, n: usize) -> String {
+        choose!(
+            self,
+            self.count(n, "conflitto da risolvere", "conflitti da risolvere"),
+            self.count(n, "conflict to resolve", "conflicts to resolve")
+        )
+    }
+
+    pub fn abort_confirm(self, op: &str) -> String {
+        choose!(
+            self,
+            format!(
+                "Annullare il {op} in corso? Il repository torna allo stato precedente e le risoluzioni dei conflitti \
+                 fatte finora vanno perse."
+            ),
+            format!(
+                "Abort the {op} in progress? The repository goes back to its previous state and the conflict \
+                 resolutions made so far are lost."
+            )
+        )
+    }
+
+    pub fn rebase_confirm(self, target: &str) -> String {
+        choose!(
+            self,
+            format!("Riapplicare i commit del branch corrente sopra {target}?"),
+            format!("Replay the current branch's commits on top of {target}?")
+        )
+    }
+
+    pub fn stash_drop_confirm(self, index: usize, message: &str) -> String {
+        choose!(
+            self,
+            format!("Eliminare stash@{{{index}}} «{message}»?"),
+            format!("Delete stash@{{{index}}} «{message}»?")
+        )
+    }
+
+    pub fn stash_drop_label(self, index: usize) -> String {
+        choose!(
+            self,
+            format!("Elimina stash@{{{index}}}"),
+            format!("Delete stash@{{{index}}}")
+        )
+    }
+}

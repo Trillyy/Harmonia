@@ -83,6 +83,8 @@ fn status_matches_git_short_status() {
             target: fx.rev("r", "HEAD")
         }
     );
+    // La variante senza thread interni (dashboard) dà lo stesso risultato.
+    assert_eq!(backend.status_sequential(&handle).unwrap(), status);
 }
 
 #[test]
@@ -554,4 +556,35 @@ fn log_includes_tag_only_commits_once() {
         assert_eq!((commits.len(), ids.len()), (expected, expected), "{order:?}");
         assert!(commits.iter().any(|c| c.summary == "solo release 2"), "{order:?}");
     }
+}
+
+/// Indice con dati di stat superati (qui: file riscritto con lo stesso contenuto, come dopo un clone o un checkout):
+/// lo status di `GixBackend::new()` lo fa aggiornare in background con `git update-index --refresh`.
+#[test]
+fn outdated_index_is_refreshed_in_background() {
+    let fx = Fixture::new();
+    fx.init("r");
+    for i in 0..20 {
+        fx.write(&format!("r/f{i}.txt"), &format!("contenuto {i}\n"));
+    }
+    fx.commit_all("r", "base");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    for i in 0..20 {
+        fx.write(&format!("r/f{i}.txt"), &format!("contenuto {i}\n"));
+    }
+    let index = fx.path("r/.git/index");
+    let before = std::fs::metadata(&index).unwrap().modified().unwrap();
+    let (_, handle) = fx.open("r");
+    let backend = harmonia_git::GixBackend::new();
+    let status = backend.status(&handle).unwrap();
+    assert!(status.files.is_empty(), "stesso contenuto: nessuna modifica");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::fs::metadata(&index).unwrap().modified().unwrap() == before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "l'indice non è stato aggiornato"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(backend.status(&handle).unwrap().files.is_empty());
 }

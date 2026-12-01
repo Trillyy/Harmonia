@@ -89,7 +89,7 @@ impl Fixture {
     }
 
     pub fn open(&self, repo: &str) -> (GixBackend, RepoHandle) {
-        let backend = GixBackend::new();
+        let backend = GixBackend::without_index_refresh();
         let handle = backend.open(&self.path(repo)).unwrap();
         (backend, handle)
     }

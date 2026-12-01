@@ -1,6 +1,7 @@
 //! Finestra "Scorciatoie da tastiera": preset, modifica per azione (cattura del tasto), conflitti.
 
 use egui::RichText;
+use harmonia_i18n::tr;
 use harmonia_store::ShortcutSettings;
 use harmonia_theme::Theme;
 
@@ -25,7 +26,8 @@ impl ShortcutWindow {
             self.capture(ctx, action, settings);
         }
         let map = Keymap::new(settings);
-        egui::Window::new("Scorciatoie da tastiera")
+        egui::Window::new(tr().shortcuts_title())
+            .id(egui::Id::unique("shortcut-window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -45,8 +47,8 @@ impl ShortcutWindow {
                         });
                     if !settings.overrides.is_empty()
                         && ui
-                            .button("Ripristina tutto")
-                            .on_hover_text("Togli le modifiche: valgono solo le scorciatoie del preset")
+                            .button(tr().shortcuts_reset_all())
+                            .on_hover_text(tr().shortcuts_reset_all_hint())
                             .clicked()
                     {
                         settings.overrides.clear();
@@ -65,7 +67,7 @@ impl ShortcutWindow {
                                 .binding(a)
                                 .is_some_and(|b| conflicts.iter().any(|(k, _)| *k == b));
                             let text = if self.capturing == Some(a) {
-                                RichText::new("premi una combinazione… (Esc annulla)")
+                                RichText::new(tr().shortcuts_capturing())
                                     .italics()
                                     .color(theme.ui.accent)
                             } else {
@@ -82,16 +84,18 @@ impl ShortcutWindow {
                             };
                             ui.label(text);
                             ui.horizontal(|ui| {
-                                if ui.small_button("Cambia").clicked() {
+                                if ui.small_button(tr().shortcuts_change()).clicked() {
                                     self.capturing = Some(a);
                                 }
-                                if map.binding(a).is_some() && ui.small_button("Nessuna").clicked() {
+                                if map.binding(a).is_some()
+                                    && ui.small_button(tr().shortcuts_none()).clicked()
+                                {
                                     settings.overrides.insert(a.key().into(), String::new());
                                 }
                                 if settings.overrides.contains_key(a.key())
                                     && ui
                                         .small_button("Preset")
-                                        .on_hover_text("Torna alla scorciatoia del preset")
+                                        .on_hover_text(tr().shortcuts_back_to_preset())
                                         .clicked()
                                 {
                                     settings.overrides.remove(a.key());
@@ -105,11 +109,9 @@ impl ShortcutWindow {
                     for (k, actions) in &conflicts {
                         let names: Vec<&str> = actions.iter().map(|a| a.label()).collect();
                         ui.label(
-                            RichText::new(format!(
-                                "{} è assegnata a più azioni: {} (vale solo la prima)",
-                                ctx.format_shortcut(k),
-                                names.join(", ")
-                            ))
+                            RichText::new(
+                                tr().shortcuts_conflict(&ctx.format_shortcut(k), &names.join(", ")),
+                            )
                             .small()
                             .color(theme.ui.warning),
                         );
@@ -117,7 +119,7 @@ impl ShortcutWindow {
                 }
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Ctrl corrisponde a Cmd su macOS. Le modifiche si salvano subito.")
+                    RichText::new(tr().shortcuts_footer())
                         .small()
                         .color(theme.ui.text_muted),
                 );

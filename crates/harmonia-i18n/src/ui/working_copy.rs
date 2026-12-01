@@ -1,0 +1,151 @@
+//! Working copy: liste dei file, staging per righe e blocchi, commit, scarto, risoluzione dei conflitti.
+
+use std::fmt::Display;
+
+use crate::{Tr, choose, strings};
+
+strings! {
+    wc_binary_or_not_utf8 => "file binario o non UTF-8", "binary or non-UTF-8 file";
+    wc_done => "fatto", "done";
+    wc_unstage_all => "Unstage tutto", "Unstage all";
+    wc_discard_menu => "Scarta…", "Discard…";
+    wc_stage_all => "Stage tutto", "Stage all";
+    wc_no_changes => "Nessuna modifica nella working copy", "No changes in the working copy";
+    wc_discard_changes => "Scarta modifiche…", "Discard changes…";
+    wc_subject_hint => "Oggetto (riga di riepilogo)", "Subject (summary line)";
+    wc_body_hint => "Descrizione (facoltativa)", "Description (optional)";
+    wc_amend_hint => "Sostituisce l'ultimo commit", "Replaces the last commit";
+    wc_resolve_conflicts_first => "risolvi prima i conflitti", "resolve the conflicts first";
+    wc_select_file => "Seleziona un file per vederne le modifiche", "Select a file to see its changes";
+    wc_staged => "in stage", "staged";
+    wc_unstaged => "non in stage", "unstaged";
+    wc_unstage_lines => "Unstage righe", "Unstage lines";
+    wc_stage_lines => "Stage righe", "Stage lines";
+    wc_discard_lines => "Scarta righe…", "Discard lines…";
+    wc_deselect => "Deseleziona", "Deselect";
+    wc_whole_file_only => "File binario, troppo grande o cartella: si gestisce solo per intero", "Binary file, too large or folder: it can only be handled as a whole";
+    wc_no_content_diff => "Nessuna differenza di contenuto (solo modalità)", "No content differences (mode only)";
+    wc_line_help => "Clic su una riga per sceglierla, Maiusc+clic per un intervallo", "Click a line to choose it, Shift+click for a range";
+    wc_empty_selection => "Nessuna modifica nella selezione", "No changes in the selection";
+    wc_discard => "Scarta", "Discard";
+    wc_unstage_hunk => "Unstage blocco", "Unstage hunk";
+    wc_stage_hunk => "Stage blocco", "Stage hunk";
+    wc_discard_hunk => "Scarta blocco…", "Discard hunk…";
+    wc_cannot_undo => "L'operazione non si può annullare.", "This cannot be undone.";
+
+    // Conflitti
+    conflict_in_conflict => "in conflitto", "conflicted";
+    conflict_all_ours => "Tutto nostro", "All ours";
+    conflict_all_ours_hint => "Versione del branch corrente (ours)", "Version from the current branch (ours)";
+    conflict_use_ours => "Usa la versione nostra", "Use our version";
+    conflict_all_theirs => "Tutto loro", "All theirs";
+    conflict_all_theirs_hint => "Versione che si sta integrando (theirs)", "Version being integrated (theirs)";
+    conflict_use_theirs => "Usa la versione loro", "Use their version";
+    conflict_open_tool => "Apri merge tool", "Open merge tool";
+    conflict_open_tool_hint => "Il tool configurato in git (merge.tool); Harmonia aspetta che venga chiuso", "The tool configured in git (merge.tool); Harmonia waits until it is closed";
+    conflict_mark_resolved => "Segna come risolto", "Mark as resolved";
+    conflict_mark_resolved_hint => "Dopo aver modificato il file a mano: controlla che non restino marcatori", "After editing the file by hand: checks that no markers are left";
+    conflict_markers_left => "il file contiene ancora marcatori di conflitto", "the file still contains conflict markers";
+    conflict_reading => "Lettura del file…", "Reading the file…";
+    conflict_use_buttons => "Usa i pulsanti sopra o il merge tool.", "Use the buttons above or the merge tool.";
+    conflict_save_resolved => "Salva e segna come risolto", "Save and mark as resolved";
+    conflict_ours => "Nostra", "Ours";
+    conflict_theirs => "Loro", "Theirs";
+    conflict_ours_then_theirs => "Nostra + loro", "Ours + theirs";
+    conflict_theirs_then_ours => "Loro + nostra", "Theirs + ours";
+    conflict_base => "base comune", "common base";
+    conflict_resolved_label => "Risolto", "Resolved";
+    conflict_empty => "(vuoto)", "(empty)";
+}
+
+impl Tr {
+    pub fn wc_staged_header(self, n: usize) -> String {
+        choose!(self, format!("IN STAGE  {n}"), format!("STAGED  {n}"))
+    }
+
+    pub fn wc_unstaged_header(self, n: usize) -> String {
+        choose!(self, format!("NON IN STAGE  {n}"), format!("UNSTAGED  {n}"))
+    }
+
+    pub fn wc_subject_too_long(self, len: usize) -> String {
+        choose!(
+            self,
+            format!("Oggetto lungo {len} caratteri: meglio restare sotto 72"),
+            format!("Subject is {len} characters long: better stay under 72")
+        )
+    }
+
+    pub fn wc_chosen_lines(self, n: usize) -> String {
+        choose!(
+            self,
+            self.count(n, "riga scelta", "righe scelte"),
+            self.count(n, "line chosen", "lines chosen")
+        )
+    }
+
+    pub fn wc_discard_tracked(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Le modifiche non in stage di {} verranno perse:", self.n_files(n)),
+            format!("Unstaged changes to {} will be lost:", self.n_files(n))
+        )
+    }
+
+    pub fn wc_discard_untracked(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("{} non tracciati verranno CANCELLATI dal disco:", self.n_items(n)),
+            format!("{} untracked will be DELETED from disk:", self.n_items(n))
+        )
+    }
+
+    pub fn wc_discard_patch(self, lines: usize, path: impl Display) -> String {
+        choose!(
+            self,
+            format!(
+                "{} di {path} verranno riportate allo stato in stage.",
+                self.n_changed_lines(lines)
+            ),
+            format!(
+                "{} of {path} will be reset to the staged state.",
+                self.n_changed_lines(lines)
+            )
+        )
+    }
+
+    pub fn conflict_by_hunk_unavailable(self, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("Risoluzione per blocchi non disponibile: {e}"),
+            format!("Hunk-by-hunk resolution not available: {e}")
+        )
+    }
+
+    pub fn conflict_progress(self, chosen: usize, total: usize) -> String {
+        choose!(
+            self,
+            format!("{chosen} di {} risolti", self.n_hunks(total)),
+            format!("{chosen} of {} resolved", self.n_hunks(total))
+        )
+    }
+
+    pub fn conflict_number(self, n: usize) -> String {
+        choose!(self, format!("Conflitto {n}"), format!("Conflict {n}"))
+    }
+
+    pub fn conflict_ours_label(self, label: &str) -> String {
+        choose!(self, format!("nostra ({label})"), format!("ours ({label})"))
+    }
+
+    pub fn conflict_theirs_label(self, label: &str) -> String {
+        choose!(self, format!("loro ({label})"), format!("theirs ({label})"))
+    }
+
+    pub fn conflict_hidden_lines(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("… {n} righe senza conflitti …"),
+            format!("… {n} lines without conflicts …")
+        )
+    }
+}

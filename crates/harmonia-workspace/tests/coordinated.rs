@@ -15,7 +15,7 @@ use harmonia_workspace::coordinated::{self, MissingBranch};
 use harmonia_workspace::{Outcome, RepoEntry};
 
 fn backend() -> Arc<dyn GitBackend> {
-    Arc::new(GixBackend::new())
+    Arc::new(GixBackend::without_index_refresh())
 }
 
 fn run(op: &Arc<RepoOp<String>>, fx: &Fixture, repo: &str) -> Outcome<String> {

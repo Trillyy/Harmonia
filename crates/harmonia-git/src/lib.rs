@@ -22,36 +22,33 @@ use harmonia_core::repo::{
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
+use harmonia_i18n::tr;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
-    #[error("nessun repository Git in {0}")]
+    #[error("{}", tr().err_not_a_repository(.0.display()))]
     NotARepository(PathBuf),
-    #[error("apertura del repository: {0}")]
+    #[error("{}", tr().err_open(.0))]
     Open(String),
-    #[error("lettura dei riferimenti: {0}")]
+    #[error("{}", tr().err_refs(.0))]
     Refs(String),
-    #[error("stato della working copy: {0}")]
+    #[error("{}", tr().err_status(.0))]
     Status(String),
-    #[error("visita della history: {0}")]
+    #[error("{}", tr().err_walk(.0))]
     Walk(String),
     /// Un comando `git` esterno è fallito: messaggio d'errore di git (ultime righe di stderr).
     #[error("{0}")]
     Command(String),
-    #[error("CLI `git` non trovata: installala e assicurati che sia nel PATH ({0})")]
+    #[error("{}", tr().err_git_not_found(.0))]
     GitNotFound(String),
     /// Il remote ha rifiutato le credenziali o non è stato possibile chiederle.
-    #[error(
-        "autenticazione non riuscita: configura un credential manager (HTTPS) o una chiave SSH caricata          nell'agent, poi riprova
-
-{0}"
-    )]
+    #[error("{}", tr().err_auth(.0))]
     Auth(String),
-    #[error("nessun remote configurato")]
+    #[error("{}", tr().err_no_remote())]
     NoRemote,
-    #[error("operazione annullata")]
+    #[error("{}", tr().err_cancelled())]
     Cancelled,
-    #[error("tempo scaduto dopo {0} s")]
+    #[error("{}", tr().err_timeout(*.0))]
     Timeout(u64),
 }
 

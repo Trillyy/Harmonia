@@ -2,6 +2,48 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Verifica M6, command palette e i18n — 2026-12-01
+
+Esito: **95 test** (6 nuovi), tutti verdi; clippy pulito.
+
+| Area | Verifiche | Perché |
+|---|---|---|
+| Ricerca della palette (`harmonia-ui/src/command_palette.rs`, test unitari) | sottosequenze senza maiuscole anche fuori dall'ASCII, parole in ordine; inizi di parola e lettere consecutive prima di quelle sparse; parità → ordine originale; recenti in cima e limitati a 5 | Ordinamento non banale: un peso sbagliato rende la palette inutile |
+| Lingua (`harmonia-i18n`) | codici di lingua (`it-IT`, `en_US.UTF-8`, sconosciuti); il cambio di lingua cambia i testi | Lettura dell'impostazione e della lingua di sistema |
+
+Verificato a schermo: palette (comandi con scorciatoie, ricerca di repo, anteprima di un tema sulla selezione con
+ripristino), interfaccia in inglese inclusi gli esiti prodotti da `harmonia-workspace`.
+
+Lasciati scoperti, di proposito: i ~600 testi uno per uno (la completezza la garantisce il compilatore: ogni metodo
+ha entrambe le lingue); i test di dominio confrontano i testi italiani, la lingua predefinita nei test.
+
+## Verifica M6, performance — 2026-12-01
+
+Audit parziale, limitato alle ottimizzazioni di M6; quello completo arriva a fine milestone. Esito: **89 test**
+(2 nuovi e 2 estesi), tutti verdi; clippy pulito.
+
+### Aggiunti o estesi
+
+| Area | Verifiche | Perché |
+|---|---|---|
+| Letture limitate (`harmonia-workspace/tests/jobs.rs`, `limited_bulk_caps_parallelism_keeps_order_and_can_be_cancelled`) | `Bulk::start_limited` con runner da 8 e limite 2: mai più di 2 repo insieme, partenza in ordine FIFO, tutti completati; con l'annullamento i repo ancora in coda risultano saltati e la catena delle corsie si chiude | Concorrenza scritta a mano (ogni repo finito accoda il successivo): un errore bloccherebbe la dashboard o ignorerebbe l'annullamento |
+| Status sequenziale (`harmonia-git/tests/backend.rs`, `status_matches_git_short_status`) | `status_sequential` dà lo stesso `RepoStatus` di `status` | La dashboard usa la variante sequenziale: deve restare equivalente |
+| Aggiornamento dell'indice (`outdated_index_is_refreshed_in_background`) | file riscritti con lo stesso contenuto: lo status non riporta modifiche e `.git/index` viene riscritto in background; verificato che il test fallisce con il refresh disattivato | Scrittura su `.git` partita da una lettura: deve avvenire davvero e non cambiare lo status |
+| Commit raggiungibili solo da tag (`log_includes_tag_only_commits_once`, già in M6) | in tutti gli ordini, una sola volta, come `git rev-list --all` | La seconda visita dei tag poteva perdere o duplicare commit |
+
+### Misurato
+
+Vedi PLAN.md §4.5 (tabella delle misure). Problema trovato e risolto: indice "racy" dopo un clone, status di `gix`
+3–4 volte più lento finché nessuno riscrive l'indice; ora lo aggiorna Harmonia in background (dashboard di 20 repo
+1,1 → 0,45 s). Memoria a riposo con 20 repo: 97–112 MB.
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| Costante `SNAPSHOT_PARALLELISM` della dashboard | Valore di taratura, verificato con `dashboard_bench` |
+| Limite di 30 s tra due refresh dello stesso repo | Protezione contro i cicli; verificarla richiederebbe di attendere o di iniettare l'orologio |
+
 ## Audit M5b — 2026-12-01
 
 Esito: **86 test** (5 nuovi, più l'estensione di due esistenti), tutti verdi; clippy (tutte le feature), fmt e

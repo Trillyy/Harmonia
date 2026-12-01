@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+harmonia-i18n.workspace = true
 harmonia-core.workspace = true
 harmonia-git.workspace = true
 serde.workspace = true

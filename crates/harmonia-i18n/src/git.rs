@@ -1,0 +1,102 @@
+//! Errori e messaggi di `harmonia-git`.
+
+use std::fmt::Display;
+
+use crate::{Tr, choose, strings};
+
+strings! {
+    err_no_remote => "nessun remote configurato", "no remote configured";
+    err_cancelled => "operazione annullata", "operation cancelled";
+    err_bare_repo => "operazione non disponibile in un repository bare", "not available in a bare repository";
+    err_bisect_terminal => "bisect: continua da terminale", "bisect: continue from the terminal";
+    err_merge_cannot_skip => "un merge non si può saltare: continua o annulla", "a merge cannot be skipped: continue or abort";
+    err_invalid_destination => "destinazione non valida", "invalid destination";
+}
+
+impl Tr {
+    pub fn err_not_a_repository(self, path: impl Display) -> String {
+        choose!(
+            self,
+            format!("nessun repository Git in {path}"),
+            format!("no Git repository in {path}"),
+        )
+    }
+
+    pub fn err_open(self, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("apertura del repository: {e}"),
+            format!("opening the repository: {e}"),
+        )
+    }
+
+    pub fn err_refs(self, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("lettura dei riferimenti: {e}"),
+            format!("reading references: {e}"),
+        )
+    }
+
+    pub fn err_status(self, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("stato della working copy: {e}"),
+            format!("working copy status: {e}"),
+        )
+    }
+
+    pub fn err_walk(self, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("visita della history: {e}"),
+            format!("walking the history: {e}"),
+        )
+    }
+
+    pub fn err_git_not_found(self, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("CLI `git` non trovata: installala e assicurati che sia nel PATH ({e})"),
+            format!("`git` CLI not found: install it and make sure it is on the PATH ({e})"),
+        )
+    }
+
+    pub fn err_auth(self, detail: impl Display) -> String {
+        choose!(
+            self,
+            format!(
+                "autenticazione non riuscita: configura un credential manager (HTTPS) o una chiave SSH caricata \
+                 nell'agent, poi riprova\n\n{detail}"
+            ),
+            format!(
+                "authentication failed: set up a credential manager (HTTPS) or an SSH key loaded in the agent, \
+                 then try again\n\n{detail}"
+            ),
+        )
+    }
+
+    pub fn err_timeout(self, seconds: u64) -> String {
+        choose!(
+            self,
+            format!("tempo scaduto dopo {seconds} s"),
+            format!("timed out after {seconds} s"),
+        )
+    }
+
+    pub fn err_git_exit(self, command: &str, status: impl Display) -> String {
+        choose!(
+            self,
+            format!("git {command} terminato con {status}"),
+            format!("git {command} exited with {status}"),
+        )
+    }
+
+    pub fn err_head_without_branch(self) -> &'static str {
+        choose!(
+            self,
+            "HEAD senza branch né commit",
+            "HEAD with neither branch nor commit",
+        )
+    }
+}

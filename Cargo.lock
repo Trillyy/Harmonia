@@ -2442,9 +2442,17 @@ version = "0.1.0"
 dependencies = [
  "gix",
  "harmonia-core",
+ "harmonia-i18n",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "harmonia-i18n"
+version = "0.1.0"
+dependencies = [
+ "sys-locale",
 ]
 
 [[package]]
@@ -2491,6 +2499,7 @@ dependencies = [
  "egui_extras",
  "harmonia-core",
  "harmonia-git",
+ "harmonia-i18n",
  "harmonia-store",
  "harmonia-syntax",
  "harmonia-theme",
@@ -2513,6 +2522,7 @@ version = "0.1.0"
 dependencies = [
  "harmonia-core",
  "harmonia-git",
+ "harmonia-i18n",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -4323,6 +4333,15 @@ dependencies = [
  "serde_derive",
  "thiserror 2.0.21",
  "walkdir",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

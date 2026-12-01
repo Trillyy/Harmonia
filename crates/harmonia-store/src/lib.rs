@@ -116,6 +116,8 @@ pub struct AppearanceSettings {
     /// Densità (`compact`, `normal`, `comfortable`). `None` = quella del tema.
     pub density: Option<String>,
     pub icons: IconSet,
+    /// Lingua dell'interfaccia (`it`, `en`). `None` = quella del sistema.
+    pub language: Option<String>,
 }
 
 /// Set di icone dell'interfaccia.
@@ -141,6 +143,7 @@ impl Default for AppearanceSettings {
             mono_font: None,
             density: None,
             icons: IconSet::default(),
+            language: None,
         }
     }
 }

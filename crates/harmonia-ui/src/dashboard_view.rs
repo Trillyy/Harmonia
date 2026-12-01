@@ -4,6 +4,7 @@
 //! subito anche con decine di repo. Ogni repo ha il suo watcher: un cambiamento aggiorna solo quella riga.
 //! I watcher esistono solo per il workspace aperto (chiudendo la dashboard si fermano).
 
+use harmonia_i18n::tr;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -165,7 +166,7 @@ impl DashboardView {
         let ctx = ctx.clone();
         let bulk = Bulk::start_limited(
             &self.runner,
-            "Stato",
+            tr().dash_status_label(),
             entries,
             false,
             snapshot_op(Arc::clone(&self.backend)),
@@ -233,17 +234,11 @@ impl DashboardView {
         let (rows, scope) = if selected.is_empty() {
             (
                 self.rows.iter().collect::<Vec<_>>(),
-                format!("Su tutti i {} repo del workspace", self.rows.len()),
+                tr().dash_scope_all(self.rows.len()),
             )
         } else {
             let n = selected.len();
-            (
-                selected,
-                format!(
-                    "Su {}",
-                    crate::dashboard_view::plural(n, "repo selezionato", "repo selezionati")
-                ),
-            )
+            (selected, tr().dash_scope_selected(n))
         };
         (rows.into_iter().map(|r| r.entry.clone()).collect(), scope)
     }
@@ -378,14 +373,11 @@ impl DashboardView {
             .filter(|s| divergence(s).is_some_and(|d| d.behind > 0))
             .count();
         let loading = self.rows.iter().filter(|r| r.loading).count();
-        let mut text = format!(
-            "{} repo · {dirty} con modifiche · {behind} indietro",
-            self.rows.len()
-        );
+        let mut text = tr().dash_summary(self.rows.len(), dirty, behind);
         if loading > 0 {
-            text.push_str(&format!(" · lettura di {loading}…"));
+            text.push_str(&tr().dash_summary_loading(loading));
         } else if let Some(d) = self.full_load {
-            text.push_str(&format!(" · stato in {} ms", d.as_millis()));
+            text.push_str(&tr().dash_summary_time(d.as_millis()));
         }
         text
     }
@@ -460,7 +452,7 @@ impl DashboardView {
             ui.selectable_value(
                 &mut self.tab,
                 DashTab::Search,
-                crate::icons::label(crate::icons::Icon::Search, "Ricerca"),
+                crate::icons::label(crate::icons::Icon::Search, tr().dash_tab_search()),
             );
             ui.selectable_value(
                 &mut self.tab,
@@ -487,54 +479,45 @@ impl DashboardView {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter.text)
-                    .hint_text("Filtra per nome, branch, tag")
+                    .hint_text(tr().dash_filter_hint())
                     .desired_width(220.0),
             );
-            ui.checkbox(&mut self.filter.dirty, "Con modifiche");
-            ui.checkbox(&mut self.filter.behind, "Indietro");
-            ui.checkbox(&mut self.filter.ahead, "Avanti");
-            ui.checkbox(&mut self.filter.problems, "Problemi");
+            ui.checkbox(&mut self.filter.dirty, tr().dash_filter_dirty());
+            ui.checkbox(&mut self.filter.behind, tr().dash_filter_behind());
+            ui.checkbox(&mut self.filter.ahead, tr().dash_filter_ahead());
+            ui.checkbox(&mut self.filter.problems, tr().dash_filter_problems());
             ui.separator();
             columns_menu(ui);
         });
         ui.horizontal(|ui| {
             let n = self.selection.len();
             let text = if n == 0 {
-                "Nessuna selezione: le operazioni di massa agiscono su tutto il workspace".to_owned()
+                tr().dash_no_selection().to_owned()
             } else {
-                crate::dashboard_view::plural(n, "repo selezionato", "repo selezionati")
+                tr().n_selected_repos(n)
             };
             ui.label(RichText::new(text).small().color(muted));
             if ui
-                .small_button("Tutti")
-                .on_hover_text("Seleziona i repo visibili (filtri applicati)")
+                .small_button(tr().dash_select_all())
+                .on_hover_text(tr().dash_select_all_hint())
                 .clicked()
             {
                 let order = self.ordered();
                 self.selection = order.iter().map(|&i| self.rows[i].entry.path.clone()).collect();
             }
-            if n > 0 && ui.small_button("Nessuno").clicked() {
+            if n > 0 && ui.small_button(tr().dash_select_none()).clicked() {
                 self.selection.clear();
             }
             let missing = self.missing_count();
-            if missing > 0 && ui.small_button(format!("Clona i mancanti ({missing})")).clicked() {
+            if missing > 0 && ui.small_button(tr().dash_clone_missing(missing)).clicked() {
                 action = Some(DashboardAction::CloneMissing);
             }
-            ui.label(
-                RichText::new(
-                    "Ctrl+clic e Maiusc+clic per selezionare più repo; doppio clic per aprirne uno",
-                )
-                .small()
-                .color(muted),
-            );
+            ui.label(RichText::new(tr().dash_selection_help()).small().color(muted));
         });
         ui.add_space(4.0);
 
         if self.rows.is_empty() {
-            ui.label(
-                RichText::new("Nessun repository: aggiungili dal menu del workspace nella barra laterale.")
-                    .color(muted),
-            );
+            ui.label(RichText::new(tr().dash_empty()).color(muted));
             return None;
         }
         let order = self.ordered();
@@ -667,9 +650,9 @@ impl Col {
             Self::Repo => "REPO",
             Self::Branch => "BRANCH",
             Self::Sync => "SYNC",
-            Self::Status => "STATO",
-            Self::LastFetch => "ULTIMO FETCH",
-            Self::LastCommit => "ULTIMO COMMIT",
+            Self::Status => tr().dash_col_status(),
+            Self::LastFetch => tr().dash_col_last_fetch(),
+            Self::LastCommit => tr().dash_col_last_commit(),
         }
     }
 
@@ -678,10 +661,10 @@ impl Col {
         match self {
             Self::Repo => "Repo",
             Self::Branch => "Branch",
-            Self::Sync => "Avanti/indietro",
-            Self::Status => "Stato",
-            Self::LastFetch => "Ultimo fetch",
-            Self::LastCommit => "Ultimo commit",
+            Self::Sync => tr().dash_menu_sync(),
+            Self::Status => tr().dash_status_label(),
+            Self::LastFetch => tr().dash_menu_last_fetch(),
+            Self::LastCommit => tr().dash_menu_last_commit(),
         }
     }
 
@@ -741,7 +724,9 @@ fn cell(ui: &mut egui::Ui, theme: &Theme, col: Col, row: &Row, snap: Option<&Rep
         Col::Sync => sync_cell(ui, theme, snap),
         Col::Status => status_cell(ui, theme, row),
         Col::LastFetch => {
-            let text = snap.map_or(String::new(), |s| s.last_fetch.map_or("mai".into(), ago_system));
+            let text = snap.map_or(String::new(), |s| {
+                s.last_fetch.map_or(tr().dash_never().into(), ago_system)
+            });
             ui.label(RichText::new(text).color(muted));
         }
         Col::LastCommit => {
@@ -757,7 +742,7 @@ fn cell(ui: &mut egui::Ui, theme: &Theme, col: Col, row: &Row, snap: Option<&Rep
 /// Menu per mostrare o nascondere le colonne (ricordato per workspace).
 fn columns_menu(ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    ui.menu_button("Colonne", |ui| {
+    ui.menu_button(tr().dash_columns(), |ui| {
         for c in Col::ALL.iter().copied().filter(|c| *c != Col::Repo) {
             let mut shown = !crate::layout::hidden(&ctx, c.key());
             if ui.checkbox(&mut shown, c.label()).changed() {
@@ -804,16 +789,16 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
     match s.status.upstream.as_ref() {
         None => {
             ui.label(RichText::new("—").color(theme.ui.text_muted))
-                .on_hover_text("nessun upstream");
+                .on_hover_text(tr().dash_no_upstream());
         }
         Some(u) => match u.divergence {
             None => {
                 ui.label(RichText::new("?").color(theme.ui.text_muted))
-                    .on_hover_text(format!("{} non trovato", u.name));
+                    .on_hover_text(tr().dash_upstream_not_found(&u.name));
             }
             Some(d) if d.ahead == 0 && d.behind == 0 => {
                 ui.label(RichText::new("=").color(theme.status.ok))
-                    .on_hover_text(format!("allineato con {}", u.name));
+                    .on_hover_text(tr().dash_in_sync_with(&u.name));
             }
             Some(d) => {
                 if d.ahead > 0 {
@@ -836,13 +821,13 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
 fn status_cell(ui: &mut egui::Ui, theme: &Theme, row: &Row) {
     match &row.result {
         None => {
-            ui.label(RichText::new("lettura…").color(theme.ui.text_muted));
+            ui.label(RichText::new(tr().dash_loading()).color(theme.ui.text_muted));
         }
         Some(Outcome::Skipped(why)) => {
             ui.label(RichText::new(why).color(theme.ui.warning));
         }
         Some(Outcome::Failed(e)) => {
-            ui.label(RichText::new("errore").color(theme.ui.error))
+            ui.label(RichText::new(tr().dash_error()).color(theme.ui.error))
                 .on_hover_text(e);
         }
         Some(Outcome::Ok(s)) => {
@@ -851,16 +836,11 @@ fn status_cell(ui: &mut egui::Ui, theme: &Theme, row: &Row) {
                 ui.label(RichText::new(format!("{op:?}").to_lowercase()).color(theme.status.conflict));
             }
             if conflicts > 0 {
-                ui.label(
-                    RichText::new(plural(conflicts, "conflitto", "conflitti")).color(theme.status.conflict),
-                );
+                ui.label(RichText::new(tr().n_conflicts(conflicts)).color(theme.status.conflict));
             } else if s.status.is_dirty() {
-                ui.label(
-                    RichText::new(plural(s.status.files.len(), "modifica", "modifiche"))
-                        .color(theme.status.dirty),
-                );
+                ui.label(RichText::new(tr().n_changes(s.status.files.len())).color(theme.status.dirty));
             } else {
-                ui.label(RichText::new("pulito").color(theme.status.ok));
+                ui.label(RichText::new(tr().dash_clean()).color(theme.status.ok));
             }
         }
     }
@@ -872,10 +852,10 @@ fn status_cell(ui: &mut egui::Ui, theme: &Theme, row: &Row) {
 /// Tempo trascorso in forma breve ("3 min fa", "2 g fa"); oltre un mese la data.
 fn ago(seconds: i64, unix: i64) -> String {
     match seconds {
-        s if s < 60 => "adesso".into(),
-        s if s < 3600 => format!("{} min fa", s / 60),
-        s if s < 86_400 => format!("{} h fa", s / 3600),
-        s if s < 30 * 86_400 => format!("{} g fa", s / 86_400),
+        s if s < 60 => tr().ago_now().into(),
+        s if s < 3600 => tr().ago_minutes(s / 60),
+        s if s < 86_400 => tr().ago_hours(s / 3600),
+        s if s < 30 * 86_400 => tr().ago_days(s / 86_400),
         _ => crate::history_view::format_date(unix).chars().take(10).collect(),
     }
 }
@@ -895,8 +875,4 @@ fn ago_system(t: SystemTime) -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     ago_unix(unix)
-}
-
-pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
 }

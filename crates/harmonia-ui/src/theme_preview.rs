@@ -2,6 +2,7 @@
 //! Diventerà l'anteprima live dell'editor di temi (M5b).
 
 use egui::{Frame, Margin, RichText, Sense, Stroke, Vec2};
+use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
 pub fn show(ui: &mut egui::Ui, theme: &Theme) {
@@ -12,7 +13,11 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme) {
         .corner_radius(6)
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
-            ui.label(RichText::new("Anteprima del tema").strong().color(t.text_strong));
+            ui.label(
+                RichText::new(tr().theme_preview_title())
+                    .strong()
+                    .color(t.text_strong),
+            );
             ui.add_space(6.0);
 
             ui.horizontal(|ui| {

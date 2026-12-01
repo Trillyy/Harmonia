@@ -7,6 +7,7 @@
 //! - **Corpo dei messaggi**: `git log --grep` su richiesta ([`grep_op`]).
 //! - **Timeline**: commit dalla data scelta in poi, senza indice ([`timeline_op`]).
 
+use harmonia_i18n::tr;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -69,7 +70,7 @@ impl RepoIndex {
             })
             .map_err(|e| e.to_string())?;
         if outcome.cancelled {
-            return Err("annullato".into());
+            return Err(tr().out_cancelled().into());
         }
         commits.shrink_to_fit();
         Ok(Self {
@@ -207,7 +208,7 @@ pub fn index_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<Arc<RepoIndex>>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
             if !entry.path.exists() {
-                return Outcome::Skipped("cartella mancante".into());
+                return Outcome::Skipped(tr().out_missing_folder().into());
             }
             match RepoIndex::build(backend.as_ref(), entry, cancel) {
                 Ok(index) => Outcome::Ok(Arc::new(index)),
@@ -226,7 +227,7 @@ pub fn timeline_op(
     Arc::new(
         move |entry: &RepoEntry, _: &Cancel, _: &mut dyn FnMut(Progress)| {
             if !entry.path.exists() {
-                return Outcome::Skipped("cartella mancante".into());
+                return Outcome::Skipped(tr().out_missing_folder().into());
             }
             match backend
                 .open(&entry.path)
@@ -244,7 +245,7 @@ pub fn grep_op(backend: Arc<dyn GitBackend>, text: String, limit: usize) -> Arc<
     Arc::new(
         move |entry: &RepoEntry, _: &Cancel, _: &mut dyn FnMut(Progress)| {
             if !entry.path.exists() {
-                return Outcome::Skipped("cartella mancante".into());
+                return Outcome::Skipped(tr().out_missing_folder().into());
             }
             match backend
                 .open(&entry.path)

@@ -4,6 +4,7 @@
 //! Le risposte arrivate tardi (selezione cambiata nel frattempo) vengono scartate. L'highlighting ha una cache
 //! per blob e tema di sintassi: tornare su un file già visto è immediato.
 
+use harmonia_i18n::tr;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -215,7 +216,7 @@ impl DetailView {
         let muted = theme.ui.text_muted;
         let commit = match &self.commit {
             None => {
-                ui.label(RichText::new("Caricamento del commit…").color(muted));
+                ui.label(RichText::new(tr().detail_loading()).color(muted));
                 return;
             }
             Some(Err(e)) => {
@@ -258,10 +259,10 @@ impl DetailView {
             )
             .show(ui, |ui| match &self.diff {
                 None if self.file.is_some() => {
-                    ui.label(RichText::new("Calcolo del diff…").color(muted));
+                    ui.label(RichText::new(tr().detail_computing_diff()).color(muted));
                 }
                 None => {
-                    ui.label(RichText::new("Nessun file cambiato").color(muted));
+                    ui.label(RichText::new(tr().detail_no_files()).color(muted));
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(e.as_str()).color(theme.ui.error));
@@ -307,16 +308,16 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
                         .monospace()
                         .color(theme.ui.text),
                 );
-                if ui.small_button("Copia").on_hover_text(&sha).clicked() {
+                if ui.small_button(tr().detail_copy()).on_hover_text(&sha).clicked() {
                     ui.ctx().copy_text(sha);
                 }
             });
             ui.end_row();
-            ui.label(RichText::new("Autore").color(muted).small());
+            ui.label(RichText::new(tr().detail_author()).color(muted).small());
             ui.label(RichText::new(format!("{} <{}>", c.author.name, c.author.email)).color(theme.ui.text))
                 .on_hover_text(format_signature(&c.author));
             ui.end_row();
-            ui.label(RichText::new("Data").color(muted).small());
+            ui.label(RichText::new(tr().detail_date()).color(muted).small());
             ui.label(RichText::new(format_signature(&c.author)).color(theme.ui.text));
             ui.end_row();
             if c.committer.name != c.author.name || c.committer.email != c.author.email {
@@ -325,7 +326,7 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
                     .on_hover_text(format_signature(&c.committer));
                 ui.end_row();
             }
-            ui.label(RichText::new("Genitori").color(muted).small());
+            ui.label(RichText::new(tr().detail_parents()).color(muted).small());
             let parents: Vec<String> = c.parents.iter().map(|p| p.short(8)).collect();
             ui.label(
                 RichText::new(if parents.is_empty() {
@@ -339,11 +340,7 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
             ui.end_row();
         });
     if c.parents.len() > 1 {
-        ui.label(
-            RichText::new("Merge: i file sono confrontati con il primo genitore")
-                .color(muted)
-                .small(),
-        );
+        ui.label(RichText::new(tr().detail_merge_note()).color(muted).small());
     }
 }
 
@@ -402,7 +399,7 @@ fn file_list(
                     if ui
                         .button(crate::icons::label(
                             crate::icons::Icon::History,
-                            "History del file",
+                            tr().detail_file_history(),
                         ))
                         .clicked()
                     {
@@ -499,28 +496,19 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
                 );
                 if *truncated {
                     ui.label(
-                        RichText::new(format!("diff troncato a {} righe", FileDiff::MAX_ROWS))
-                            .color(theme.ui.warning),
+                        RichText::new(tr().detail_truncated(FileDiff::MAX_ROWS)).color(theme.ui.warning),
                     );
                 }
             });
             rows
         }
         DiffContent::Binary { old_size, new_size } => {
-            let size = |s: &Option<u64>| s.map_or("—".to_owned(), |n| format!("{n} byte"));
-            ui.label(
-                RichText::new(format!("File binario: {} → {}", size(old_size), size(new_size))).color(muted),
-            );
+            let size = |s: &Option<u64>| s.map_or("—".to_owned(), |n| tr().detail_bytes(n));
+            ui.label(RichText::new(tr().detail_binary(&size(old_size), &size(new_size))).color(muted));
             return;
         }
         DiffContent::TooLarge { size } => {
-            ui.label(
-                RichText::new(format!(
-                    "File troppo grande per il diff ({} MB)",
-                    size / (1024 * 1024)
-                ))
-                .color(muted),
-            );
+            ui.label(RichText::new(tr().detail_too_large(size / (1024 * 1024))).color(muted));
             return;
         }
         DiffContent::Submodule { old, new } => {
@@ -534,7 +522,7 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
         }
     };
     if rows.is_empty() {
-        ui.label(RichText::new("Nessuna differenza di contenuto (solo modalità o rename)").color(muted));
+        ui.label(RichText::new(tr().detail_no_content_diff()).color(muted));
         return;
     }
 

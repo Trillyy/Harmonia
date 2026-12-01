@@ -1,5 +1,6 @@
 //! Report di un'operazione di massa (fetch, pull, push…). Una riga per repo con esito, motivo o errore e durata.
 
+use harmonia_i18n::tr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -74,13 +75,10 @@ impl BulkRun {
             let c = s.counts();
             let mut text = format!("{} {}/{}", s.label, c.done, c.total);
             if c.failed > 0 {
-                text.push_str(&format!(
-                    " · {}",
-                    crate::dashboard_view::plural(c.failed, "errore", "errori")
-                ));
+                text.push_str(&format!(" · {}", tr().n_errors(c.failed)));
             }
             match s.finished {
-                Some(d) => text.push_str(&format!(" · finito in {:.1} s", d.as_secs_f32())),
+                Some(d) => text.push_str(&tr().report_finished_in(d.as_secs_f32())),
                 None => text.push('…'),
             }
             text
@@ -98,10 +96,10 @@ impl BulkRun {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if running {
-                    if ui.button("Annulla").clicked() {
+                    if ui.button(tr().cancel()).clicked() {
                         self.cancel();
                     }
-                } else if ui.button("Chiudi").clicked() {
+                } else if ui.button(tr().report_close()).clicked() {
                     self.visible = false;
                 }
             });
@@ -121,18 +119,18 @@ impl BulkRun {
                     body.rows(row_h, s.items.len(), |mut row| {
                         let item = &s.items[row.index()];
                         let (tag, color, detail, tooltip) = match &item.state {
-                            ItemState::Queued => ("IN CODA", muted, String::new(), None),
+                            ItemState::Queued => (tr().report_queued(), muted, String::new(), None),
                             ItemState::Running(p) => {
                                 let msg = p.as_ref().map_or(String::new(), |p| p.message.clone());
-                                ("IN CORSO", theme.ui.accent, msg, None)
+                                (tr().report_running(), theme.ui.accent, msg, None)
                             }
                             ItemState::Done(Outcome::Ok(text)) => ("OK", theme.status.ok, text.clone(), None),
                             ItemState::Done(Outcome::Skipped(why)) => {
-                                ("SALTATO", theme.ui.warning, why.clone(), None)
+                                (tr().report_skipped(), theme.ui.warning, why.clone(), None)
                             }
                             ItemState::Done(Outcome::Failed(e)) => {
                                 let last = e.lines().last().unwrap_or_default().to_owned();
-                                ("ERRORE", theme.ui.error, last, Some(e.clone()))
+                                (tr().report_error(), theme.ui.error, last, Some(e.clone()))
                             }
                         };
                         row.col(|ui| {

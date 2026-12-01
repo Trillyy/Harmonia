@@ -5,6 +5,7 @@
 //! del messaggio e un tasto funzione non arriva ai campi di testo.
 
 use egui::{Key, KeyboardShortcut, Modifiers};
+use harmonia_i18n::tr;
 use harmonia_store::ShortcutSettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,10 +21,11 @@ pub enum Action {
     WorkingCopy,
     Search,
     Timeline,
+    Palette,
 }
 
 impl Action {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Refresh,
         Self::Fetch,
         Self::Pull,
@@ -35,6 +37,7 @@ impl Action {
         Self::WorkingCopy,
         Self::Search,
         Self::Timeline,
+        Self::Palette,
     ];
 
     /// Nome nel file delle impostazioni.
@@ -51,22 +54,25 @@ impl Action {
             Self::WorkingCopy => "working_copy",
             Self::Search => "search",
             Self::Timeline => "timeline",
+            Self::Palette => "palette",
         }
     }
 
     pub fn label(self) -> &'static str {
+        let t = tr();
         match self {
-            Self::Refresh => "Aggiorna",
+            Self::Refresh => t.action_refresh(),
             Self::Fetch => "Fetch",
             Self::Pull => "Pull",
             Self::Push => "Push",
             Self::Stash => "Stash",
-            Self::Commit => "Commit (nella working copy)",
-            Self::Dashboard => "Dashboard del workspace",
-            Self::History => "History del repo",
-            Self::WorkingCopy => "Working copy del repo",
-            Self::Search => "Ricerca nel workspace",
-            Self::Timeline => "Timeline del workspace",
+            Self::Commit => t.action_commit(),
+            Self::Dashboard => t.action_dashboard(),
+            Self::History => t.action_history(),
+            Self::WorkingCopy => t.action_working_copy(),
+            Self::Search => t.action_search(),
+            Self::Timeline => t.action_timeline(),
+            Self::Palette => t.action_palette(),
         }
     }
 }
@@ -89,8 +95,8 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Default => "Predefinito (Ctrl+…)",
-            Self::FunctionKeys => "Tasti funzione (F5–F9)",
+            Self::Default => tr().preset_default(),
+            Self::FunctionKeys => tr().preset_function_keys(),
         }
     }
 
@@ -107,6 +113,8 @@ impl Preset {
             (_, A::Refresh) => "F5",
             (_, A::Commit) => "Ctrl+Enter",
             (_, A::Search) => "Ctrl+F",
+            // Non Ctrl+Shift+P (VS Code): nel preset predefinito è il Push.
+            (_, A::Palette) => "Ctrl+K",
             (Self::Default, A::Fetch) => "Ctrl+Shift+F",
             (Self::Default, A::Pull) => "Ctrl+Shift+L",
             (Self::Default, A::Push) => "Ctrl+Shift+P",

@@ -5,7 +5,9 @@ mod log;
 mod refs;
 mod status;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use harmonia_core::Oid;
 use std::collections::HashMap;
@@ -15,7 +17,7 @@ use harmonia_core::repo::{
     Integration, Progress, Refs, RepoHandle, RepoStatus, Sequence, Upstream,
 };
 
-use crate::{GitBackend, GitError, LogEvent, LogOutcome, LogQuery};
+use crate::{GitBackend, GitError, LogEvent, LogOutcome, LogQuery, cli};
 
 /// Cache degli oggetti per thread: walk e decodifica rileggono gli stessi commit.
 const OBJECT_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -24,14 +26,84 @@ const OBJECT_CACHE_BYTES: usize = 16 * 1024 * 1024;
 /// decine di migliaia di commit per un branch locale molto vecchio.
 pub const DIVERGENCE_CAP: u32 = 1000;
 
-/// Backend basato su `gix`. Non tiene stato: ogni operazione apre il repository (costo misurato: ~1 ms),
-/// così config, index e ref sono sempre letti aggiornati.
+/// Intervallo minimo tra due aggiornamenti dell'indice dello stesso repo (vedi [`IndexRefresh`]).
+const INDEX_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Backend basato su `gix`. Ogni operazione apre il repository (costo misurato: ~1 ms), così config, index e ref
+/// sono sempre letti aggiornati. L'unico stato è quello di [`IndexRefresh`].
+#[derive(Debug)]
+pub struct GixBackend {
+    index_refresh: Option<Arc<IndexRefresh>>,
+}
+
+/// Aggiornamento dell'indice in background, come fa `git status`.
+///
+/// Dopo un clone o un checkout l'indice resta spesso "racy" (file con la stessa data dell'indice) e lo status di
+/// `gix`, che non riscrive l'indice, rilegge quei file a ogni chiamata: misurato in M6 su cloni di docmost, status
+/// sequenziale 220 ms invece di 58. Quando lo status lo segnala si lancia `git update-index -q --refresh` su un
+/// thread a parte, al più una volta ogni [`INDEX_REFRESH_INTERVAL`] per repo. La scrittura dell'indice fa
+/// ripartire uno status dal watcher, che a quel punto è veloce e non chiede altri aggiornamenti.
 #[derive(Debug, Default)]
-pub struct GixBackend;
+struct IndexRefresh {
+    last: Mutex<HashMap<PathBuf, Instant>>,
+}
+
+impl IndexRefresh {
+    fn request(&self, handle: &RepoHandle) {
+        let Some(work_dir) = handle.work_dir.clone() else {
+            return;
+        };
+        {
+            let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            if last
+                .get(&handle.git_dir)
+                .is_some_and(|t| now.duration_since(*t) < INDEX_REFRESH_INTERVAL)
+            {
+                return;
+            }
+            last.insert(handle.git_dir.clone(), now);
+        }
+        let spawned = std::thread::Builder::new()
+            .name("index-refresh".into())
+            .spawn(move || {
+                let started = Instant::now();
+                // Con `-q` git aggiorna quello che può anche se alcuni file sono modificati; un errore (es. indice
+                // bloccato da un altro comando git) non è grave: si riproverà al prossimo status.
+                let result = cli::run_local(&work_dir, &["update-index", "-q", "--refresh"], None);
+                tracing::debug!(repo = %work_dir.display(), elapsed = ?started.elapsed(), ok = result.is_ok(), "indice aggiornato");
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "impossibile avviare l'aggiornamento dell'indice");
+        }
+    }
+}
+
+impl Default for GixBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl GixBackend {
     pub fn new() -> Self {
-        Self
+        Self {
+            index_refresh: Some(Arc::default()),
+        }
+    }
+
+    /// Senza l'aggiornamento automatico dell'indice: per i test, dove un `git` lanciato in background si
+    /// contenderebbe `index.lock` con i comandi della fixture.
+    pub fn without_index_refresh() -> Self {
+        Self { index_refresh: None }
+    }
+
+    fn status_with(&self, handle: &RepoHandle, threads: Option<usize>) -> Result<RepoStatus, GitError> {
+        let (status, index_outdated) = status::status(&Self::repo(handle)?, threads)?;
+        if index_outdated && let Some(refresh) = &self.index_refresh {
+            refresh.request(handle);
+        }
+        Ok(status)
     }
 
     fn repo(handle: &RepoHandle) -> Result<gix::Repository, GitError> {
@@ -56,7 +128,11 @@ pub(crate) fn head(repo: &gix::Repository) -> Result<Head, GitError> {
         },
         (Some(name), None) => Head::Unborn { name },
         (None, Some(id)) => Head::Detached(oid(&id)),
-        (None, None) => return Err(GitError::Refs("HEAD senza branch né commit".into())),
+        (None, None) => {
+            return Err(GitError::Refs(
+                harmonia_i18n::tr().err_head_without_branch().into(),
+            ));
+        }
     })
 }
 
@@ -155,11 +231,11 @@ impl GitBackend for GixBackend {
     }
 
     fn status(&self, handle: &RepoHandle) -> Result<RepoStatus, GitError> {
-        status::status(&Self::repo(handle)?, None)
+        self.status_with(handle, None)
     }
 
     fn status_sequential(&self, handle: &RepoHandle) -> Result<RepoStatus, GitError> {
-        status::status(&Self::repo(handle)?, Some(1))
+        self.status_with(handle, Some(1))
     }
 
     fn refs(&self, handle: &RepoHandle) -> Result<Refs, GitError> {

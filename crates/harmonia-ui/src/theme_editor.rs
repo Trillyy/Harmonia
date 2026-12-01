@@ -5,6 +5,7 @@
 //! eredita (`extends`). Le modifiche si vedono subito su tutta l'interfaccia ma arrivano su disco solo con
 //! "Salva"; chiudendo senza salvare si torna al tema attivo.
 
+use harmonia_i18n::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -145,7 +146,8 @@ impl ThemeEditor {
     pub fn show(&mut self, ctx: &egui::Context, set: &ThemeSet, theme: &Theme) -> Option<EditorEvent> {
         let mut open = true;
         let mut event = None;
-        egui::Window::new("Editor dei temi")
+        egui::Window::new(tr().te_title())
+            .id(egui::Id::unique("theme-editor-window"))
             .open(&mut open)
             .default_size([900.0, 640.0])
             .max_width((ctx.content_rect().width() - 40.0).max(600.0))
@@ -167,7 +169,7 @@ impl ThemeEditor {
 
         // --- Scelta del tema e azioni ---
         ui.horizontal(|ui| {
-            ui.label("Tema");
+            ui.label(tr().te_theme());
             let current_name = set
                 .get(&self.selected)
                 .map_or(self.selected.clone(), |s| s.name.clone());
@@ -179,7 +181,7 @@ impl ThemeEditor {
                     .show_ui(ui, |ui| {
                         for s in set.iter() {
                             let label = if s.is_builtin() {
-                                format!("{} (integrato)", s.name)
+                                tr().te_builtin(&s.name)
                             } else {
                                 s.name.clone()
                             };
@@ -190,57 +192,55 @@ impl ThemeEditor {
                     });
             })
             .response
-            .on_disabled_hover_text("Salva o annulla le modifiche prima di cambiare tema");
+            .on_disabled_hover_text(tr().te_save_or_cancel_first());
             if let Some(id) = chosen {
                 self.select(set, &id);
                 event = Some(EditorEvent::PreviewChanged);
             }
             let dirty = self.dirty();
             if ui
-                .add_enabled(!dirty, egui::Button::new("Duplica"))
-                .on_hover_text("Nuovo tema utente che eredita da questo")
-                .on_disabled_hover_text("Salva o annulla le modifiche prima")
+                .add_enabled(!dirty, egui::Button::new(tr().te_duplicate()))
+                .on_hover_text(tr().te_duplicate_hint())
+                .on_disabled_hover_text(tr().te_save_or_cancel())
                 .clicked()
             {
-                let name = format!(
-                    "{} (copia)",
-                    set.get(&self.selected).map_or("Tema", |s| s.name.as_str())
+                let name = tr().te_copy_of(
+                    set.get(&self.selected)
+                        .map_or(tr().te_theme(), |s| s.name.as_str()),
                 );
                 let draft = ThemeDraft::duplicate(set, &self.selected, &name);
                 self.selected = draft.id.clone();
                 self.draft = Some(draft);
                 self.saved = None; // mai salvato
                 self.buffers.clear();
-                self.message = Some((true, "Duplicato: modifica e salva per crearlo".into()));
+                self.message = Some((true, tr().te_duplicated().into()));
             }
             if ui
-                .button("Importa…")
-                .on_hover_text("Incolla il TOML di un tema")
+                .button(tr().te_import_menu())
+                .on_hover_text(tr().te_import_hint())
                 .clicked()
             {
                 self.show_import = !self.show_import;
             }
             let toml = self.draft.as_ref().map(ThemeDraft::to_toml);
             if ui
-                .add_enabled(toml.is_some(), egui::Button::new("Esporta"))
-                .on_hover_text("Copia il TOML del tema negli appunti")
-                .on_disabled_hover_text(
-                    "I temi integrati sono già inclusi in Harmonia: duplicali per esportarli",
-                )
+                .add_enabled(toml.is_some(), egui::Button::new(tr().te_export()))
+                .on_hover_text(tr().te_export_hint())
+                .on_disabled_hover_text(tr().te_export_builtin())
                 .clicked()
                 && let Some(text) = toml
             {
                 ui.ctx().copy_text(text);
-                self.message = Some((true, "TOML copiato negli appunti".into()));
+                self.message = Some((true, tr().te_copied().into()));
             }
-            if ui.button("Apri cartella temi").clicked() {
+            if ui.button(tr().open_themes_folder()).clicked() {
                 crate::open_in_file_manager(&self.themes_dir);
             }
         });
 
         if self.show_import {
             ui.group(|ui| {
-                ui.label(RichText::new("Incolla qui il TOML del tema").small().color(muted));
+                ui.label(RichText::new(tr().te_paste_here()).small().color(muted));
                 ui.add(
                     egui::TextEdit::multiline(&mut self.import_text)
                         .code_editor()
@@ -248,7 +248,7 @@ impl ThemeEditor {
                         .desired_width(f32::INFINITY),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("Importa").clicked() {
+                    if ui.button(tr().te_import()).clicked() {
                         match ThemeDraft::import(set, &self.import_text) {
                             Ok(draft) => {
                                 self.selected = draft.id.clone();
@@ -257,13 +257,12 @@ impl ThemeEditor {
                                 self.buffers.clear();
                                 self.show_import = false;
                                 self.import_text.clear();
-                                self.message =
-                                    Some((true, "Importato: controlla l'anteprima e salva".into()));
+                                self.message = Some((true, tr().te_imported().into()));
                             }
-                            Err(e) => self.message = Some((false, format!("Importazione non riuscita: {e}"))),
+                            Err(e) => self.message = Some((false, tr().te_import_failed(e))),
                         }
                     }
-                    if ui.button("Chiudi").clicked() {
+                    if ui.button(tr().report_close()).clicked() {
                         self.show_import = false;
                     }
                 });
@@ -274,15 +273,10 @@ impl ThemeEditor {
         let is_new = self.saved.is_none() && self.draft.is_some();
         ui.horizontal(|ui| match &mut self.draft {
             None => {
-                ui.label(
-                    RichText::new(
-                        "Tema integrato: non modificabile. Usa «Duplica» per crearne una versione tua.",
-                    )
-                    .color(muted),
-                );
+                ui.label(RichText::new(tr().te_builtin_readonly()).color(muted));
             }
             Some(draft) => {
-                ui.label("Nome");
+                ui.label(tr().te_name());
                 let mut name = draft.name().to_owned();
                 if ui
                     .add(egui::TextEdit::singleline(&mut name).desired_width(220.0))
@@ -290,11 +284,7 @@ impl ThemeEditor {
                 {
                     draft.set_name(&name);
                 }
-                ui.label(
-                    RichText::new(format!("file: {}.toml", draft.id))
-                        .small()
-                        .color(muted),
-                );
+                ui.label(RichText::new(tr().te_file(&draft.id)).small().color(muted));
             }
         });
 
@@ -302,12 +292,12 @@ impl ThemeEditor {
         ui.horizontal(|ui| {
             for (tab, label) in [
                 (Tab::Palette, "Palette"),
-                (Tab::Ui, "Interfaccia"),
-                (Tab::StatusRefs, "Stato e ref"),
+                (Tab::Ui, tr().te_tab_ui()),
+                (Tab::StatusRefs, tr().te_tab_status_refs()),
                 (Tab::Diff, "Diff"),
-                (Tab::Graph, "Grafo"),
-                (Tab::Text, "Testo"),
-                (Tab::Contrast, "Contrasto"),
+                (Tab::Graph, tr().te_tab_graph()),
+                (Tab::Text, tr().te_tab_text()),
+                (Tab::Contrast, tr().te_tab_contrast()),
             ] {
                 ui.selectable_value(&mut self.tab, tab, label);
             }
@@ -352,7 +342,7 @@ impl ThemeEditor {
         ui.horizontal(|ui| {
             let can_save = self.draft.is_some() && (self.dirty() || is_new);
             if ui
-                .add_enabled(can_save, egui::Button::new("Salva e usa"))
+                .add_enabled(can_save, egui::Button::new(tr().te_save_and_use()))
                 .clicked()
                 && let Some(draft) = &self.draft
             {
@@ -360,17 +350,20 @@ impl ThemeEditor {
                     Ok(path) => {
                         self.saved = self.draft.clone();
                         let kind = self.preview.as_ref().map_or(ThemeKind::Dark, |t| t.kind);
-                        self.message = Some((true, format!("Salvato in {}", path.display())));
+                        self.message = Some((true, tr().te_saved_in(path.display())));
                         event = Some(EditorEvent::Saved {
                             id: draft.id.clone(),
                             kind,
                         });
                     }
-                    Err(e) => self.message = Some((false, format!("Salvataggio non riuscito: {e}"))),
+                    Err(e) => self.message = Some((false, tr().te_save_failed(e))),
                 }
             }
             if ui
-                .add_enabled(self.dirty() && !is_new, egui::Button::new("Annulla modifiche"))
+                .add_enabled(
+                    self.dirty() && !is_new,
+                    egui::Button::new(tr().te_discard_changes()),
+                )
                 .clicked()
             {
                 self.draft = self.saved.clone();
@@ -379,9 +372,9 @@ impl ThemeEditor {
             let deletable = self.draft.is_some() && !is_new;
             if deletable {
                 let label = if self.confirm_delete {
-                    "Conferma eliminazione"
+                    tr().te_confirm_delete()
                 } else {
-                    "Elimina…"
+                    tr().te_delete()
                 };
                 if ui.button(RichText::new(label).color(theme.ui.error)).clicked() {
                     if self.confirm_delete {
@@ -389,7 +382,7 @@ impl ThemeEditor {
                         let path = self.themes_dir.join(format!("{id}.toml"));
                         match std::fs::remove_file(&path) {
                             Ok(()) => event = Some(EditorEvent::Deleted(id)),
-                            Err(e) => self.message = Some((false, format!("Eliminazione non riuscita: {e}"))),
+                            Err(e) => self.message = Some((false, tr().te_delete_failed(e))),
                         }
                         self.confirm_delete = false;
                     } else {
@@ -425,7 +418,7 @@ impl ThemeEditor {
                     .map(|s| s.palette(&self.selected))
                     .unwrap_or_default();
                 ui.label(
-                    RichText::new("Colori di base: i token che li usano ($nome) cambiano insieme.")
+                    RichText::new(tr().te_palette_help())
                         .small()
                         .color(theme.ui.text_muted),
                 );
@@ -526,8 +519,8 @@ impl ThemeEditor {
             }
             if overridden {
                 if ui
-                    .small_button("eredita")
-                    .on_hover_text("Togli la modifica: torna al valore ereditato")
+                    .small_button(tr().te_inherit())
+                    .on_hover_text(tr().te_inherit_hint())
                     .clicked()
                     && let Some(d) = &mut self.draft
                 {
@@ -536,7 +529,7 @@ impl ThemeEditor {
                 }
             } else if !defined_in.is_empty() {
                 ui.label(
-                    RichText::new(format!("da {defined_in}"))
+                    RichText::new(tr().te_from(defined_in))
                         .small()
                         .color(theme.ui.text_muted),
                 );
@@ -546,7 +539,7 @@ impl ThemeEditor {
 
     fn lanes_row(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         ui.add_space(6.0);
-        ui.label(RichText::new("lanes — colori delle linee del grafo, separati da virgole").monospace());
+        ui.label(RichText::new(tr().te_lanes_help()).monospace());
         let (raw, defined_in) = self.raw("graph", "lanes");
         let editable = self.draft.is_some();
         let buf_key = ("graph".to_owned(), "lanes".to_owned());
@@ -580,7 +573,7 @@ impl ThemeEditor {
                 }
             }
             if defined_in == self.selected && editable {
-                if ui.small_button("eredita").clicked()
+                if ui.small_button(tr().te_inherit()).clicked()
                     && let Some(d) = &mut self.draft
                 {
                     d.unset("graph", "lanes");
@@ -588,7 +581,7 @@ impl ThemeEditor {
                 }
             } else if !defined_in.is_empty() {
                 ui.label(
-                    RichText::new(format!("da {defined_in}"))
+                    RichText::new(tr().te_from(defined_in))
                         .small()
                         .color(theme.ui.text_muted),
                 );
@@ -620,7 +613,7 @@ impl ThemeEditor {
                     });
             });
             ui.label(
-                RichText::new("colori del codice nei diff")
+                RichText::new(tr().te_syntax_help())
                     .small()
                     .color(theme.ui.text_muted),
             );
@@ -636,7 +629,7 @@ impl ThemeEditor {
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label("Dimensione del testo");
+                    ui.label(tr().te_text_size());
                     let mut size = t.size;
                     if ui
                         .add(
@@ -651,7 +644,7 @@ impl ThemeEditor {
                     }
                     ui.end_row();
 
-                    ui.label("Interlinea");
+                    ui.label(tr().te_line_height());
                     let mut lh = t.line_height;
                     if ui
                         .add(egui::Slider::new(&mut lh, 1.0..=2.0).step_by(0.05))
@@ -666,12 +659,12 @@ impl ThemeEditor {
                     }
                     ui.end_row();
 
-                    ui.label("Densità");
+                    ui.label(tr().te_density());
                     ui.horizontal(|ui| {
                         for (value, label, key) in [
-                            (Density::Compact, "Compatta", "compact"),
-                            (Density::Normal, "Normale", "normal"),
-                            (Density::Comfortable, "Ariosa", "comfortable"),
+                            (Density::Compact, tr().density_compact(), "compact"),
+                            (Density::Normal, tr().density_normal(), "normal"),
+                            (Density::Comfortable, tr().density_comfortable(), "comfortable"),
                         ] {
                             if ui.selectable_label(t.density == value, label).clicked()
                                 && let Some(d) = &mut self.draft
@@ -685,7 +678,7 @@ impl ThemeEditor {
         });
         ui.add_space(6.0);
         ui.label(
-            RichText::new("I caratteri (font) si scelgono nelle impostazioni di Aspetto.")
+            RichText::new(tr().te_fonts_note())
                 .small()
                 .color(theme.ui.text_muted),
         );
@@ -696,9 +689,9 @@ impl ThemeEditor {
         let report = contrast_report(p);
         let failing = report.iter().filter(|c| !c.passes()).count();
         let summary = if failing == 0 {
-            "Tutte le coppie rispettano WCAG AA".to_owned()
+            tr().te_all_pass().to_owned()
         } else {
-            format!("{failing} coppie sotto la soglia WCAG AA")
+            tr().te_failing_pairs(failing)
         };
         let color = if failing == 0 {
             theme.status.ok

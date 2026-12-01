@@ -3,6 +3,7 @@
 //! Non si ferma al primo errore: ogni repo finisce in `Ok`, `Skipped` (con motivo) o `Failed` (con dettaglio).
 //! Annullare ferma i job in corso (tramite il loro `Cancel`) e marca come saltati quelli non ancora partiti.
 
+use harmonia_i18n::tr;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -172,7 +173,7 @@ impl<T: Send + 'static> Lane<T> {
     fn run(&self, index: usize, repo: &RepoEntry) {
         let started = Instant::now();
         let outcome = if self.cancel.is_cancelled() {
-            Outcome::Skipped("annullato".into())
+            Outcome::Skipped(tr().out_cancelled().into())
         } else {
             set(&self.state, index, ItemState::Running(None), None);
             (self.notify)();

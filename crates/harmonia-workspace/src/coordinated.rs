@@ -6,6 +6,7 @@
 //! - il push di massa non è mai forzato;
 //! - il branch corrente non viene mai eliminato.
 
+use harmonia_i18n::tr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,7 +34,7 @@ pub enum MissingBranch {
 
 fn open(backend: &dyn GitBackend, entry: &RepoEntry) -> Result<RepoHandle, Outcome<String>> {
     if !entry.path.exists() {
-        return Err(Outcome::Skipped("cartella mancante".into()));
+        return Err(Outcome::Skipped(tr().out_missing_folder().into()));
     }
     backend
         .open(&entry.path)
@@ -47,8 +48,8 @@ fn status(backend: &dyn GitBackend, repo: &RepoHandle) -> Result<RepoStatus, Out
 fn outcome(result: Result<String, GitError>) -> Outcome<String> {
     match result {
         Ok(text) => Outcome::Ok(text),
-        Err(GitError::NoRemote) => Outcome::Skipped("nessun remote configurato".into()),
-        Err(GitError::Cancelled) => Outcome::Skipped("annullato".into()),
+        Err(GitError::NoRemote) => Outcome::Skipped(tr().out_no_remote().into()),
+        Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
         Err(e) => Outcome::Failed(e.to_string()),
     }
 }
@@ -70,7 +71,7 @@ fn with_repo(
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
             if cancel.is_cancelled() {
-                return Outcome::Skipped("annullato".into());
+                return Outcome::Skipped(tr().out_cancelled().into());
             }
             let repo = match open(backend.as_ref(), entry) {
                 Ok(r) => r,
@@ -96,14 +97,18 @@ pub fn create_branch_op(
 ) -> Arc<RepoOp<String>> {
     with_repo(backend, move |b, repo, _, _, _| {
         if names(b, repo)?.has_local(&name) {
-            return Ok(Outcome::Skipped("il branch esiste già".into()));
+            return Ok(Outcome::Skipped(tr().out_branch_exists().into()));
         }
         if let Head::Unborn { .. } = b.head(repo).map_err(|e| Outcome::Failed(e.to_string()))?
             && start.is_none()
         {
-            return Ok(Outcome::Skipped("repository senza commit".into()));
+            return Ok(Outcome::Skipped(tr().out_no_commits_repo().into()));
         }
-        let text = if checkout { "creato e attivo" } else { "creato" };
+        let text = if checkout {
+            tr().out_created_active()
+        } else {
+            tr().out_created()
+        };
         Ok(outcome(
             b.create_branch(repo, &name, start.as_deref(), checkout)
                 .map(|()| text.into()),
@@ -121,29 +126,31 @@ pub fn checkout_op(
     with_repo(backend, move |b, repo, _, _, _| {
         let st = status(b, repo)?;
         if st.head.branch_name() == Some(name.as_str()) {
-            return Ok(Outcome::Ok("già attivo".into()));
+            return Ok(Outcome::Ok(tr().out_already_active().into()));
         }
         if st.in_progress.is_some() || st.conflicts() > 0 {
-            return Ok(Outcome::Skipped("operazione in corso o conflitti".into()));
+            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
         }
         if skip_dirty && st.is_dirty() {
-            return Ok(Outcome::Skipped("modifiche locali".into()));
+            return Ok(Outcome::Skipped(tr().out_local_changes().into()));
         }
         let n = names(b, repo)?;
         if n.has_local(&name) {
-            return Ok(outcome(b.checkout(repo, &name).map(|()| "checkout".into())));
+            return Ok(outcome(
+                b.checkout(repo, &name).map(|()| tr().out_checkout().into()),
+            ));
         }
         if n.has_remote(&name) {
             return Ok(outcome(
                 b.checkout(repo, &name)
-                    .map(|()| "creato dal branch remoto".into()),
+                    .map(|()| tr().out_created_from_remote().into()),
             ));
         }
         Ok(match missing {
-            MissingBranch::Skip => Outcome::Skipped("branch assente".into()),
+            MissingBranch::Skip => Outcome::Skipped(tr().out_branch_missing().into()),
             MissingBranch::CreateFromHead => outcome(
                 b.create_branch(repo, &name, None, true)
-                    .map(|()| "creato da HEAD".into()),
+                    .map(|()| tr().out_created_from_head().into()),
             ),
         })
     })
@@ -154,13 +161,14 @@ pub fn delete_branch_op(backend: Arc<dyn GitBackend>, name: String, force: bool)
     with_repo(backend, move |b, repo, _, _, _| {
         let head = b.head(repo).map_err(|e| Outcome::Failed(e.to_string()))?;
         if head.branch_name() == Some(name.as_str()) {
-            return Ok(Outcome::Skipped("è il branch corrente".into()));
+            return Ok(Outcome::Skipped(tr().out_current_branch().into()));
         }
         if !names(b, repo)?.has_local(&name) {
-            return Ok(Outcome::Skipped("branch assente".into()));
+            return Ok(Outcome::Skipped(tr().out_branch_missing().into()));
         }
         Ok(outcome(
-            b.delete_branch(repo, &name, force).map(|()| "eliminato".into()),
+            b.delete_branch(repo, &name, force)
+                .map(|()| tr().out_deleted().into()),
         ))
     })
 }
@@ -169,20 +177,20 @@ pub fn pull_all_op(backend: Arc<dyn GitBackend>, mode: PullMode, skip_dirty: boo
     with_repo(backend, move |b, repo, _, cancel, progress| {
         let st = status(b, repo)?;
         if matches!(st.head, Head::Detached(_)) {
-            return Ok(Outcome::Skipped("HEAD staccato".into()));
+            return Ok(Outcome::Skipped(tr().out_detached_head().into()));
         }
         if st.upstream.is_none() {
-            return Ok(Outcome::Skipped("nessun upstream".into()));
+            return Ok(Outcome::Skipped(tr().out_no_upstream().into()));
         }
         if st.in_progress.is_some() || st.conflicts() > 0 {
-            return Ok(Outcome::Skipped("operazione in corso o conflitti".into()));
+            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
         }
         if skip_dirty && st.is_dirty() {
-            return Ok(Outcome::Skipped("modifiche locali".into()));
+            return Ok(Outcome::Skipped(tr().out_local_changes().into()));
         }
         Ok(outcome(
             b.pull(repo, mode, FETCH_TIMEOUT, cancel, progress)
-                .map(|()| "aggiornato".into()),
+                .map(|()| tr().out_updated().into()),
         ))
     })
 }
@@ -193,25 +201,25 @@ pub fn push_all_op(backend: Arc<dyn GitBackend>, set_upstream: bool) -> Arc<Repo
     with_repo(backend, move |b, repo, _, cancel, progress| {
         let st = status(b, repo)?;
         let Some(branch) = st.head.branch_name().map(str::to_owned) else {
-            return Ok(Outcome::Skipped("HEAD staccato".into()));
+            return Ok(Outcome::Skipped(tr().out_detached_head().into()));
         };
         if let Head::Unborn { .. } = st.head {
-            return Ok(Outcome::Skipped("nessun commit".into()));
+            return Ok(Outcome::Skipped(tr().out_no_commit().into()));
         }
         let mut options = PushOptions::default();
         if st.upstream.is_none() {
             if !set_upstream {
-                return Ok(Outcome::Skipped("nessun upstream".into()));
+                return Ok(Outcome::Skipped(tr().out_no_upstream().into()));
             }
             let n = names(b, repo)?;
             let Some(remote) = n.preferred_remote() else {
-                return Ok(Outcome::Skipped("nessun remote configurato".into()));
+                return Ok(Outcome::Skipped(tr().out_no_remote().into()));
             };
             options.set_upstream = Some(remote.to_owned());
         }
         let text = match &options.set_upstream {
-            Some(remote) => format!("pubblicato come {remote}/{branch}"),
-            None => "pubblicato".into(),
+            Some(remote) => tr().out_published_as(remote, &branch),
+            None => tr().out_published().into(),
         };
         Ok(outcome(
             b.push(repo, &options, FETCH_TIMEOUT, cancel, progress)
@@ -225,17 +233,17 @@ pub fn commit_op(backend: Arc<dyn GitBackend>, message: String, signoff: bool) -
     with_repo(backend, move |b, repo, _, _, _| {
         let st = status(b, repo)?;
         if st.conflicts() > 0 {
-            return Ok(Outcome::Skipped("conflitti da risolvere".into()));
+            return Ok(Outcome::Skipped(tr().out_conflicts_to_resolve().into()));
         }
         let staged = st.files.iter().filter(|f| f.staged.is_some()).count();
         if staged == 0 {
-            return Ok(Outcome::Skipped("niente in stage".into()));
+            return Ok(Outcome::Skipped(tr().out_nothing_staged().into()));
         }
         let options = CommitOptions {
             amend: false,
             signoff,
         };
-        let text = format!("commit di {staged} file");
+        let text = tr().out_committed_files(staged);
         Ok(outcome(b.create_commit(repo, &message, options).map(|()| text)))
     })
 }
@@ -250,24 +258,24 @@ pub fn tag_op(
     with_repo(backend, move |b, repo, _, cancel, progress| {
         let n = names(b, repo)?;
         if n.has_tag(&name) {
-            return Ok(Outcome::Skipped("tag già presente".into()));
+            return Ok(Outcome::Skipped(tr().out_tag_exists().into()));
         }
         if let Head::Unborn { .. } = b.head(repo).map_err(|e| Outcome::Failed(e.to_string()))? {
-            return Ok(Outcome::Skipped("repository senza commit".into()));
+            return Ok(Outcome::Skipped(tr().out_no_commits_repo().into()));
         }
         if let Err(e) = b.create_tag(repo, &name, message.as_deref()) {
             return Ok(Outcome::Failed(e.to_string()));
         }
         if !push {
-            return Ok(Outcome::Ok("creato".into()));
+            return Ok(Outcome::Ok(tr().out_created().into()));
         }
         let Some(remote) = n.preferred_remote() else {
-            return Ok(Outcome::Ok("creato (nessun remote: non pubblicato)".into()));
+            return Ok(Outcome::Ok(tr().out_created_no_remote().into()));
         };
         Ok(
             match b.push_tag(repo, remote, &name, FETCH_TIMEOUT, cancel, progress) {
-                Ok(()) => Outcome::Ok(format!("creato e pubblicato su {remote}")),
-                Err(e) => Outcome::Failed(format!("creato in locale, push non riuscito: {e}")),
+                Ok(()) => Outcome::Ok(tr().out_tag_pushed(remote)),
+                Err(e) => Outcome::Failed(tr().out_tag_push_failed(e)),
             },
         )
     })
@@ -278,11 +286,11 @@ pub fn clone_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
             let Some(url) = &entry.url else {
-                return Outcome::Skipped("nessun URL".into());
+                return Outcome::Skipped(tr().out_no_url().into());
             };
             let non_empty = std::fs::read_dir(&entry.path).is_ok_and(|mut d| d.next().is_some());
             if non_empty {
-                return Outcome::Skipped("cartella già presente".into());
+                return Outcome::Skipped(tr().out_folder_exists().into());
             }
             outcome(
                 backend
@@ -294,7 +302,7 @@ pub fn clone_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
                         cancel,
                         progress,
                     )
-                    .map(|()| "clonato".into()),
+                    .map(|()| tr().out_cloned().into()),
             )
         },
     )
@@ -305,23 +313,23 @@ pub fn command_op(command_line: String) -> Arc<RepoOp<String>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
             if !entry.path.is_dir() {
-                return Outcome::Skipped("cartella mancante".into());
+                return Outcome::Skipped(tr().out_missing_folder().into());
             }
             match command::run(&command_line, &entry.path, COMMAND_TIMEOUT, cancel) {
                 Ok(r) => {
                     let mut out = r.output;
                     if r.truncated {
-                        out.insert_str(0, "[…output troncato, ultime righe]\n");
+                        out.insert_str(0, &format!("{}\n", tr().out_output_truncated()));
                     }
                     match r.exit_code {
                         Some(0) => Outcome::Ok(out),
-                        Some(code) => Outcome::Failed(format!("{out}\n[codice di uscita {code}]")),
-                        None => Outcome::Failed(format!("{out}\n[terminato da un segnale]")),
+                        Some(code) => Outcome::Failed(format!("{out}\n{}", tr().out_exit_code(code))),
+                        None => Outcome::Failed(format!("{out}\n{}", tr().out_killed_by_signal())),
                     }
                 }
-                Err(CommandError::Cancelled) => Outcome::Skipped("annullato".into()),
-                Err(CommandError::Timeout(s)) => Outcome::Failed(format!("tempo scaduto dopo {s} s")),
-                Err(CommandError::Spawn(e)) => Outcome::Failed(format!("impossibile avviare la shell: {e}")),
+                Err(CommandError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
+                Err(CommandError::Timeout(s)) => Outcome::Failed(tr().out_timeout(s)),
+                Err(CommandError::Spawn(e)) => Outcome::Failed(tr().out_shell_failed(e)),
             }
         },
     )

@@ -1,5 +1,6 @@
 //! History e blame di un file. Tutto il lavoro git gira in background; le liste sono virtualizzate.
 
+use harmonia_i18n::tr;
 use std::sync::Arc;
 
 use egui::{FontId, RichText, Sense, vec2};
@@ -123,7 +124,7 @@ impl FileView {
                 .files
                 .iter()
                 .find(|f| f.path == fc.path)
-                .ok_or_else(|| "il file non compare tra le modifiche del commit (merge?)".to_owned())?;
+                .ok_or_else(|| tr().file_not_in_commit().to_owned())?;
             backend.file_diff(&repo, change).map_err(|e| e.to_string())
         });
         self.diff_task = Some((index, task));
@@ -154,7 +155,7 @@ impl FileView {
             None => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Lettura della history del file…").color(muted));
+                    ui.label(RichText::new(tr().file_loading_history()).color(muted));
                 });
                 return;
             }
@@ -173,11 +174,7 @@ impl FileView {
                     .inner_margin(egui::Margin::same(6)),
             )
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new(crate::dashboard_view::plural(history.len(), "commit", "commit"))
-                        .small()
-                        .color(muted),
-                );
+                ui.label(RichText::new(tr().n_commits(history.len())).small().color(muted));
                 let row_h = ui.spacing().interact_size.y * 2.0;
                 egui::ScrollArea::vertical().auto_shrink(false).show_rows(
                     ui,
@@ -196,7 +193,7 @@ impl FileView {
                             );
                             let mut tip = c.summary.clone();
                             if fc.path != self.path {
-                                tip.push_str(&format!("\n(in questo commit: {})", fc.path.display()));
+                                tip.push_str(&tr().file_path_in_commit(fc.path.display()));
                             }
                             let response = ui.add_sized(
                                 vec2(ui.available_width(), row_h),
@@ -217,12 +214,10 @@ impl FileView {
             .frame(egui::Frame::new().fill(theme.ui.window_bg))
             .show(ui, |ui| match &self.diff {
                 None if self.selected.is_some() => {
-                    ui.label(RichText::new("Calcolo del diff…").color(muted));
+                    ui.label(RichText::new(tr().file_computing_diff()).color(muted));
                 }
                 None => {
-                    ui.label(
-                        RichText::new("Seleziona un commit per vedere come ha cambiato il file").color(muted),
-                    );
+                    ui.label(RichText::new(tr().file_select_commit()).color(muted));
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(e.as_str()).color(theme.ui.warning));
@@ -237,7 +232,7 @@ impl FileView {
             None => {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Calcolo del blame…").color(muted));
+                    ui.label(RichText::new(tr().file_computing_blame()).color(muted));
                 });
                 return;
             }

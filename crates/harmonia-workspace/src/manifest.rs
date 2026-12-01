@@ -13,6 +13,7 @@
 //! tags   = ["core"]
 //! ```
 
+use harmonia_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -21,11 +22,11 @@ use crate::model::{RepoEntry, Workspace};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
-    #[error("lettura di {0}: {1}")]
+    #[error("{}", tr().err_manifest_read(.0.display(), .1))]
     Io(PathBuf, std::io::Error),
-    #[error("manifest non valido: {0}")]
+    #[error("{}", tr().err_manifest_invalid(.0))]
     Parse(#[from] toml::de::Error),
-    #[error("repo `{0}`: serve almeno uno tra `path` e `url`")]
+    #[error("{}", tr().err_manifest_repo_location(.0))]
     MissingLocation(String),
 }
 

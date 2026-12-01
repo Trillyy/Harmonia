@@ -3,6 +3,7 @@
 //! Costo (PLAN.md §4.5): all'avvio si legge solo il file del font scelto; l'elenco della cartella si legge
 //! quando si apre il menu. Il font di icone è incluso nell'eseguibile; egui rasterizza i glifi solo quando servono.
 
+use harmonia_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use egui::{FontData, FontDefinitions, FontFamily};
@@ -60,16 +61,14 @@ pub fn build(dir: &Path, choice: &FontChoice) -> (FontDefinitions, Vec<String>) 
         let Some(name) = name.as_deref().filter(|n| *n != "default") else {
             continue;
         };
-        let bytes = find(dir, name).ok_or_else(|| format!("font «{name}» non trovato in {}", dir.display()));
-        match bytes.and_then(|p| std::fs::read(&p).map_err(|e| format!("font «{name}»: {e}"))) {
+        let bytes = find(dir, name).ok_or_else(|| tr().font_not_found(name, dir.display()));
+        match bytes.and_then(|p| std::fs::read(&p).map_err(|e| tr().font_error(name, e))) {
             Ok(bytes) if ttf_parser_ok(&bytes) => {
                 defs.font_data
                     .insert(key.into(), FontData::from_owned(bytes).into());
                 defs.families.entry(family).or_default().insert(0, key.into());
             }
-            Ok(_) => problems.push(format!(
-                "font «{name}»: file non riconosciuto come TrueType/OpenType"
-            )),
+            Ok(_) => problems.push(tr().font_not_truetype(name)),
             Err(e) => problems.push(e),
         }
     }

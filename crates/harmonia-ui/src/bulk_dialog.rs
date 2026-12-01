@@ -2,6 +2,7 @@
 //! conferma. L'anteprima usa lo stato già letto dalla dashboard (nessuna I/O) e rispecchia le regole delle
 //! operazioni in `harmonia_workspace::coordinated`; l'esito reale arriva nel report.
 
+use harmonia_i18n::tr;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -44,15 +45,15 @@ impl BulkKind {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::CreateBranch => "Crea branch",
-            Self::Checkout => "Checkout branch",
-            Self::DeleteBranch => "Elimina branch",
+            Self::CreateBranch => tr().bulk_create_branch(),
+            Self::Checkout => tr().bulk_checkout_branch(),
+            Self::DeleteBranch => tr().bulk_delete_branch(),
             Self::PullAll => "Pull",
             Self::PushAll => "Push",
-            Self::Commit => "Commit coordinato",
-            Self::Tag => "Tag coordinato",
-            Self::Clone => "Clona i mancanti",
-            Self::Command => "Esegui comando",
+            Self::Commit => tr().bulk_commit(),
+            Self::Tag => tr().bulk_tag(),
+            Self::Clone => tr().bulk_clone_missing(),
+            Self::Command => tr().bulk_run_command(),
         }
     }
 
@@ -140,23 +141,23 @@ impl BulkDialog {
     fn plan(&self, entry: &RepoEntry, snap: Option<&RepoSnapshot>) -> Plan {
         if self.kind == BulkKind::Clone {
             return match (&entry.url, entry.path.exists()) {
-                (None, _) => Plan::Skip("nessun URL".into()),
-                (Some(_), true) => Plan::Skip("già presente".into()),
-                (Some(url), false) => Plan::Run(format!("clone da {url}")),
+                (None, _) => Plan::Skip(tr().out_no_url().into()),
+                (Some(_), true) => Plan::Skip(tr().plan_already_present().into()),
+                (Some(url), false) => Plan::Run(tr().plan_clone_from(url)),
             };
         }
         if self.kind == BulkKind::Command {
             return if entry.path.is_dir() {
                 Plan::Run(self.command.trim().to_owned())
             } else {
-                Plan::Skip("cartella mancante".into())
+                Plan::Skip(tr().out_missing_folder().into())
             };
         }
         let Some(s) = snap else {
             return if entry.path.exists() {
                 Plan::Unknown
             } else {
-                Plan::Skip("cartella mancante".into())
+                Plan::Skip(tr().out_missing_folder().into())
             };
         };
         let st = &s.status;
@@ -166,54 +167,50 @@ impl BulkDialog {
         match self.kind {
             BulkKind::CreateBranch => {
                 if s.names.has_local(name) {
-                    Plan::Skip("esiste già".into())
+                    Plan::Skip(tr().plan_exists().into())
                 } else if matches!(st.head, Head::Unborn { .. }) {
-                    Plan::Skip("repository senza commit".into())
+                    Plan::Skip(tr().out_no_commits_repo().into())
                 } else {
-                    Plan::Run(format!(
-                        "da {}{}",
-                        s.branch(),
-                        if self.checkout { ", poi checkout" } else { "" }
-                    ))
+                    Plan::Run(tr().plan_from(&s.branch(), self.checkout))
                 }
             }
             BulkKind::Checkout => {
                 if current == Some(name) {
-                    Plan::Run("già attivo".into())
+                    Plan::Run(tr().out_already_active().into())
                 } else if busy {
-                    Plan::Skip("operazione in corso o conflitti".into())
+                    Plan::Skip(tr().out_operation_or_conflicts().into())
                 } else if self.skip_dirty && st.is_dirty() {
-                    Plan::Skip("modifiche locali".into())
+                    Plan::Skip(tr().out_local_changes().into())
                 } else if s.names.has_local(name) {
                     Plan::Run(format!("{} → {name}", s.branch()))
                 } else if s.names.has_remote(name) {
-                    Plan::Run("creato dal branch remoto".into())
+                    Plan::Run(tr().out_created_from_remote().into())
                 } else if self.missing == MissingBranch::CreateFromHead {
-                    Plan::Run(format!("creato da {}", s.branch()))
+                    Plan::Run(tr().plan_created_from(&s.branch()))
                 } else {
-                    Plan::Skip("branch assente".into())
+                    Plan::Skip(tr().out_branch_missing().into())
                 }
             }
             BulkKind::DeleteBranch => {
                 if current == Some(name) {
-                    Plan::Skip("è il branch corrente".into())
+                    Plan::Skip(tr().out_current_branch().into())
                 } else if !s.names.has_local(name) {
-                    Plan::Skip("branch assente".into())
+                    Plan::Skip(tr().out_branch_missing().into())
                 } else if self.force {
-                    Plan::Run("eliminato anche se non unito".into())
+                    Plan::Run(tr().plan_deleted_unmerged().into())
                 } else {
-                    Plan::Run("eliminato se unito".into())
+                    Plan::Run(tr().plan_deleted_if_merged().into())
                 }
             }
             BulkKind::PullAll => {
                 if matches!(st.head, Head::Detached(_)) {
-                    Plan::Skip("HEAD staccato".into())
+                    Plan::Skip(tr().out_detached_head().into())
                 } else if st.upstream.is_none() {
-                    Plan::Skip("nessun upstream".into())
+                    Plan::Skip(tr().out_no_upstream().into())
                 } else if busy {
-                    Plan::Skip("operazione in corso o conflitti".into())
+                    Plan::Skip(tr().out_operation_or_conflicts().into())
                 } else if self.skip_dirty && st.is_dirty() {
-                    Plan::Skip("modifiche locali".into())
+                    Plan::Skip(tr().out_local_changes().into())
                 } else {
                     let behind = st
                         .upstream
@@ -221,55 +218,51 @@ impl BulkDialog {
                         .and_then(|u| u.divergence)
                         .map_or(0, |d| d.behind);
                     Plan::Run(if behind > 0 {
-                        format!("{behind} commit da integrare (all'ultimo fetch)")
+                        tr().plan_to_integrate(behind)
                     } else {
                         "pull".into()
                     })
                 }
             }
             BulkKind::PushAll => match (&st.head, &st.upstream) {
-                (Head::Detached(_), _) => Plan::Skip("HEAD staccato".into()),
-                (Head::Unborn { .. }, _) => Plan::Skip("nessun commit".into()),
+                (Head::Detached(_), _) => Plan::Skip(tr().out_detached_head().into()),
+                (Head::Unborn { .. }, _) => Plan::Skip(tr().out_no_commit().into()),
                 (_, Some(u)) => {
                     let ahead = u.divergence.map_or(0, |d| d.ahead);
                     Plan::Run(if ahead > 0 {
-                        format!("{ahead} commit → {}", u.name)
+                        tr().plan_push_commits(ahead, &u.name)
                     } else {
-                        format!("→ {} (niente di nuovo all'ultimo fetch)", u.name)
+                        tr().plan_nothing_new(&u.name)
                     })
                 }
-                (_, None) if !self.set_upstream => Plan::Skip("nessun upstream".into()),
+                (_, None) if !self.set_upstream => Plan::Skip(tr().out_no_upstream().into()),
                 (_, None) => match s.names.preferred_remote() {
-                    Some(r) => Plan::Run(format!("nuovo: {r}/{}", s.branch())),
-                    None => Plan::Skip("nessun remote".into()),
+                    Some(r) => Plan::Run(tr().plan_new_upstream(r, &s.branch())),
+                    None => Plan::Skip(tr().plan_no_remote().into()),
                 },
             },
             BulkKind::Commit => {
                 let staged = st.files.iter().filter(|f| f.staged.is_some()).count();
                 if st.conflicts() > 0 {
-                    Plan::Skip("conflitti da risolvere".into())
+                    Plan::Skip(tr().out_conflicts_to_resolve().into())
                 } else if staged == 0 {
-                    Plan::Skip("niente in stage".into())
+                    Plan::Skip(tr().out_nothing_staged().into())
                 } else {
-                    Plan::Run(crate::dashboard_view::plural(
-                        staged,
-                        "file in stage",
-                        "file in stage",
-                    ))
+                    Plan::Run(tr().n_staged_files(staged))
                 }
             }
             BulkKind::Tag => {
                 if s.names.has_tag(name) {
-                    Plan::Skip("tag già presente".into())
+                    Plan::Skip(tr().out_tag_exists().into())
                 } else if matches!(st.head, Head::Unborn { .. }) {
-                    Plan::Skip("repository senza commit".into())
+                    Plan::Skip(tr().out_no_commits_repo().into())
                 } else {
                     let push = if self.push_tag {
-                        s.names.preferred_remote().map(|r| format!(", push su {r}"))
+                        s.names.preferred_remote().map(|r| tr().plan_push_to(r))
                     } else {
                         None
                     };
-                    Plan::Run(format!("su {}{}", s.branch(), push.unwrap_or_default()))
+                    Plan::Run(tr().plan_tag_on(&s.branch(), &push.unwrap_or_default()))
                 }
             }
             BulkKind::Clone | BulkKind::Command => Plan::Unknown,
@@ -287,8 +280,8 @@ impl BulkDialog {
                         .hint_text("feature/JIRA-123")
                         .desired_width(400.0),
                 );
-                ui.checkbox(&mut self.checkout, "Passa al nuovo branch");
-                ui.label(RichText::new("Il branch parte dal commit corrente di ogni repo.").small());
+                ui.checkbox(&mut self.checkout, tr().bulk_checkout_new());
+                ui.label(RichText::new(tr().bulk_branch_from_current()).small());
             }
             BulkKind::Checkout => {
                 ui.add(
@@ -296,14 +289,14 @@ impl BulkDialog {
                         .hint_text("feature/JIRA-123")
                         .desired_width(400.0),
                 );
-                ui.label("Dove il branch non esiste (né locale né remoto):");
-                ui.radio_value(&mut self.missing, MissingBranch::Skip, "salta il repo");
+                ui.label(tr().bulk_missing_branch());
+                ui.radio_value(&mut self.missing, MissingBranch::Skip, tr().bulk_missing_skip());
                 ui.radio_value(
                     &mut self.missing,
                     MissingBranch::CreateFromHead,
-                    "crealo dal commit corrente",
+                    tr().bulk_missing_create(),
                 );
-                ui.checkbox(&mut self.skip_dirty, "Salta i repo con modifiche locali");
+                ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
             }
             BulkKind::DeleteBranch => {
                 ui.add(
@@ -311,13 +304,10 @@ impl BulkDialog {
                         .hint_text("feature/JIRA-123")
                         .desired_width(400.0),
                 );
-                ui.label(RichText::new("Solo i branch locali; quelli remoti non vengono toccati. Il branch corrente non si elimina mai.").small());
-                ui.checkbox(&mut self.force, "Elimina anche se non unito (-D)");
+                ui.label(RichText::new(tr().bulk_delete_note()).small());
+                ui.checkbox(&mut self.force, tr().bulk_force_delete());
                 if self.force {
-                    warn(
-                        ui,
-                        "I commit presenti solo su questi branch non saranno più raggiungibili (recuperabili per un po' dal reflog).",
-                    );
+                    warn(ui, tr().bulk_force_delete_warning());
                 }
             }
             BulkKind::PullAll => {
@@ -326,31 +316,23 @@ impl BulkDialog {
                 ui.radio_value(
                     &mut self.pull_mode,
                     PullMode::FastForwardOnly,
-                    "Solo fast-forward",
+                    tr().bulk_ff_only(),
                 );
-                ui.checkbox(&mut self.skip_dirty, "Salta i repo con modifiche locali");
+                ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
             }
             BulkKind::PushAll => {
-                ui.checkbox(
-                    &mut self.set_upstream,
-                    "Pubblica i branch senza upstream sul remote (origin o il primo)",
-                );
-                ui.label(
-                    RichText::new(
-                        "Il push di massa non è mai forzato: per quello usa il Push del singolo repo.",
-                    )
-                    .small(),
-                );
+                ui.checkbox(&mut self.set_upstream, tr().bulk_set_upstream());
+                ui.label(RichText::new(tr().bulk_push_never_forced()).small());
             }
             BulkKind::Commit => {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
-                        .hint_text("Messaggio (stesso per tutti i repo)")
+                        .hint_text(tr().bulk_commit_message_hint())
                         .desired_rows(3)
                         .desired_width(400.0),
                 );
                 ui.checkbox(&mut self.signoff, "Sign-off");
-                ui.label(RichText::new("Ogni repo committa ciò che ha in stage.").small());
+                ui.label(RichText::new(tr().bulk_commit_note()).small());
             }
             BulkKind::Tag => {
                 ui.add(
@@ -360,38 +342,32 @@ impl BulkDialog {
                 );
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
-                        .hint_text("Messaggio (facoltativo: con messaggio il tag è annotato)")
+                        .hint_text(tr().bulk_tag_message_hint())
                         .desired_rows(2)
                         .desired_width(400.0),
                 );
-                ui.checkbox(&mut self.push_tag, "Pubblica il tag sul remote");
+                ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
             BulkKind::Clone => {
-                ui.label(
-                    RichText::new("Clona i repo del workspace che hanno un URL ma non sono sul disco.")
-                        .small(),
-                );
+                ui.label(RichText::new(tr().bulk_clone_note()).small());
             }
             BulkKind::Command => {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.command)
-                        .hint_text("es. cargo build, mvn -q test, npm ci")
+                        .hint_text(tr().bulk_command_hint())
                         .desired_width(400.0)
                         .font(egui::TextStyle::Monospace),
                 );
                 if !self.recent_commands.is_empty() {
                     egui::ComboBox::from_id_salt("recent-commands")
-                        .selected_text("Recenti")
+                        .selected_text(tr().bulk_recent())
                         .show_ui(ui, |ui| {
                             for c in &self.recent_commands {
                                 ui.selectable_value(&mut self.command, c.clone(), c);
                             }
                         });
                 }
-                warn(
-                    ui,
-                    "Il comando gira con la shell di sistema nella cartella di ogni repo, con i tuoi permessi.",
-                );
+                warn(ui, tr().bulk_command_warning());
             }
         }
     }
@@ -401,7 +377,7 @@ impl BulkDialog {
         let message = self.message.trim().to_owned();
         let (label, op, command) = match self.kind {
             BulkKind::CreateBranch => (
-                format!("Crea {name}"),
+                tr().bulk_label_create(&name),
                 coordinated::create_branch_op(backend, name, None, self.checkout),
                 None,
             ),
@@ -411,7 +387,7 @@ impl BulkDialog {
                 None,
             ),
             BulkKind::DeleteBranch => (
-                format!("Elimina {name}"),
+                tr().bulk_label_delete(&name),
                 coordinated::delete_branch_op(backend, name, self.force),
                 None,
             ),
@@ -438,11 +414,15 @@ impl BulkDialog {
                     None,
                 )
             }
-            BulkKind::Clone => ("Clone".to_owned(), coordinated::clone_op(backend), None),
+            BulkKind::Clone => (
+                tr().clone_label().to_owned(),
+                coordinated::clone_op(backend),
+                None,
+            ),
             BulkKind::Command => {
                 let cmd = self.command.trim().to_owned();
                 (
-                    format!("Comando: {cmd}"),
+                    tr().bulk_label_command(&cmd),
                     coordinated::command_op(cmd.clone()),
                     Some(cmd),
                 )
@@ -483,20 +463,13 @@ impl BulkDialog {
             let runs = plans.iter().filter(|p| matches!(p, Plan::Run(_))).count();
             let skips = plans.iter().filter(|p| matches!(p, Plan::Skip(_))).count();
             let unknown = plans.len() - runs - skips;
-            let mut summary = format!(
-                "Anteprima: {} · {}",
-                crate::dashboard_view::plural(runs, "repo eseguito", "repo eseguiti"),
-                crate::dashboard_view::plural(skips, "saltato", "saltati")
-            );
+            let mut summary = tr().bulk_preview_summary(runs, skips);
             if unknown > 0 {
-                summary.push_str(&format!(" · {unknown} in lettura"));
+                summary.push_str(&tr().bulk_preview_loading(unknown));
             }
             ui.label(RichText::new(summary).strong());
             if unknown > 0 {
-                ui.label(
-                    RichText::new("Attendi che lo stato di tutti i repo sia letto per poter eseguire.")
-                        .color(theme.ui.warning),
-                );
+                ui.label(RichText::new(tr().bulk_wait_status()).color(theme.ui.warning));
             }
             let row_h = ui.spacing().interact_size.y;
             ui.push_id("bulk-preview", |ui| {
@@ -512,9 +485,9 @@ impl BulkDialog {
                             let i = row.index();
                             let entry = &self.targets[i];
                             let (tag, color, text) = match &plans[i] {
-                                Plan::Run(t) => ("ESEGUE", theme.status.ok, t.clone()),
-                                Plan::Skip(t) => ("SALTA", theme.ui.warning, t.clone()),
-                                Plan::Unknown => ("?", theme.ui.text_muted, "stato non ancora letto".into()),
+                                Plan::Run(t) => (tr().plan_runs(), theme.status.ok, t.clone()),
+                                Plan::Skip(t) => (tr().plan_skips(), theme.ui.warning, t.clone()),
+                                Plan::Unknown => ("?", theme.ui.text_muted, tr().plan_unknown().into()),
                             };
                             row.col(|ui| {
                                 ui.label(entry.name());
@@ -530,10 +503,7 @@ impl BulkDialog {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let go = format!(
-                    "Esegui su {}",
-                    crate::dashboard_view::plural(runs, "repo", "repo")
-                );
+                let go = tr().bulk_run_on(runs);
                 if ui
                     .add_enabled(self.valid() && runs > 0 && unknown == 0, egui::Button::new(go))
                     .clicked()
@@ -543,7 +513,7 @@ impl BulkDialog {
                     let repos = self.targets.clone();
                     result = Some(Some(self.launch(Arc::clone(backend), repos)));
                 }
-                if ui.button("Annulla").clicked() {
+                if ui.button(tr().cancel()).clicked() {
                     result = Some(None);
                 }
             });

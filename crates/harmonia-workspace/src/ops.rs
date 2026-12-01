@@ -1,6 +1,7 @@
 //! Operazioni per repo usate dalle operazioni di massa e dalla dashboard: traducono il `GitBackend` in esiti
 //! leggibili (ok / saltato con motivo / errore con dettaglio).
 
+use harmonia_i18n::tr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -19,9 +20,9 @@ fn open(
 ) -> Result<RepoHandle, Outcome<std::convert::Infallible>> {
     if !entry.path.exists() {
         let why = if entry.url.is_some() {
-            "da clonare (cartella mancante)"
+            tr().out_missing_to_clone()
         } else {
-            "cartella mancante"
+            tr().out_missing_folder()
         };
         return Err(Outcome::Skipped(why.into()));
     }
@@ -48,8 +49,8 @@ pub fn fetch_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<FetchSummary>> {
             };
             match backend.fetch(&handle, FETCH_TIMEOUT, cancel, progress) {
                 Ok(summary) => Outcome::Ok(summary),
-                Err(GitError::NoRemote) => Outcome::Skipped("nessun remote configurato".into()),
-                Err(GitError::Cancelled) => Outcome::Skipped("annullato".into()),
+                Err(GitError::NoRemote) => Outcome::Skipped(tr().out_no_remote().into()),
+                Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
                 Err(e) => Outcome::Failed(e.to_string()),
             }
         },
@@ -114,27 +115,17 @@ pub fn snapshot_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<RepoSnapshot>> {
 /// Descrizione leggibile dell'esito di un fetch.
 pub fn describe_fetch(s: &FetchSummary) -> String {
     if s.is_empty() {
-        return "nessuna novità".into();
+        return tr().out_nothing_new().into();
     }
-    let mut parts = Vec::new();
-    if s.new > 0 {
-        parts.push(format!("{} nuovi", s.new));
-    }
-    if s.updated > 0 {
-        parts.push(format!("{} aggiornati", s.updated));
-    }
-    if s.deleted > 0 {
-        parts.push(format!("{} eliminati", s.deleted));
-    }
-    format!("branch remoti: {}", parts.join(", "))
+    tr().out_fetch_summary(s.new, s.updated, s.deleted)
 }
 
 /// Errore di un'operazione di rete come esito per il report (annullamento = saltato).
 fn network_outcome(result: Result<String, GitError>) -> Outcome<String> {
     match result {
         Ok(text) => Outcome::Ok(text),
-        Err(GitError::NoRemote) => Outcome::Skipped("nessun remote configurato".into()),
-        Err(GitError::Cancelled) => Outcome::Skipped("annullato".into()),
+        Err(GitError::NoRemote) => Outcome::Skipped(tr().out_no_remote().into()),
+        Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
         Err(e) => Outcome::Failed(e.to_string()),
     }
 }
@@ -164,7 +155,7 @@ pub fn pull_op(backend: Arc<dyn GitBackend>, mode: harmonia_core::repo::PullMode
             network_outcome(
                 backend
                     .pull(&handle, mode, FETCH_TIMEOUT, cancel, progress)
-                    .map(|()| "aggiornato".into()),
+                    .map(|()| tr().out_updated().into()),
             )
         },
     )
@@ -184,7 +175,7 @@ pub fn push_op(
             network_outcome(
                 backend
                     .push(&handle, &options, FETCH_TIMEOUT, cancel, progress)
-                    .map(|()| "pubblicato".into()),
+                    .map(|()| tr().out_published().into()),
             )
         },
     )

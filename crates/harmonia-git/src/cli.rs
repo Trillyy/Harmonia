@@ -181,7 +181,7 @@ fn run_raw(
         .rev()
         .collect();
     let message = if tail.is_empty() {
-        format!("git {} terminato con {status}", args.join(" "))
+        harmonia_i18n::tr().err_git_exit(&args.join(" "), status)
     } else {
         tail.join("\n")
     };

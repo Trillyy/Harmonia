@@ -142,6 +142,7 @@ combinazioni testo/sfondo poco leggibili.
 | Ambito | Scelta | Motivazione |
 |---|---|---|
 | Linguaggio | Rust stable (edition 2024) | Requisito; performance e sicurezza |
+| i18n | Crate `harmonia-i18n` (tabelle Rust) + `sys-locale` | Deciso in M6 al posto di `fluent`: nessun costo per frame, traduzioni mancanti scoperte in compilazione |
 | GUI | **`egui` / `eframe`** (backend `glow`, misurato in M0) | Puro Rust, cross-platform, ottimo per liste virtualizzate e disegno custom (grafo commit) tramite `Painter`, iterazione molto rapida. La UI resta un sottile strato sopra i crate di dominio, quindi sostituibile (es. Iced) senza toccare la logica |
 | Git — lettura | **`gix` (gitoxide)** | Veloce, puro Rust, ottimo per revwalk, status, diff, lettura oggetti su repo grandi |
 | Git — scrittura locale | **CLI `git`** (deciso in M3; `git2` non usato) | Hook, firme e filtri identici al terminale; nessuna dipendenza C. `gix` resta per tutte le letture |
@@ -177,6 +178,7 @@ harmonia/
 │   ├── harmonia-watch/        # File watcher e invalidazione cache
 │   ├── harmonia-store/        # Persistenza config, workspace, cache
 │   ├── harmonia-theme/        # Modello tema, parsing/validazione TOML, ereditarietà, temi integrati, mappatura su egui
+│   ├── harmonia-i18n/         # Testi it/en (UI, esiti, errori), lingua corrente
 │   ├── harmonia-ui/           # App egui: viste, widget (grafo, diff, dashboard), stato UI. Usa SOLO token del tema
 │   └── harmonia-cli/          # (opzionale) CLI headless: `harmonia ws fetch ecommerce`
 ├── app/                       # binario `harmonia` (main, packaging, icone)
@@ -288,6 +290,25 @@ Budget di riferimento (macchina di sviluppo media, cache calda):
 | Apertura diff di un file | < 50 ms per i primi 1000 righe |
 | Memoria a riposo con 1 workspace da 20 repo | < 200 MB |
 
+Misure (Windows 11, 16 core, release, cache calda; ultimo aggiornamento M6):
+
+| Scenario | Misurato | Esito |
+|---|---|---|
+| Avvio a finestra utilizzabile | primo frame 186–206 ms (`glow`, icone incluse) | ✅ |
+| Frame UI | scroll del grafo con history caricata: media 1,1 ms, max 2 ms; durante lo streaming p95 2,5 ms | ✅ |
+| History 100k+ commit | rust-lang/rust (355k): prima pagina 52 ms in topo-order (era 298 ms prima di visitare i tag a parte), history completa in streaming 2,7 s, ~60 MB | ✅ |
+| Status | 10.000 file: 23 ms; docmost (1.558 file): 49–80 ms | ✅ |
+| Dashboard | 46 repo reali: 190–290 ms; 60 repo × 3.000 file: 0,90–1,0 s, prime righe ~60 ms; 20 cloni di docmost: 0,40–0,45 s (erano 1,1–1,25 s prima dell'aggiornamento dell'indice) | ✅ a cache calda; primo caricamento dopo un clone 4–16 s, vedi sotto |
+| Diff | highlighting 25–34 µs/riga (≈ 30 ms per 1000 righe), in background | ✅ |
+| Memoria a riposo, 20 repo | 97–112 MB (working set), CPU a riposo nulla dopo il caricamento | ✅ |
+
+Gli strumenti di misura sono gli example `history_bench`, `repo_bench` (harmonia-git), `dashboard_bench`,
+`search_bench` (harmonia-workspace), `highlight_bench` (harmonia-syntax), più `HARMONIA_EXIT_AFTER_FIRST_FRAME` e
+`HARMONIA_BENCH_SCROLL` nell'app. **Deciso in M6:** niente benchmark `criterion` per ora: i budget riguardano repo
+reali grandi (rust-lang/rust, workspace da decine di repo) che non stanno in un benchmark ripetibile in CI; gli
+example si lanciano a mano prima e dopo una modifica che tocca un percorso critico. Gli example usati una volta sola
+per un'indagine (`*_probe`) sono stati rimossi.
+
 Principi:
 
 - **Repaint solo su eventi**: egui ridisegna solo su input o `Event` dal runtime, niente loop continuo a riposo.
@@ -312,6 +333,7 @@ Principi:
 | Due backend Git (`gix` + `git2`) | Binario più grande, compilazione più lenta (non runtime) | Accettabile; `git2` rimovibile quando `gix` copre le scritture |
 | Avvio di `wgpu` | Inizializzazione GPU può costare 100–300 ms | **Misurato in M0** (Windows 11, RTX 5060, release): primo frame `glow` ~170 ms, `wgpu` 360–490 ms. Scelto `glow` come default; `wgpu` resta feature opzionale (`--features wgpu`, `HARMONIA_RENDERER=wgpu`) |
 | Hot-reload dei temi | Trascurabile | — |
+| Indice "racy" dopo clone/checkout | **Trovato in M6.** Se i file hanno la stessa data dell'indice, lo status di `gix` ne rilegge il contenuto **a ogni chiamata**: `git status` aggiorna l'indice e il problema sparisce, `gix` non lo riscrive. Cloni appena creati di docmost: status sequenziale 220 ms → 58 ms dopo un `git status`; dashboard di 20 repo 1,1–1,25 s | **Deciso e fatto in M6:** quando lo status di `gix` segnala che l'indice è da aggiornare, `GixBackend` lancia `git update-index -q --refresh` su un thread a parte, al più ogni 30 s per repo (`gix_backend::IndexRefresh`). L'evento del watcher che ne segue fa ripartire uno status, ormai veloce, che non chiede altri aggiornamenti: non serve filtrarlo. Nei test è disattivato (`GixBackend::without_index_refresh`) perché si contenderebbe `index.lock` con le fixture. **Limite noto:** il *primo* status dopo un clone legge tutti i file appena scritti; con un solo thread per repo (scelta della dashboard, la migliore a cache calda: 0,40 s contro 0,55 s) costa 0,5–2 s a repo invece di ~0,2 s. Capita una volta per clone, quindi lo si accetta |
 
 ## 5. UI / UX
 
@@ -337,7 +359,7 @@ Layout principale (stile SourceTree):
 - **Selezione multipla di repo** (Ctrl/Shift) abilita il menu "Bulk ops" sulla selezione.
 - **Command palette** (Ctrl+K / Ctrl+Shift+P) per tutte le azioni, incluso "Cambia tema" con anteprima al passaggio.
 - **Impostazioni → Aspetto**: selettore temi con miniature, editor di temi, font, densità, layout (vedi §2.3).
-- i18n (it/en) con `fluent`.
+- i18n (it/en): tabelle Rust nel crate `harmonia-i18n` (deciso in M6, vedi roadmap).
 
 ---
 
@@ -415,9 +437,10 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 - [x] Audit dei test di fine milestone (§7)
 
 ### M6 — Rifinitura e rilascio 1.0 (2 settimane)
-- [ ] Performance: repo da 100k+ commit, workspace da 50+ repo (target: dashboard < 1 s a cache calda)
-  - **In corso (M6).** Dashboard 60 repo × 3.000 file: ~1,3 s → 0,94–1,0 s (status senza thread interni nelle letture di massa, 4 letture in parallelo). History rust-lang/rust in topo-order: prima pagina 298 → 52 ms (tag visitati a parte). Da fare: audit M6, documentare le misure al §4.5, rimuovere/valutare gli esempi di misura.
-- [ ] Command palette, i18n
+- [x] Performance: repo da 100k+ commit, workspace da 50+ repo (target: dashboard < 1 s a cache calda)
+  - **In corso (M6).** Dashboard 60 repo × 3.000 file: ~1,3 s → 0,94–1,0 s (status senza thread interni nelle letture di massa, 4 letture in parallelo). History rust-lang/rust in topo-order: prima pagina 298 → 52 ms (tag visitati a parte). Indice "racy" dopo clone/checkout aggiornato in background (dashboard 20 repo 1,1 → 0,45 s). Misure documentate al §4.5, example di indagine rimossi, test delle modifiche aggiunti (`docs/test-audit.md`). Tutti i budget rispettati a cache calda. Rimisura di rust-lang/rust e del workspace da 60 repo dopo le ultime modifiche rimandata (repo di prova non più su disco).
+- [x] Command palette — Ctrl+K (Ctrl+Shift+P è il Push nel preset predefinito): azioni disponibili nel contesto con la loro scorciatoia, operazioni di massa, workspace, repo di tutti i workspace, temi con anteprima live sulla selezione (Esc ripristina), finestre di impostazione. Ricerca fuzzy per parole (inizi di parola e lettere consecutive pesano di più), recenti in cima, lista virtualizzata
+- [x] i18n (it/en) — **Deciso in M6:** tabelle Rust al posto di `fluent`. Crate `harmonia-i18n`: ogni testo è un metodo di `Tr` con italiano e inglese affiancati (una traduzione mancante non compila); lingua globale in un atomico, lettura = un `match` senza allocazioni (la UI rilegge i testi a ogni frame; i `format!` valutano solo la lingua corrente). Tradotti UI, esiti delle operazioni di massa ed errori di `harmonia-git`/`harmonia-workspace` (circa 600 testi). Lingua in Aspetto → Lingua (sistema / Italiano / English), cambio immediato; default = lingua del sistema, inglese se non disponibile. Primo frame invariato (180–187 ms)
 - [ ] Packaging: MSI (`cargo-wix`), `.dmg`, AppImage/`.deb` (`cargo-packager` o `cargo-dist`), auto-update
 - [ ] Documentazione utente
 

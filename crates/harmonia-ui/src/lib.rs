@@ -6,6 +6,7 @@
 
 mod bulk_dialog;
 mod bulk_view;
+mod command_palette;
 mod dashboard_view;
 mod detail_view;
 mod file_view;
@@ -24,6 +25,7 @@ mod theme_preview;
 mod working_copy_view;
 mod workspace_panel;
 
+use harmonia_i18n::tr;
 use std::path::PathBuf;
 
 use std::sync::Arc;
@@ -95,6 +97,11 @@ pub struct HarmoniaApp {
     /// Azione da scorciatoia arrivata in questo frame (per i pulsanti della toolbar).
     fired: Option<shortcuts::Action>,
     shortcut_window: Option<shortcut_window::ShortcutWindow>,
+    palette: Option<command_palette::CommandPalette>,
+    /// Etichette dei comandi usati di recente dalla palette (solo per la sessione).
+    palette_recent: Vec<String>,
+    /// Tema in anteprima dalla palette, già applicato.
+    palette_preview: Option<String>,
     launch: LaunchOptions,
     frames: u64,
     backend: Arc<dyn GitBackend>,
@@ -181,6 +188,9 @@ impl HarmoniaApp {
             keymap: shortcuts::Keymap::new(&harmonia_store::ShortcutSettings::default()),
             fired: None,
             shortcut_window: None,
+            palette: None,
+            palette_recent: Vec::new(),
+            palette_preview: None,
             repo_input: launch
                 .repo
                 .as_ref()
@@ -224,6 +234,15 @@ impl HarmoniaApp {
                 if let Some(d) = &mut app.bulk_dialog {
                     d.set_name(name);
                 }
+            }
+        }
+        // `HARMONIA_START_VIEW=palette[:testo]`: palette aperta, con una ricerca già scritta.
+        if let Ok(view) = std::env::var("HARMONIA_START_VIEW")
+            && let Some(rest) = view.strip_prefix("palette")
+        {
+            app.open_palette(&cc.egui_ctx);
+            if let (Some(p), Some(query)) = (&mut app.palette, rest.strip_prefix(':')) {
+                p.set_query(query);
             }
         }
         if std::env::var("HARMONIA_START_VIEW").is_ok_and(|v| v == "shortcuts") {
@@ -298,7 +317,7 @@ impl HarmoniaApp {
                         let op = harmonia_workspace::coordinated::clone_op(Arc::clone(&self.backend));
                         self.fetch = Some(BulkRun::start(
                             &self.runner,
-                            "Clone".into(),
+                            tr().clone_label().into(),
                             entries,
                             true,
                             op,
@@ -357,70 +376,80 @@ impl HarmoniaApp {
             match dialog {
                 NetDialog::Pull(mode) => {
                     use harmonia_core::repo::PullMode;
-                    ui.heading(format!("Pull di {}", entry.name()));
-                    ui.radio_value(mode, PullMode::Merge, "Merge (commit di merge se le storie divergono)");
-                    ui.radio_value(mode, PullMode::Rebase, "Rebase (riapplica i commit locali sopra quelli remoti)");
-                    ui.radio_value(mode, PullMode::FastForwardOnly, "Solo fast-forward (altrimenti non tocca nulla)");
+                    ui.heading(tr().pull_of(&entry.name()));
+                    ui.radio_value(mode, PullMode::Merge, tr().pull_merge());
+                    ui.radio_value(mode, PullMode::Rebase, tr().pull_rebase());
+                    ui.radio_value(mode, PullMode::FastForwardOnly, tr().pull_ff_only());
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("Pull").clicked() {
                             let op = harmonia_workspace::ops::pull_op(Arc::clone(&self.backend), *mode);
-                            start = Some((format!("Pull di {}", entry.name()), op));
+                            start = Some((tr().pull_of(&entry.name()), op));
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });
                 }
-                NetDialog::Push { info, force, set_upstream } => {
-                    ui.heading(format!("Push di {}", entry.name()));
+                NetDialog::Push {
+                    info,
+                    force,
+                    set_upstream,
+                } => {
+                    ui.heading(tr().push_of(&entry.name()));
                     match &info.branch {
                         None => {
-                            ui.label("HEAD staccato: passa a un branch prima di pubblicare.");
+                            ui.label(tr().push_detached());
                         }
                         Some(branch) => {
                             match &info.upstream {
                                 Some(up) => {
                                     ui.label(format!("{branch} → {up}"));
-                                    ui.label(format!("{} da pubblicare", crate::dashboard_view::plural(info.ahead as usize, "commit", "commit")));
+                                    ui.label(tr().commits_to_push(info.ahead as usize));
                                     if info.behind > 0 {
-                                        ui.label(RichText::new(format!(
-                                            "Il remote ha {} che non hai: fai prima un pull, altrimenti il push verrà rifiutato.",
-                                            crate::dashboard_view::plural(info.behind as usize, "commit", "commit")
-                                        )));
+                                        ui.label(RichText::new(tr().remote_ahead(info.behind as usize)));
                                     }
                                 }
                                 None => match &info.remote {
                                     Some(remote) => {
-                                        ui.checkbox(set_upstream, format!("Pubblica come {remote}/{branch} e impostalo come upstream"));
+                                        ui.checkbox(set_upstream, tr().push_set_upstream(remote, branch));
                                     }
                                     None => {
-                                        ui.label("Nessun remote configurato.");
+                                        ui.label(tr().push_no_remote());
                                     }
                                 },
                             }
-                            ui.checkbox(force, "Forza (--force-with-lease)");
+                            ui.checkbox(force, tr().push_force());
                             if *force {
-                                ui.label(RichText::new(
-                                    "Sovrascrive il branch remoto: i commit pubblicati da altri e non presenti qui andranno persi.                                      Git lo rifiuta se il remote è cambiato dall'ultimo fetch.",
-                                ).strong());
+                                ui.label(RichText::new(tr().push_force_warning()).strong());
                             }
                         }
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let possible = info.branch.is_some() && (info.upstream.is_some() || (info.remote.is_some() && *set_upstream));
-                        if ui.add_enabled(possible, egui::Button::new(if *force { "Push forzato" } else { "Push" })).clicked() {
+                        let possible = info.branch.is_some()
+                            && (info.upstream.is_some() || (info.remote.is_some() && *set_upstream));
+                        if ui
+                            .add_enabled(
+                                possible,
+                                egui::Button::new(if *force { tr().push_forced() } else { "Push" }),
+                            )
+                            .clicked()
+                        {
                             let options = harmonia_core::repo::PushOptions {
                                 force_with_lease: *force,
-                                set_upstream: if info.upstream.is_none() { info.remote.clone() } else { None },
+                                set_upstream: if info.upstream.is_none() {
+                                    info.remote.clone()
+                                } else {
+                                    None
+                                },
                             };
                             let op = harmonia_workspace::ops::push_op(Arc::clone(&self.backend), options);
-                            start = Some((format!("Push di {}", entry.name()), op));
+                            start = Some((tr().push_of(&entry.name()), op));
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });
@@ -441,10 +470,7 @@ impl HarmoniaApp {
     fn open_bulk(&mut self, kind: bulk_dialog::BulkKind) {
         let Some(d) = &self.dashboard else { return };
         let (targets, scope) = if kind == bulk_dialog::BulkKind::Clone {
-            (
-                d.missing_entries(),
-                "Repo del workspace non presenti sul disco".to_owned(),
-            )
+            (d.missing_entries(), tr().clone_missing_scope().to_owned())
         } else {
             d.targets()
         };
@@ -489,12 +515,12 @@ impl HarmoniaApp {
                     .as_ref()
                     .and_then(|id| self.workspaces.get(id))
                     .map_or("", |w| &w.name);
-                Some((format!("Fetch di {name}"), d.entries()))
+                Some((tr().fetch_of(name), d.entries()))
             }
             Center::Repo => {
                 let repo = self.repo.as_ref()?;
                 let entry = RepoEntry::new(repo.path().to_path_buf());
-                Some((format!("Fetch di {}", entry.name()), vec![entry]))
+                Some((tr().fetch_of(&entry.name()), vec![entry]))
             }
             Center::Welcome => None,
         }
@@ -504,6 +530,7 @@ impl HarmoniaApp {
     /// preferenze personali (densità, font, icone).
     fn apply_theme(&mut self, ctx: &egui::Context) {
         let a = self.settings.appearance.clone();
+        harmonia_i18n::set_lang(harmonia_i18n::Lang::from_setting(a.language.as_deref()));
         let fixed = |t: Arc<harmonia_theme::Theme>| {
             let preference = match t.kind {
                 ThemeKind::Light => egui::ThemePreference::Light,
@@ -523,7 +550,7 @@ impl HarmoniaApp {
         let previewing = preview.is_some();
         let (mut light, mut dark, preference) = if let Some(t) = preview {
             fixed(t)
-        } else if let Some(id) = ws_theme {
+        } else if let Some(id) = self.palette_preview.clone().or(ws_theme) {
             let (t, diags) = self.themes.resolve(&id, ThemeKind::Dark);
             log_diagnostics(&diags);
             fixed(t)
@@ -618,9 +645,9 @@ impl HarmoniaApp {
                 "Fetch"
             };
             let hover = if busy {
-                "Un'operazione di rete è già in corso"
+                tr().network_busy()
             } else {
-                "Scarica le novità da tutti i remote"
+                tr().fetch_hint()
             };
             let fetch_button = ui
                 .add_enabled(
@@ -643,10 +670,7 @@ impl HarmoniaApp {
                         !busy,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull All")),
                     )
-                    .on_hover_text(tip(
-                        "Pull di tutti i repo, con anteprima",
-                        shortcuts::Action::Pull,
-                    ));
+                    .on_hover_text(tip(tr().pull_all_hint(), shortcuts::Action::Pull));
                 if run(&r, shortcuts::Action::Pull) {
                     self.open_bulk(bulk_dialog::BulkKind::PullAll);
                 }
@@ -655,10 +679,7 @@ impl HarmoniaApp {
                         !busy,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push All")),
                     )
-                    .on_hover_text(tip(
-                        "Push di tutti i repo, con anteprima",
-                        shortcuts::Action::Push,
-                    ));
+                    .on_hover_text(tip(tr().push_all_hint(), shortcuts::Action::Push));
                 if run(&r, shortcuts::Action::Push) {
                     self.open_bulk(bulk_dialog::BulkKind::PushAll);
                 }
@@ -668,7 +689,7 @@ impl HarmoniaApp {
                         in_repo && !busy,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull")),
                     )
-                    .on_hover_text(tip("Integra le novità del remote", shortcuts::Action::Pull));
+                    .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull));
                 if run(&r, shortcuts::Action::Pull) {
                     self.net_dialog = Some(NetDialog::Pull(harmonia_core::repo::PullMode::default()));
                 }
@@ -677,7 +698,7 @@ impl HarmoniaApp {
                         in_repo && !busy,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push")),
                     )
-                    .on_hover_text(tip("Pubblica il branch corrente", shortcuts::Action::Push));
+                    .on_hover_text(tip(tr().push_hint(), shortcuts::Action::Push));
                 if run(&r, shortcuts::Action::Push) {
                     let upstream = self.repo.as_ref().and_then(repo_view::RepoView::push_info);
                     self.net_dialog = Some(NetDialog::Push {
@@ -693,10 +714,7 @@ impl HarmoniaApp {
                     can_stash,
                     egui::Button::new(icons::label(icons::Icon::Stash, "Stash")),
                 )
-                .on_hover_text(tip(
-                    "Metti da parte le modifiche (anche solo alcuni file)",
-                    shortcuts::Action::Stash,
-                ));
+                .on_hover_text(tip(tr().stash_hint(), shortcuts::Action::Stash));
             if run(&r, shortcuts::Action::Stash)
                 && let Some(repo) = &mut self.repo
             {
@@ -704,7 +722,7 @@ impl HarmoniaApp {
             }
             ui.separator();
             ui.add_enabled_ui(in_dashboard && !busy, |ui| {
-                ui.menu_button(icons::label(icons::Icon::Bulk, "Bulk ops…"), |ui| {
+                ui.menu_button(icons::label(icons::Icon::Bulk, tr().bulk_ops()), |ui| {
                     for kind in bulk_dialog::BulkKind::MENU {
                         if ui.button(kind.title()).clicked() {
                             self.open_bulk(kind);
@@ -716,11 +734,11 @@ impl HarmoniaApp {
             ui.separator();
             let input = ui.add(
                 egui::TextEdit::singleline(&mut self.repo_input)
-                    .hint_text("Percorso di un repository")
+                    .hint_text(tr().repo_path_hint())
                     .desired_width(320.0),
             );
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button(icons::label(icons::Icon::Open, "Apri")).clicked() || enter)
+            if (ui.button(icons::label(icons::Icon::Open, tr().open())).clicked() || enter)
                 && !self.repo_input.trim().is_empty()
             {
                 let path = PathBuf::from(self.repo_input.trim());
@@ -730,9 +748,9 @@ impl HarmoniaApp {
             let r = ui
                 .add_enabled(
                     can_refresh,
-                    egui::Button::new(icons::label(icons::Icon::Refresh, "Aggiorna")),
+                    egui::Button::new(icons::label(icons::Icon::Refresh, tr().refresh())),
                 )
-                .on_hover_text(tip("Rileggi lo stato", shortcuts::Action::Refresh));
+                .on_hover_text(tip(tr().refresh_hint(), shortcuts::Action::Refresh));
             let refresh = run(&r, shortcuts::Action::Refresh);
             if refresh {
                 match self.center {
@@ -758,28 +776,34 @@ impl HarmoniaApp {
     fn appearance_menu(&mut self, ui: &mut egui::Ui) {
         let before = self.settings.appearance.clone();
         let mut open_editor = false;
-        let menu = ui.menu_button(icons::label(icons::Icon::Appearance, "Aspetto"), |ui| {
+        let menu = ui.menu_button(icons::label(icons::Icon::Appearance, tr().appearance()), |ui| {
             let a = &mut self.settings.appearance;
-            ui.label(RichText::new("Modalità").strong());
-            ui.radio_value(&mut a.mode, ThemeMode::System, "Segui il sistema");
-            ui.radio_value(&mut a.mode, ThemeMode::Light, "Chiaro");
-            ui.radio_value(&mut a.mode, ThemeMode::Dark, "Scuro");
+            ui.label(RichText::new(tr().mode()).strong());
+            ui.radio_value(&mut a.mode, ThemeMode::System, tr().mode_system());
+            ui.radio_value(&mut a.mode, ThemeMode::Light, tr().mode_light());
+            ui.radio_value(&mut a.mode, ThemeMode::Dark, tr().mode_dark());
             ui.separator();
             theme_combo(
                 ui,
-                "Tema chiaro",
+                tr().light_theme(),
                 &self.themes,
                 ThemeKind::Light,
                 &mut a.light_theme,
             );
-            theme_combo(ui, "Tema scuro", &self.themes, ThemeKind::Dark, &mut a.dark_theme);
+            theme_combo(
+                ui,
+                tr().dark_theme(),
+                &self.themes,
+                ThemeKind::Dark,
+                &mut a.dark_theme,
+            );
             ui.separator();
-            ui.label(RichText::new("Caratteri e icone").strong());
+            ui.label(RichText::new(tr().fonts_and_icons()).strong());
             let fonts = self
                 .font_list
                 .get_or_insert_with(|| fonts::list(&self.dirs.fonts()));
-            font_combo(ui, "Testo", fonts, &mut a.ui_font);
-            font_combo(ui, "Codice", fonts, &mut a.mono_font);
+            font_combo(ui, tr().font_text(), fonts, &mut a.ui_font);
+            font_combo(ui, tr().font_code(), fonts, &mut a.mono_font);
             for p in &self.font_problems {
                 ui.label(
                     RichText::new(p)
@@ -788,22 +812,20 @@ impl HarmoniaApp {
                 );
             }
             if ui
-                .button("Apri cartella font")
-                .on_hover_text(
-                    "Copia qui file .ttf o .otf: compaiono nell'elenco alla prossima apertura del menu",
-                )
+                .button(tr().open_fonts_folder())
+                .on_hover_text(tr().open_fonts_folder_hint())
                 .clicked()
             {
                 open_in_file_manager(&self.dirs.fonts());
                 ui.close();
             }
             ui.horizontal(|ui| {
-                ui.label("Densità");
+                ui.label(tr().density());
                 for (value, label) in [
-                    (None, "Dal tema"),
-                    (Some("compact"), "Compatta"),
-                    (Some("normal"), "Normale"),
-                    (Some("comfortable"), "Ariosa"),
+                    (None, tr().from_theme()),
+                    (Some("compact"), tr().density_compact()),
+                    (Some("normal"), tr().density_normal()),
+                    (Some("comfortable"), tr().density_comfortable()),
                 ] {
                     if ui
                         .selectable_label(a.density.as_deref() == value, label)
@@ -814,21 +836,28 @@ impl HarmoniaApp {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("Icone");
-                ui.selectable_value(&mut a.icons, IconSet::Phosphor, "Contorno");
-                ui.selectable_value(&mut a.icons, IconSet::PhosphorFill, "Piene");
-                ui.selectable_value(&mut a.icons, IconSet::Symbols, "Solo testo");
+                ui.label(tr().icons());
+                ui.selectable_value(&mut a.icons, IconSet::Phosphor, tr().icons_outline());
+                ui.selectable_value(&mut a.icons, IconSet::PhosphorFill, tr().icons_fill());
+                ui.selectable_value(&mut a.icons, IconSet::Symbols, tr().icons_text());
+            });
+            ui.horizontal(|ui| {
+                ui.label(tr().language());
+                ui.selectable_value(&mut a.language, None, tr().language_system());
+                for lang in harmonia_i18n::Lang::ALL {
+                    ui.selectable_value(&mut a.language, Some(lang.code().to_owned()), lang.native_name());
+                }
             });
             ui.separator();
-            if ui.button("Scorciatoie da tastiera…").clicked() {
+            if ui.button(tr().shortcuts_menu()).clicked() {
                 self.shortcut_window = Some(shortcut_window::ShortcutWindow::default());
                 ui.close();
             }
-            if ui.button("Editor dei temi…").clicked() {
+            if ui.button(tr().theme_editor_menu()).clicked() {
                 open_editor = true;
                 ui.close();
             }
-            if ui.button("Apri cartella temi").clicked() {
+            if ui.button(tr().open_themes_folder()).clicked() {
                 open_in_file_manager(&self.dirs.themes());
                 ui.close();
             }
@@ -898,6 +927,161 @@ impl HarmoniaApp {
                     self.center = Center::Dashboard;
                 }
             }
+            A::Palette => {
+                if self.palette.is_some() {
+                    self.close_palette(ctx);
+                } else {
+                    self.open_palette(ctx);
+                }
+            }
+        }
+    }
+
+    fn open_palette(&mut self, ctx: &egui::Context) {
+        let items = self.palette_items(ctx);
+        self.palette = Some(command_palette::CommandPalette::new(items, &self.palette_recent));
+    }
+
+    fn close_palette(&mut self, ctx: &egui::Context) {
+        self.palette = None;
+        if self.palette_preview.take().is_some() {
+            self.apply_theme(ctx);
+        }
+    }
+
+    /// Comandi eseguibili nel contesto corrente, nell'ordine in cui compaiono a ricerca vuota.
+    fn palette_items(&self, ctx: &egui::Context) -> Vec<command_palette::Item> {
+        use command_palette::{Command as C, Item};
+        use shortcuts::Action as A;
+        let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
+        let in_repo = self.center == Center::Repo && self.repo.is_some();
+        let mut items = Vec::new();
+        for action in A::ALL {
+            let available = match action {
+                A::Refresh => self.center != Center::Welcome,
+                A::Fetch => self.fetch_targets().is_some(),
+                A::Pull | A::Push => in_dashboard || in_repo,
+                A::Stash => in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash),
+                A::Commit => in_repo,
+                A::Dashboard => self.active_ws.is_some(),
+                A::History | A::WorkingCopy => self.repo.is_some(),
+                A::Search | A::Timeline => self.dashboard.is_some(),
+                A::Palette => false,
+            };
+            if available {
+                let label = match action {
+                    A::Fetch if in_dashboard => "Fetch All",
+                    A::Pull if in_dashboard => "Pull All…",
+                    A::Push if in_dashboard => "Push All…",
+                    A::Pull => "Pull…",
+                    A::Push => "Push…",
+                    A::Stash => "Stash…",
+                    other => other.label(),
+                };
+                items.push(Item::new(C::Action(action), label, self.keymap.hint(ctx, action)));
+            }
+        }
+        if in_dashboard {
+            for kind in bulk_dialog::BulkKind::MENU {
+                items.push(Item::new(C::Bulk(kind), tr().palette_bulk_item(kind.title()), ""));
+            }
+        }
+        for ws in &self.workspaces.workspaces {
+            items.push(Item::new(
+                C::Workspace(ws.id.clone()),
+                tr().palette_workspace_item(&ws.name),
+                tr().n_repos(ws.repos.len()),
+            ));
+        }
+        for ws in &self.workspaces.workspaces {
+            for entry in &ws.repos {
+                items.push(Item::new(
+                    C::Repo(ws.id.clone(), entry.clone()),
+                    tr().palette_repo_item(&entry.name()),
+                    ws.name.clone(),
+                ));
+            }
+        }
+        for source in self.themes.iter() {
+            let Some(kind) = self.themes.kind_of(&source.id) else {
+                continue;
+            };
+            let hint = match kind {
+                ThemeKind::Light => tr().palette_light(),
+                ThemeKind::Dark => tr().palette_dark(),
+            };
+            items.push(Item::new(
+                C::Theme {
+                    id: source.id.clone(),
+                    kind,
+                },
+                tr().palette_theme_item(&source.name),
+                hint,
+            ));
+        }
+        items.push(Item::new(C::ShortcutWindow, tr().palette_shortcuts(), ""));
+        items.push(Item::new(C::ThemeEditor, tr().palette_theme_editor(), ""));
+        items.push(Item::new(C::ThemesFolder, tr().palette_open_themes_folder(), ""));
+        items.push(Item::new(C::FontsFolder, tr().palette_open_fonts_folder(), ""));
+        items
+    }
+
+    fn show_palette(&mut self, ctx: &egui::Context) {
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        let theme = harmonia_theme::current(ctx);
+        let outcome = palette.show(ctx, &theme);
+        let preview = palette.preview_theme().map(str::to_owned);
+        match outcome {
+            None => {
+                if preview != self.palette_preview {
+                    self.palette_preview = preview;
+                    self.apply_theme(ctx);
+                }
+            }
+            Some(command_palette::Outcome::Closed) => self.close_palette(ctx),
+            Some(command_palette::Outcome::Run(command, label)) => {
+                command_palette::remember(&mut self.palette_recent, &label);
+                self.palette = None;
+                self.palette_preview = None;
+                self.run_palette_command(command, ctx);
+                self.apply_theme(ctx);
+            }
+        }
+    }
+
+    fn run_palette_command(&mut self, command: command_palette::Command, ctx: &egui::Context) {
+        use command_palette::Command as C;
+        match command {
+            // Le azioni della toolbar passano dai pulsanti (stesso frame), che ne controllano le condizioni.
+            C::Action(action) => self.handle_shortcut(action, ctx),
+            C::Bulk(kind) => self.open_bulk(kind),
+            C::Workspace(id) => self.select_workspace(&id, ctx),
+            C::Repo(id, entry) => self.handle_panel(vec![PanelAction::OpenRepo(id, entry)], ctx),
+            C::Theme { id, kind } => {
+                let system = ctx.input(|i| i.raw.system_theme);
+                let a = &mut self.settings.appearance;
+                let wanted = match kind {
+                    ThemeKind::Light => {
+                        a.light_theme = id;
+                        (ThemeMode::Light, egui::Theme::Light)
+                    }
+                    ThemeKind::Dark => {
+                        a.dark_theme = id;
+                        (ThemeMode::Dark, egui::Theme::Dark)
+                    }
+                };
+                // Il tema scelto deve vedersi: si passa alla sua modalità, salvo che il sistema la segua già.
+                if !(a.mode == ThemeMode::System && system == Some(wanted.1)) {
+                    a.mode = wanted.0;
+                }
+                self.save_settings();
+            }
+            C::ShortcutWindow => self.shortcut_window = Some(shortcut_window::ShortcutWindow::default()),
+            C::ThemeEditor => self.open_theme_editor(ctx),
+            C::ThemesFolder => open_in_file_manager(&self.dirs.themes()),
+            C::FontsFolder => open_in_file_manager(&self.dirs.fonts()),
         }
     }
 
@@ -995,14 +1179,14 @@ fn font_combo(ui: &mut egui::Ui, label: &str, fonts: &[String], selected: &mut O
     ui.horizontal(|ui| {
         ui.label(label);
         egui::ComboBox::from_id_salt(("font", label))
-            .selected_text(selected.as_deref().unwrap_or("Dal tema"))
+            .selected_text(selected.as_deref().unwrap_or(tr().from_theme()))
             .show_ui(ui, |ui| {
-                ui.selectable_value(selected, None, "Dal tema");
+                ui.selectable_value(selected, None, tr().from_theme());
                 for f in fonts {
                     ui.selectable_value(selected, Some(f.clone()), f);
                 }
                 if fonts.is_empty() {
-                    ui.label("Nessun font nella cartella");
+                    ui.label(tr().no_fonts());
                 }
             });
     });
@@ -1109,6 +1293,8 @@ impl eframe::App for HarmoniaApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.bench_step(ui.ctx(), frame);
+        // Prima della toolbar: un'azione scelta qui la eseguono i pulsanti in questo stesso frame.
+        self.show_palette(&ui.ctx().clone());
         self.net_dialog(&ui.ctx().clone());
         let bulk_theme = harmonia_theme::current(ui.ctx());
         self.show_bulk_dialog(&ui.ctx().clone(), &bulk_theme);
@@ -1135,12 +1321,12 @@ impl eframe::App for HarmoniaApp {
                         let text = RichText::new(run.status_text()).color(tokens.text).small();
                         if ui
                             .add(egui::Button::new(text).frame(false))
-                            .on_hover_text("Mostra il report")
+                            .on_hover_text(tr().show_report())
                             .clicked()
                         {
                             run.visible = true;
                         }
-                        if run.is_running() && ui.small_button("Annulla").clicked() {
+                        if run.is_running() && ui.small_button(tr().cancel()).clicked() {
                             run.cancel();
                         }
                         ui.separator();
@@ -1151,12 +1337,12 @@ impl eframe::App for HarmoniaApp {
                             ui.label(RichText::new(d.summary()).color(tokens.text_muted).small());
                         }
                         _ => {
-                            ui.label(RichText::new("Pronto").color(tokens.text_muted).small());
+                            ui.label(RichText::new(tr().ready()).color(tokens.text_muted).small());
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("Tema: {}", theme.name))
+                            RichText::new(tr().theme_status(&theme.name))
                                 .color(tokens.text_muted)
                                 .small(),
                         );
@@ -1216,12 +1402,19 @@ impl eframe::App for HarmoniaApp {
                         }
                     }
                     Center::Dashboard => {
-                        let name =
-                            self.active_ws.as_ref().and_then(|id| self.workspaces.get(id)).map(|w| w.name.clone());
+                        let name = self
+                            .active_ws
+                            .as_ref()
+                            .and_then(|id| self.workspaces.get(id))
+                            .map(|w| w.name.clone());
                         if let (Some(d), Some(name)) = (&mut self.dashboard, name) {
                             match d.show(ui, &theme, &name) {
-                                Some(DashboardAction::OpenRepo(entry)) => self.open_repo(&entry.path, ui.ctx()),
-                                Some(DashboardAction::CloneMissing) => self.open_bulk(bulk_dialog::BulkKind::Clone),
+                                Some(DashboardAction::OpenRepo(entry)) => {
+                                    self.open_repo(&entry.path, ui.ctx())
+                                }
+                                Some(DashboardAction::CloneMissing) => {
+                                    self.open_bulk(bulk_dialog::BulkKind::Clone)
+                                }
                                 Some(DashboardAction::OpenCommit(entry, id)) => {
                                     self.open_repo(&entry.path, ui.ctx());
                                     if let Some(repo) = &mut self.repo {
@@ -1236,13 +1429,8 @@ impl eframe::App for HarmoniaApp {
                     Center::Welcome => {}
                 }
                 ui.heading("Harmonia");
-                ui.label(RichText::new("Client Git multi-repository").color(tokens.text_muted));
-                ui.label(
-                    RichText::new(
-                        "Crea un workspace con il pulsante + nella barra laterale, oppure apri un repository dalla toolbar.",
-                    )
-                    .color(tokens.text_muted),
-                );
+                ui.label(RichText::new(tr().tagline()).color(tokens.text_muted));
+                ui.label(RichText::new(tr().welcome()).color(tokens.text_muted));
                 ui.add_space(16.0);
                 theme_preview::show(ui, &theme);
             });

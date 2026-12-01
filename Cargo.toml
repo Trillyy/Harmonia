@@ -18,6 +18,7 @@ harmonia-store = { path = "crates/harmonia-store" }
 harmonia-syntax = { path = "crates/harmonia-syntax" }
 harmonia-theme = { path = "crates/harmonia-theme" }
 harmonia-ui = { path = "crates/harmonia-ui" }
+harmonia-i18n = { path = "crates/harmonia-i18n" }
 
 # Esterni
 anyhow = "1"

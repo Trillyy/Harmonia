@@ -21,7 +21,7 @@ const BLAME_TIMEOUT: Duration = Duration::from_secs(300);
 fn dir(repo: &RepoHandle) -> Result<&std::path::Path, GitError> {
     repo.work_dir
         .as_deref()
-        .ok_or_else(|| GitError::Command("operazione non disponibile in un repository bare".into()))
+        .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_bare_repo().into()))
 }
 
 fn literal(path: &GitPath) -> String {
@@ -112,7 +112,9 @@ pub(crate) fn sequence(
                 Sequence::Abort => {
                     run_local(dir(repo)?, &["bisect", "reset"], None).map(|_| Integration::Done)
                 }
-                _ => Err(GitError::Command("bisect: continua da terminale".into())),
+                _ => Err(GitError::Command(
+                    harmonia_i18n::tr().err_bisect_terminal().into(),
+                )),
             };
         }
     };
@@ -123,7 +125,7 @@ pub(crate) fn sequence(
     };
     if action == Sequence::Skip && matches!(op, InProgress::Merge) {
         return Err(GitError::Command(
-            "un merge non si può saltare: continua o annulla".into(),
+            harmonia_i18n::tr().err_merge_cannot_skip().into(),
         ));
     }
     integrate(repo, &[command, flag], status)

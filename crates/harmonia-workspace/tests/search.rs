@@ -80,7 +80,7 @@ fn summaries(hits: &[search::Hit]) -> Vec<&str> {
 #[test]
 fn index_and_search() {
     let fx = setup();
-    let b = GixBackend::new();
+    let b = GixBackend::without_index_refresh();
     let indices = [
         index(&fx, &b, "orders"),
         index(&fx, &b, "payments"),
@@ -124,7 +124,11 @@ fn index_and_search() {
 
     // Il corpo non è nell'indice: lo trova solo la ricerca con git.
     assert!(search::search(&indices, &Query::new("CHIAVE-SEGRETA").unwrap(), 100).is_empty());
-    let grep = search::grep_op(Arc::new(GixBackend::new()), "chiave-segreta".into(), 50);
+    let grep = search::grep_op(
+        Arc::new(GixBackend::without_index_refresh()),
+        "chiave-segreta".into(),
+        50,
+    );
     let found = grep(
         &RepoEntry::new(fx.path("payments")),
         &Cancel::default(),
@@ -139,7 +143,7 @@ fn index_and_search() {
 #[test]
 fn timeline_since() {
     let fx = setup();
-    let backend: Arc<dyn GitBackend> = Arc::new(GixBackend::new());
+    let backend: Arc<dyn GitBackend> = Arc::new(GixBackend::without_index_refresh());
     let op = search::timeline_op(Arc::clone(&backend), 2_000, 100);
     let times = |repo: &str| -> Vec<i64> {
         match op(&RepoEntry::new(fx.path(repo)), &Cancel::default(), &mut |_| {}) {

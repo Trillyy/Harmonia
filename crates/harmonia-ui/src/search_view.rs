@@ -3,6 +3,7 @@
 //! L'indice si costruisce in background alla prima apertura della ricerca; mentre cresce, la ricerca lavora sulla
 //! parte pronta e si ripete quando arrivano altri repo. La ricerca vera e propria gira su un thread a parte.
 
+use harmonia_i18n::tr;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -160,7 +161,7 @@ impl SearchView {
         let op = search::index_op(Arc::clone(&self.backend));
         let bulk = Bulk::start(
             &self.runner,
-            "Indice",
+            tr().search_index_label(),
             repos,
             false,
             op,
@@ -285,7 +286,7 @@ impl SearchView {
         let n = self.entries.len();
         let bulk = Bulk::start(
             &self.runner,
-            "Ricerca",
+            tr().search_label(),
             self.entries.clone(),
             false,
             op,
@@ -329,7 +330,7 @@ impl SearchView {
         ui.horizontal(|ui| {
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Oggetto, autore, SHA o ID ticket (es. JIRA-123)")
+                    .hint_text(tr().search_hint())
                     .desired_width(360.0),
             );
             if edit.changed() {
@@ -340,8 +341,8 @@ impl SearchView {
             let can_body = !self.query.trim().is_empty()
                 && self.body.as_ref().is_none_or(|(t, _)| t != self.query.trim());
             if ui
-                .add_enabled(can_body, egui::Button::new("Cerca anche nel corpo dei messaggi"))
-                .on_hover_text("git log --grep su ogni repo: più lento, cerca nel messaggio completo")
+                .add_enabled(can_body, egui::Button::new(tr().search_body()))
+                .on_hover_text(tr().search_body_hint())
                 .clicked()
             {
                 self.start_body_search(&ctx);
@@ -349,12 +350,12 @@ impl SearchView {
         });
         let indexed = self.indices.len();
         let commits: usize = self.indices.values().map(|i| i.len()).sum();
-        let mut status = format!("Indice: {indexed}/{} repo · {commits} commit", self.entries.len());
+        let mut status = tr().search_status(indexed, self.entries.len(), commits);
         if !self.indexing.is_empty() {
-            status.push_str(" · indicizzazione in corso (la ricerca usa la parte pronta)");
+            status.push_str(tr().search_indexing());
         }
         if self.index_errors > 0 {
-            status.push_str(&format!(" · {} repo non indicizzati", self.index_errors));
+            status.push_str(&tr().search_not_indexed(self.index_errors));
         }
         ui.horizontal(|ui| {
             if !self.indexing.is_empty() || self.search_task.is_some() {
@@ -364,14 +365,14 @@ impl SearchView {
         });
         if let Some(text) = &self.searched {
             ui.label(
-                RichText::new(format!(
-                    "{} per «{text}»{}",
-                    crate::dashboard_view::plural(self.hits.len(), "risultato", "risultati"),
+                RichText::new(tr().search_results_for(
+                    self.hits.len(),
+                    text,
                     if self.hits.len() >= MAX_HITS {
-                        " (mostrati i più recenti)"
+                        tr().search_most_recent()
                     } else {
                         ""
-                    }
+                    },
                 ))
                 .strong(),
             );
@@ -384,13 +385,7 @@ impl SearchView {
                 if running {
                     ui.spinner();
                 }
-                ui.label(
-                    RichText::new(format!(
-                        "Nel corpo dei messaggi, «{text}»: {}",
-                        crate::dashboard_view::plural(self.body_hits.len(), "risultato", "risultati")
-                    ))
-                    .strong(),
-                );
+                ui.label(RichText::new(tr().search_body_results(text, self.body_hits.len())).strong());
             });
             open = open.or(results_table(ui, theme, "body-hits", &self.body_hits));
         }
@@ -402,22 +397,19 @@ impl SearchView {
         let ctx = ui.ctx().clone();
         let before = self.window;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.window, Window::Day, "Ultime 24 ore");
-            ui.selectable_value(&mut self.window, Window::Week, "Ultimi 7 giorni");
-            ui.selectable_value(&mut self.window, Window::Month, "Ultimi 30 giorni");
-            if ui.button("Aggiorna").clicked() {
+            ui.selectable_value(&mut self.window, Window::Day, tr().timeline_day());
+            ui.selectable_value(&mut self.window, Window::Week, tr().timeline_week());
+            ui.selectable_value(&mut self.window, Window::Month, tr().timeline_month());
+            if ui.button(tr().refresh()).clicked() {
                 self.timeline_loaded = false;
             }
             if self.timeline.is_some() {
                 ui.spinner();
             }
             ui.label(
-                RichText::new(format!(
-                    "{} su tutti i repo (branch locali e remoti)",
-                    crate::dashboard_view::plural(self.timeline_rows.len(), "commit", "commit")
-                ))
-                .small()
-                .color(theme.ui.text_muted),
+                RichText::new(tr().timeline_summary(self.timeline_rows.len()))
+                    .small()
+                    .color(theme.ui.text_muted),
             );
         });
         if before != self.window || !self.timeline_loaded {
@@ -473,7 +465,7 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
                     });
                     if table_row
                         .response()
-                        .on_hover_text("Doppio clic per aprire il commit")
+                        .on_hover_text(tr().open_commit_hint())
                         .double_clicked()
                     {
                         open = Some((r.repo.clone(), r.commit.id));

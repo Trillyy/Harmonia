@@ -35,7 +35,10 @@ fn in_progress(state: gix::state::InProgress) -> InProgress {
 }
 
 /// `threads`: limite dei thread per il controllo dei file tracciati (`None` = tutti i core).
-pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<RepoStatus, GitError> {
+///
+/// Il secondo valore è `true` se l'indice andrebbe aggiornato (voci "racy" o con dati di stat superati, tipico dopo
+/// un clone o un checkout): finché non lo si riscrive, ogni status rilegge il contenuto di quei file.
+pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<(RepoStatus, bool), GitError> {
     let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());
     let head = head(repo)?;
     let upstream = match &head {
@@ -50,8 +53,9 @@ pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<R
     };
 
     let mut files: BTreeMap<GitPath, FileStatus> = BTreeMap::new();
+    let mut index_outdated = false;
     if repo.workdir().is_some() {
-        let iter = repo
+        let mut iter = repo
             .status(gix::progress::Discard)
             .map_err(|e| err(&e))?
             // Come `git status` di default: una cartella non tracciata compare come `cartella/`.
@@ -63,7 +67,7 @@ pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<R
             })
             .into_iter(None)
             .map_err(|e| err(&e))?;
-        for item in iter {
+        for item in iter.by_ref() {
             match item.map_err(|e| err(&e))? {
                 gix::status::Item::IndexWorktree(item) => {
                     let Some(summary) = item.summary() else { continue };
@@ -120,12 +124,14 @@ pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<R
                 }
             }
         }
+        index_outdated = iter.into_outcome().is_some_and(|o| o.has_changes());
     }
 
-    Ok(RepoStatus {
+    let status = RepoStatus {
         head,
         upstream,
         in_progress: repo.state().map(in_progress),
         files: files.into_values().collect(),
-    })
+    };
+    Ok((status, index_outdated))
 }

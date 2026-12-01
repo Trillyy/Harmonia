@@ -3,6 +3,7 @@
 //! Si disegnano solo le righe visibili (`ScrollArea::show_rows`); il grafo della finestra visibile viene
 //! dal layout incrementale di `harmonia-core` senza ricalcoli. Colori e font arrivano solo dal tema.
 
+use harmonia_i18n::tr;
 use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2};
@@ -97,18 +98,19 @@ impl HistoryView {
         let n = thousands(h.len());
         let first = h
             .first_page
-            .map(|d| format!(" · prima pagina {} ms", d.as_millis()))
+            .map(|d| tr().hist_first_page(d.as_millis()))
             .unwrap_or_default();
         match &h.state {
-            LoadState::Loading => format!("{n} commit · caricamento…{first}"),
-            LoadState::Done { elapsed } => format!(
-                "{n} commit · {} · caricati in {} ms{first} · {} colonne max",
-                h.order.map_or("", CommitOrder::label),
+            LoadState::Loading => tr().hist_loading(&n, &first),
+            LoadState::Done { elapsed } => tr().hist_loaded(
+                &n,
+                h.order.map_or("", order_label),
                 elapsed.as_millis(),
-                h.graph.max_cols()
+                &first,
+                h.graph.max_cols(),
             ),
-            LoadState::Cancelled => format!("{n} commit · annullato"),
-            LoadState::Failed(e) => format!("errore: {e}"),
+            LoadState::Cancelled => tr().hist_cancelled(&n),
+            LoadState::Failed(e) => tr().hist_error(e),
         }
     }
 
@@ -209,32 +211,21 @@ impl HistoryView {
                             ui.close();
                         }
                     };
+                    item(ui, tr().hist_cherry_pick(), HistoryAction::CherryPick(*id));
+                    item(ui, tr().hist_revert(), HistoryAction::Revert(*id));
                     item(
                         ui,
-                        "Cherry-pick nel branch corrente",
-                        HistoryAction::CherryPick(*id),
-                    );
-                    item(ui, "Revert (commit che annulla)", HistoryAction::Revert(*id));
-                    item(
-                        ui,
-                        &format!(
-                            "Merge di {} nel branch corrente",
-                            branch.as_deref().unwrap_or("questo commit")
-                        ),
+                        &tr().hist_merge_into_current(branch.as_deref().unwrap_or(tr().hist_this_commit())),
                         HistoryAction::Merge(target.clone()),
                     );
-                    item(
-                        ui,
-                        "Rebase del branch corrente su questo…",
-                        HistoryAction::Rebase(target.clone()),
-                    );
+                    item(ui, tr().hist_rebase_onto(), HistoryAction::Rebase(target.clone()));
                     ui.separator();
                     item(
                         ui,
-                        "Nuovo branch da qui…",
+                        tr().hist_new_branch(),
                         HistoryAction::NewBranch(id.to_string()),
                     );
-                    item(ui, "Copia SHA", HistoryAction::CopySha(*id));
+                    item(ui, tr().hist_copy_sha(), HistoryAction::CopySha(*id));
                 });
                 if chosen.is_some() {
                     self.action = chosen;
@@ -457,6 +448,15 @@ fn commit_order() -> CommitOrder {
         .ok()
         .and_then(|s| CommitOrder::parse(&s))
         .unwrap_or_default()
+}
+
+/// Nome dell'ordine dei commit nella lingua corrente.
+fn order_label(order: CommitOrder) -> &'static str {
+    match order {
+        CommitOrder::Auto => tr().order_auto(),
+        CommitOrder::Date => tr().order_date(),
+        CommitOrder::GitDate | CommitOrder::Topo => order.label(),
+    }
 }
 
 #[cfg(test)]

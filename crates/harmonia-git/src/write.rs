@@ -18,7 +18,7 @@ use crate::cli::{run, run_local};
 fn work_dir(repo: &RepoHandle) -> Result<&Path, GitError> {
     repo.work_dir
         .as_deref()
-        .ok_or_else(|| GitError::Command("operazione non disponibile in un repository bare".into()))
+        .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_bare_repo().into()))
 }
 
 fn literal(path: &GitPath) -> String {
@@ -261,7 +261,7 @@ pub(crate) fn clone(
 ) -> Result<(), GitError> {
     let parent = dest
         .parent()
-        .ok_or_else(|| GitError::Command("destinazione non valida".into()))?;
+        .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_invalid_destination().into()))?;
     std::fs::create_dir_all(parent).map_err(|e| GitError::Command(e.to_string()))?;
     let existed = dest.exists();
     let dest_arg = dest.to_string_lossy().into_owned();

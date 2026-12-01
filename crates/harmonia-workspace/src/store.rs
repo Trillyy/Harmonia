@@ -1,6 +1,7 @@
 //! Persistenza dei workspace in `workspaces.toml` (config dir). File illeggibile → nessun workspace + warning,
 //! mai un blocco dell'avvio; il file rotto viene conservato come `.bak` per non perdere dati al salvataggio.
 
+use harmonia_i18n::tr;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -15,9 +16,9 @@ pub struct WorkspaceList {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("I/O su {0}: {1}")]
+    #[error("{}", tr().err_store_io(.0, .1))]
     Io(String, std::io::Error),
-    #[error("serializzazione dei workspace: {0}")]
+    #[error("{}", tr().err_workspaces_serialize(.0))]
     Serialize(#[from] toml::ser::Error),
 }
 

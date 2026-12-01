@@ -3,6 +3,7 @@
 //! Scansione delle cartelle e lettura dei manifest girano in background; il risultato modifica la lista dei
 //! workspace, che l'app salva su disco.
 
+use harmonia_i18n::tr;
 use std::path::PathBuf;
 
 use egui::{RichText, collapsing_header::CollapsingState};
@@ -100,7 +101,7 @@ fn run_import(target: Target, folder: String, manifest_path: String) -> Result<I
     if !folder.is_empty() {
         let root = std::path::absolute(folder).unwrap_or_else(|_| PathBuf::from(folder));
         if !root.is_dir() {
-            return Err(format!("{folder} non è una cartella"));
+            return Err(tr().ws_not_a_folder(folder));
         }
         let found = scan::find_repos(&root, scan::DEFAULT_DEPTH, &Cancel::default());
         result.unreadable = found.unreadable.len();
@@ -138,7 +139,7 @@ impl WorkspacePanel {
         let (id, added) = match r.target {
             Target::New(name) => {
                 let name = if name.trim().is_empty() {
-                    r.manifest_name.unwrap_or_else(|| "Nuovo workspace".into())
+                    r.manifest_name.unwrap_or_else(|| tr().ws_new().into())
                 } else {
                     name
                 };
@@ -155,16 +156,7 @@ impl WorkspacePanel {
                 (id, ws.add_repos(r.repos))
             }
         };
-        let mut text = format!("{added} repo aggiunti");
-        if found > added {
-            text.push_str(&format!(", {} già presenti", found - added));
-        }
-        if r.to_clone > 0 {
-            text.push_str(&format!(", {} da clonare", r.to_clone));
-        }
-        if r.unreadable > 0 {
-            text.push_str(&format!(", {} cartelle illeggibili", r.unreadable));
-        }
+        let text = tr().ws_import_result(added, found.saturating_sub(added), r.to_clone, r.unreadable);
         self.message = Some((text, false));
         vec![PanelAction::Changed, PanelAction::Select(id)]
     }
@@ -193,7 +185,7 @@ impl WorkspacePanel {
                         "" => "+",
                         i => i,
                     })
-                    .on_hover_text("Nuovo workspace")
+                    .on_hover_text(tr().ws_new())
                     .clicked()
                 {
                     self.dialog = Some(Dialog::New {
@@ -207,7 +199,7 @@ impl WorkspacePanel {
         if self.job.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Ricerca dei repository…").color(muted).small());
+                ui.label(RichText::new(tr().ws_scanning()).color(muted).small());
             });
         }
         if let Some((text, error)) = &self.message {
@@ -215,7 +207,7 @@ impl WorkspacePanel {
             ui.label(RichText::new(text).color(color).small());
         }
         if list.workspaces.is_empty() {
-            ui.label(RichText::new("Nessun workspace").color(muted));
+            ui.label(RichText::new(tr().ws_none()).color(muted));
         }
 
         // Rimozione chiesta dal menu di un repo: applicata dopo il ciclo, che tiene in prestito la lista.
@@ -236,14 +228,14 @@ impl WorkspacePanel {
                         actions.push(PanelAction::Select(ws.id.clone()));
                     }
                     response.context_menu(|ui| {
-                        if ui.button("Aggiungi repo da cartella…").clicked() {
+                        if ui.button(tr().ws_add_folder()).clicked() {
                             self.dialog = Some(Dialog::AddFolder {
                                 ws: ws.id.clone(),
                                 folder: String::new(),
                             });
                             ui.close();
                         }
-                        if ui.button("Aggiungi da URL…").clicked() {
+                        if ui.button(tr().ws_add_url()).clicked() {
                             self.dialog = Some(Dialog::AddUrls {
                                 ws: ws.id.clone(),
                                 folder: String::new(),
@@ -251,23 +243,23 @@ impl WorkspacePanel {
                             });
                             ui.close();
                         }
-                        if ui.button("Importa da manifest…").clicked() {
+                        if ui.button(tr().ws_import_manifest()).clicked() {
                             self.dialog = Some(Dialog::Import {
                                 ws: ws.id.clone(),
                                 manifest: String::new(),
                             });
                             ui.close();
                         }
-                        if ui.button("Rinomina…").clicked() {
+                        if ui.button(tr().ws_rename_menu()).clicked() {
                             self.dialog = Some(Dialog::Rename {
                                 ws: ws.id.clone(),
                                 name: ws.name.clone(),
                             });
                             ui.close();
                         }
-                        ui.menu_button("Tema del workspace", |ui| {
+                        ui.menu_button(tr().ws_theme(), |ui| {
                             let mut chosen = None;
-                            if ui.radio(ws.theme.is_none(), "Tema globale").clicked() {
+                            if ui.radio(ws.theme.is_none(), tr().ws_global_theme()).clicked() {
                                 chosen = Some(None);
                             }
                             ui.separator();
@@ -282,7 +274,7 @@ impl WorkspacePanel {
                             }
                         });
                         ui.separator();
-                        if ui.button("Elimina workspace…").clicked() {
+                        if ui.button(tr().ws_delete_menu()).clicked() {
                             self.dialog = Some(Dialog::Delete { ws: ws.id.clone() });
                             ui.close();
                         }
@@ -290,7 +282,7 @@ impl WorkspacePanel {
                 })
                 .body(|ui| {
                     if ws.repos.is_empty() {
-                        ui.label(RichText::new("vuoto: tasto destro sul nome").color(muted).small());
+                        ui.label(RichText::new(tr().ws_empty_hint()).color(muted).small());
                     }
                     for repo in &ws.repos {
                         let is_open = active_repo.is_some_and(|p| same_path(p, &repo.path));
@@ -301,7 +293,7 @@ impl WorkspacePanel {
                             actions.push(PanelAction::OpenRepo(ws.id.clone(), repo.clone()));
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Rimuovi dal workspace").clicked() {
+                            if ui.button(tr().ws_remove_repo()).clicked() {
                                 remove = Some((ws.id.clone(), repo.path.clone()));
                                 ui.close();
                             }
@@ -313,7 +305,7 @@ impl WorkspacePanel {
             && let Some(ws) = list.get_mut(&ws)
             && ws.remove_repo(&path)
         {
-            self.message = Some((format!("{} rimosso dal workspace", path.display()), false));
+            self.message = Some((tr().ws_repo_removed(path.display()), false));
             actions.push(PanelAction::Changed);
         }
 
@@ -344,24 +336,14 @@ impl WorkspacePanel {
                     folder,
                     manifest,
                 } => {
-                    ui.heading("Nuovo workspace");
-                    path_field(ui, "Nome", name, "es. ecommerce-platform (dal manifest se vuoto)");
-                    path_field(
-                        ui,
-                        "Cartella da scansionare (opzionale)",
-                        folder,
-                        "C:\\percorso\\dei\\microservizi",
-                    );
-                    path_field(
-                        ui,
-                        "Manifest harmonia.toml (opzionale)",
-                        manifest,
-                        "C:\\percorso\\harmonia.toml",
-                    );
+                    ui.heading(tr().ws_new());
+                    path_field(ui, tr().ws_name(), name, tr().ws_name_hint());
+                    path_field(ui, tr().ws_scan_folder(), folder, tr().ws_scan_folder_hint());
+                    path_field(ui, tr().ws_manifest_optional(), manifest, tr().ws_manifest_hint());
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let ok = !name.trim().is_empty() || !manifest.trim().is_empty();
-                        if ui.add_enabled(ok, egui::Button::new("Crea")).clicked() {
+                        if ui.add_enabled(ok, egui::Button::new(tr().ws_create())).clicked() {
                             if folder.trim().is_empty() && manifest.trim().is_empty() {
                                 let ws = Workspace::new(name.trim());
                                 actions.push(PanelAction::Select(ws.id.clone()));
@@ -376,43 +358,35 @@ impl WorkspacePanel {
                             }
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });
                 }
                 Dialog::AddFolder { ws, folder } => {
-                    ui.heading("Aggiungi repository da cartella");
-                    ui.label(
-                        RichText::new(format!(
-                            "Ricerca fino a {} livelli; salta node_modules, target, cartelle nascoste.",
-                            scan::DEFAULT_DEPTH
-                        ))
-                        .small(),
-                    );
-                    path_field(ui, "Cartella", folder, "C:\\percorso\\dei\\repository");
+                    ui.heading(tr().ws_add_folder_title());
+                    ui.label(RichText::new(tr().ws_scan_depth(scan::DEFAULT_DEPTH)).small());
+                    path_field(ui, tr().ws_folder(), folder, tr().ws_folder_hint());
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(!folder.trim().is_empty(), egui::Button::new("Cerca e aggiungi"))
+                            .add_enabled(
+                                !folder.trim().is_empty(),
+                                egui::Button::new(tr().ws_search_and_add()),
+                            )
                             .clicked()
                         {
                             start = Some((Target::Existing(ws.clone()), folder.clone(), String::new()));
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });
                 }
                 Dialog::AddUrls { ws, folder, urls } => {
-                    ui.heading("Aggiungi e clona da URL");
-                    path_field(
-                        ui,
-                        "Cartella di destinazione",
-                        folder,
-                        "C:\\percorso\\dei\\servizi",
-                    );
-                    ui.label("Un URL per riga (HTTPS o SSH):");
+                    ui.heading(tr().ws_add_url_title());
+                    path_field(ui, tr().ws_destination(), folder, tr().ws_destination_hint());
+                    ui.label(tr().ws_urls_label());
                     ui.add(
                         egui::TextEdit::multiline(urls)
                             .hint_text("git@github.com:acme/orders.git\nhttps://github.com/acme/payments.git")
@@ -431,13 +405,11 @@ impl WorkspacePanel {
                             Some(e)
                         })
                         .collect();
-                    ui.label(
-                        RichText::new(format!("{} da clonare in {}", entries.len(), folder.trim())).small(),
-                    );
+                    ui.label(RichText::new(tr().ws_to_clone_into(entries.len(), folder.trim())).small());
                     ui.horizontal(|ui| {
                         let ok = !entries.is_empty() && !folder.trim().is_empty();
                         if ui
-                            .add_enabled(ok, egui::Button::new("Aggiungi e clona"))
+                            .add_enabled(ok, egui::Button::new(tr().ws_add_and_clone()))
                             .clicked()
                             && let Some(w) = list.get_mut(ws)
                         {
@@ -447,34 +419,34 @@ impl WorkspacePanel {
                             actions.push(PanelAction::Clone(ws.clone(), entries));
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });
                 }
                 Dialog::Import { ws, manifest } => {
-                    ui.heading("Importa da manifest");
-                    path_field(ui, "File harmonia.toml", manifest, "C:\\percorso\\harmonia.toml");
+                    ui.heading(tr().ws_import_title());
+                    path_field(ui, tr().ws_manifest_file(), manifest, tr().ws_manifest_hint());
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(!manifest.trim().is_empty(), egui::Button::new("Importa"))
+                            .add_enabled(!manifest.trim().is_empty(), egui::Button::new(tr().ws_import()))
                             .clicked()
                         {
                             start = Some((Target::Existing(ws.clone()), String::new(), manifest.clone()));
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });
                 }
                 Dialog::Rename { ws, name } => {
-                    ui.heading("Rinomina workspace");
+                    ui.heading(tr().ws_rename_title());
                     let edit = ui.add(egui::TextEdit::singleline(name).desired_width(420.0));
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     ui.horizontal(|ui| {
                         if (ui
-                            .add_enabled(!name.trim().is_empty(), egui::Button::new("Rinomina"))
+                            .add_enabled(!name.trim().is_empty(), egui::Button::new(tr().ws_rename()))
                             .clicked()
                             || enter)
                             && let Some(w) = list.get_mut(ws)
@@ -483,23 +455,23 @@ impl WorkspacePanel {
                             actions.push(PanelAction::Changed);
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });
                 }
                 Dialog::Delete { ws } => {
                     let name = list.get(ws).map_or_else(String::new, |w| w.name.clone());
-                    ui.heading("Elimina workspace");
-                    ui.label(format!("Eliminare il workspace «{name}»?"));
-                    ui.label(RichText::new("I repository sul disco non vengono toccati.").small());
+                    ui.heading(tr().ws_delete_title());
+                    ui.label(tr().ws_delete_confirm(&name));
+                    ui.label(RichText::new(tr().ws_delete_note()).small());
                     ui.horizontal(|ui| {
-                        if ui.button("Elimina").clicked() {
+                        if ui.button(tr().ws_delete()).clicked() {
                             list.workspaces.retain(|w| &w.id != ws);
                             actions.push(PanelAction::Changed);
                             close = true;
                         }
-                        if ui.button("Annulla").clicked() {
+                        if ui.button(tr().cancel()).clicked() {
                             close = true;
                         }
                     });

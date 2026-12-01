@@ -178,3 +178,64 @@ fn empty_bulk_is_immediately_finished() {
     let bulk = Bulk::start(&runner, "vuoto", Vec::new(), false, op, Arc::new(|| {}));
     assert!(bulk.is_finished());
 }
+
+/// `start_limited` (dashboard): al più N repo insieme anche con un runner più largo, nell'ordine dato, e
+/// l'annullamento salta i repo non ancora partiti senza fermare la catena.
+#[test]
+fn limited_bulk_caps_parallelism_keeps_order_and_can_be_cancelled() {
+    let runner = JobRunner::new(8);
+    let probe = Arc::new(Probe::default());
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (p2, o2) = (Arc::clone(&probe), Arc::clone(&order));
+    let op: Arc<RepoOp<()>> = Arc::new(
+        move |entry: &RepoEntry, _: &Cancel, _: &mut dyn FnMut(Progress)| {
+            o2.lock().unwrap().push(entry.path.clone());
+            p2.run(&entry.path);
+            Outcome::Ok(())
+        },
+    );
+    let repos = entries(8);
+    let expected: Vec<PathBuf> = repos.iter().map(|r| r.path.clone()).collect();
+    let bulk = Bulk::start_limited(
+        &runner,
+        "stato",
+        repos,
+        false,
+        Arc::clone(&op),
+        Arc::new(|| {}),
+        2,
+    );
+    wait_until("fine del bulk limitato", || bulk.is_finished());
+    assert_eq!(probe.max.load(Ordering::SeqCst), 2, "esattamente 2 repo insieme");
+    // La coda è FIFO; con 2 corsie due repo vicini possono registrarsi invertiti, mai più lontani di così.
+    let started: Vec<usize> = order
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|p| expected.iter().position(|e| e == p).unwrap())
+        .collect();
+    assert_eq!(started.len(), 8);
+    for (k, i) in started.iter().enumerate() {
+        assert!(i.abs_diff(k) <= 1, "i repo partono nell'ordine dato: {started:?}");
+    }
+    bulk.with(|s| assert_eq!(s.counts().ok, 8));
+
+    // Annullamento: 1 corsia, il primo repo attende l'annullamento, gli altri vanno saltati.
+    let started = Arc::new(AtomicUsize::new(0));
+    let s2 = Arc::clone(&started);
+    let op: Arc<RepoOp<()>> = Arc::new(
+        move |_: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
+            s2.fetch_add(1, Ordering::SeqCst);
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Outcome::Skipped("annullato".into())
+        },
+    );
+    let bulk = Bulk::start_limited(&runner, "lungo", entries(5), false, op, Arc::new(|| {}), 1);
+    wait_until("primo repo avviato", || started.load(Ordering::SeqCst) == 1);
+    bulk.cancel();
+    wait_until("fine dopo l'annullamento", || bulk.is_finished());
+    assert_eq!(started.load(Ordering::SeqCst), 1);
+    bulk.with(|s| assert_eq!(s.counts().skipped, 5));
+}

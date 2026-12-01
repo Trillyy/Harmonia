@@ -1,0 +1,132 @@
+//! Finestra principale: toolbar, menu Aspetto, dialoghi di pull/push, barra di stato, benvenuto.
+
+use crate::{Tr, choose, strings};
+
+strings! {
+    cancel => "Annulla", "Cancel";
+    clone_label => "Clone", "Clone";
+
+    // Pull / push del repo aperto
+    pull_merge => "Merge (commit di merge se le storie divergono)", "Merge (merge commit if histories diverge)";
+    pull_rebase => "Rebase (riapplica i commit locali sopra quelli remoti)", "Rebase (replay local commits on top of remote ones)";
+    pull_ff_only => "Solo fast-forward (altrimenti non tocca nulla)", "Fast-forward only (otherwise change nothing)";
+    push_detached => "HEAD staccato: passa a un branch prima di pubblicare.", "Detached HEAD: switch to a branch before pushing.";
+    push_no_remote => "Nessun remote configurato.", "No remote configured.";
+    push_force => "Forza (--force-with-lease)", "Force (--force-with-lease)";
+    push_force_warning => "Sovrascrive il branch remoto: i commit pubblicati da altri e non presenti qui andranno persi. Git lo rifiuta se il remote è cambiato dall'ultimo fetch.", "Overwrites the remote branch: commits pushed by others that are not here will be lost. Git refuses if the remote changed since the last fetch.";
+    push_forced => "Push forzato", "Force push";
+    clone_missing_scope => "Repo del workspace non presenti sul disco", "Workspace repos missing from disk";
+
+    // Toolbar
+    network_busy => "Un'operazione di rete è già in corso", "A network operation is already running";
+    fetch_hint => "Scarica le novità da tutti i remote", "Download changes from all remotes";
+    pull_all_hint => "Pull di tutti i repo, con anteprima", "Pull all repos, with preview";
+    push_all_hint => "Push di tutti i repo, con anteprima", "Push all repos, with preview";
+    pull_hint => "Integra le novità del remote", "Integrate the remote's changes";
+    push_hint => "Pubblica il branch corrente", "Push the current branch";
+    stash_hint => "Metti da parte le modifiche (anche solo alcuni file)", "Set changes aside (even just some files)";
+    bulk_ops => "Bulk ops…", "Bulk ops…";
+    repo_path_hint => "Percorso di un repository", "Path of a repository";
+    open => "Apri", "Open";
+    refresh => "Aggiorna", "Refresh";
+    refresh_hint => "Rileggi lo stato", "Reload the status";
+
+    // Menu Aspetto
+    appearance => "Aspetto", "Appearance";
+    mode => "Modalità", "Mode";
+    mode_system => "Segui il sistema", "Follow the system";
+    mode_light => "Chiaro", "Light";
+    mode_dark => "Scuro", "Dark";
+    light_theme => "Tema chiaro", "Light theme";
+    dark_theme => "Tema scuro", "Dark theme";
+    fonts_and_icons => "Caratteri e icone", "Fonts and icons";
+    font_text => "Testo", "Text";
+    font_code => "Codice", "Code";
+    open_fonts_folder => "Apri cartella font", "Open fonts folder";
+    open_fonts_folder_hint => "Copia qui file .ttf o .otf: compaiono nell'elenco alla prossima apertura del menu", "Copy .ttf or .otf files here: they appear in the list the next time the menu opens";
+    density => "Densità", "Density";
+    from_theme => "Dal tema", "From theme";
+    density_compact => "Compatta", "Compact";
+    density_normal => "Normale", "Normal";
+    density_comfortable => "Ariosa", "Comfortable";
+    icons => "Icone", "Icons";
+    icons_outline => "Contorno", "Outline";
+    icons_fill => "Piene", "Filled";
+    icons_text => "Solo testo", "Text only";
+    language => "Lingua", "Language";
+    language_system => "Lingua del sistema", "System language";
+    shortcuts_menu => "Scorciatoie da tastiera…", "Keyboard shortcuts…";
+    theme_editor_menu => "Editor dei temi…", "Theme editor…";
+    open_themes_folder => "Apri cartella temi", "Open themes folder";
+    no_fonts => "Nessun font nella cartella", "No fonts in the folder";
+
+    // Barra di stato e benvenuto
+    show_report => "Mostra il report", "Show the report";
+    ready => "Pronto", "Ready";
+    tagline => "Client Git multi-repository", "Multi-repository Git client";
+    welcome => "Crea un workspace con il pulsante + nella barra laterale, oppure apri un repository dalla toolbar.", "Create a workspace with the + button in the sidebar, or open a repository from the toolbar.";
+}
+
+impl Tr {
+    pub fn pull_of(self, name: &str) -> String {
+        format!("Pull {}{name}", self.pick("di ", ""))
+    }
+
+    pub fn push_of(self, name: &str) -> String {
+        format!("Push {}{name}", self.pick("di ", ""))
+    }
+
+    pub fn fetch_of(self, name: &str) -> String {
+        format!("Fetch {}{name}", self.pick("di ", ""))
+    }
+
+    pub fn commits_to_push(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("{} da pubblicare", self.n_commits(n)),
+            format!("{} to push", self.n_commits(n))
+        )
+    }
+
+    pub fn remote_ahead(self, n: usize) -> String {
+        choose!(
+            self,
+            format!(
+                "Il remote ha {} che non hai: fai prima un pull, altrimenti il push verrà rifiutato.",
+                self.n_commits(n)
+            ),
+            format!(
+                "The remote has {} you don't have: pull first, otherwise the push will be rejected.",
+                self.n_commits(n)
+            )
+        )
+    }
+
+    pub fn push_set_upstream(self, remote: &str, branch: &str) -> String {
+        choose!(
+            self,
+            format!("Pubblica come {remote}/{branch} e impostalo come upstream"),
+            format!("Push as {remote}/{branch} and set it as upstream")
+        )
+    }
+
+    pub fn theme_status(self, name: &str) -> String {
+        choose!(self, format!("Tema: {name}"), format!("Theme: {name}"))
+    }
+
+    pub fn palette_bulk_item(self, title: &str) -> String {
+        format!("Bulk: {title}…")
+    }
+
+    pub fn palette_workspace_item(self, name: &str) -> String {
+        format!("Workspace: {name}")
+    }
+
+    pub fn palette_repo_item(self, name: &str) -> String {
+        format!("Repo: {name}")
+    }
+
+    pub fn palette_theme_item(self, name: &str) -> String {
+        self.theme_status(name)
+    }
+}
