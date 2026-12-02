@@ -273,13 +273,13 @@ impl DetailView {
             )
             .show(ui, |ui| match &self.diff {
                 None if self.file.is_some() => {
-                    ui.label(RichText::new(tr().detail_computing_diff()).color(muted));
+                    pane_note(ui, RichText::new(tr().detail_computing_diff()).color(muted));
                 }
                 None => {
-                    ui.label(RichText::new(tr().detail_no_files()).color(muted));
+                    pane_note(ui, RichText::new(tr().detail_no_files()).color(muted));
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(e.as_str()).color(theme.ui.error));
+                    pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
                 }
                 Some(Ok(diff)) => diff_view(ui, theme, diff, &self.highlights),
             });
@@ -545,6 +545,14 @@ fn spans_for<'a>(line: &DiffLine, highlights: &'a Highlights) -> Option<&'a [har
     }
 }
 
+/// Messaggio (vuoto, caricamento, errore) in un pannello diff senza margine interno: lo stacca dai bordi
+/// come le intestazioni del diff.
+pub(crate) fn pane_note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| ui.label(text));
+}
+
 pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) {
     let muted = theme.ui.text_muted;
     let rows = match &diff.content {
@@ -581,16 +589,23 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
         }
         DiffContent::Binary { old_size, new_size } => {
             let size = |s: &Option<u64>| s.map_or("—".to_owned(), |n| tr().detail_bytes(n));
-            ui.label(RichText::new(tr().detail_binary(&size(old_size), &size(new_size))).color(muted));
+            pane_note(
+                ui,
+                RichText::new(tr().detail_binary(&size(old_size), &size(new_size))).color(muted),
+            );
             return;
         }
         DiffContent::TooLarge { size } => {
-            ui.label(RichText::new(tr().detail_too_large(size / (1024 * 1024))).color(muted));
+            pane_note(
+                ui,
+                RichText::new(tr().detail_too_large(size / (1024 * 1024))).color(muted),
+            );
             return;
         }
         DiffContent::Submodule { old, new } => {
             let id = |o: &Option<Oid>| o.map_or("—".to_owned(), |o| o.short(10));
-            ui.label(
+            pane_note(
+                ui,
                 RichText::new(format!("Submodule: {} → {}", id(old), id(new)))
                     .monospace()
                     .color(theme.ui.text),
@@ -599,7 +614,7 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
         }
     };
     if rows.is_empty() {
-        ui.label(RichText::new(tr().detail_no_content_diff()).color(muted));
+        pane_note(ui, RichText::new(tr().detail_no_content_diff()).color(muted));
         return;
     }
 

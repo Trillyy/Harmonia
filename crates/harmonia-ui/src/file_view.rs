@@ -226,13 +226,13 @@ impl FileView {
             .frame(egui::Frame::new().fill(theme.ui.window_bg))
             .show(ui, |ui| match &self.diff {
                 None if self.selected.is_some() => {
-                    ui.label(RichText::new(tr().file_computing_diff()).color(muted));
+                    crate::detail_view::pane_note(ui, RichText::new(tr().file_computing_diff()).color(muted));
                 }
                 None => {
-                    ui.label(RichText::new(tr().file_select_commit()).color(muted));
+                    crate::detail_view::pane_note(ui, RichText::new(tr().file_select_commit()).color(muted));
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(e.as_str()).color(theme.ui.warning));
+                    crate::detail_view::pane_note(ui, RichText::new(e.as_str()).color(theme.ui.warning));
                 }
                 Some(Ok(diff)) => crate::detail_view::diff_view(ui, theme, diff, &(None, None)),
             });

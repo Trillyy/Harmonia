@@ -19,6 +19,7 @@ use harmonia_git::{GitBackend, GitError};
 use harmonia_theme::Theme;
 use harmonia_workspace::JobRunner;
 
+use crate::detail_view::pane_note;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
 
@@ -729,7 +730,7 @@ impl WorkingCopyView {
     fn diff_panel(&mut self, ui: &mut egui::Ui, theme: &Theme, ctx: &egui::Context) {
         let muted = theme.ui.text_muted;
         let Some(sel) = self.selected.clone() else {
-            ui.label(RichText::new(tr().wc_select_file()).color(muted));
+            pane_note(ui, RichText::new(tr().wc_select_file()).color(muted));
             return;
         };
         if sel.conflicted {
@@ -738,11 +739,11 @@ impl WorkingCopyView {
         }
         let patch = match &self.patch {
             None => {
-                ui.label(RichText::new(tr().detail_computing_diff()).color(muted));
+                pane_note(ui, RichText::new(tr().detail_computing_diff()).color(muted));
                 return;
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
+                pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
                 return;
             }
             Some(Ok(p)) => Arc::clone(p),
@@ -793,11 +794,11 @@ impl WorkingCopyView {
             }
         });
         if patch.binary {
-            ui.label(RichText::new(tr().wc_whole_file_only()).color(muted));
+            pane_note(ui, RichText::new(tr().wc_whole_file_only()).color(muted));
             return;
         }
         if patch.hunks.is_empty() {
-            ui.label(RichText::new(tr().wc_no_content_diff()).color(muted));
+            pane_note(ui, RichText::new(tr().wc_no_content_diff()).color(muted));
             return;
         }
         if self.diff_options.ignore_whitespace {
@@ -1234,7 +1235,7 @@ impl WorkingCopyView {
         ui.separator();
 
         let Some(state) = &mut self.conflict else {
-            ui.label(RichText::new(tr().conflict_reading()).color(muted));
+            pane_note(ui, RichText::new(tr().conflict_reading()).color(muted));
             return;
         };
         let segments = match &state.segments {
