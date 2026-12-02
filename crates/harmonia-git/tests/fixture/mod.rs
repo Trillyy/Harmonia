@@ -59,11 +59,15 @@ impl Fixture {
             .expect("git non trovato nel PATH")
     }
 
-    /// `git init` di un repo con branch `main`.
+    /// `git init` di un repo con branch `main`. L'identità va nella config del repo, non solo nelle
+    /// variabili d'ambiente: i commit creati dal backend (merge, rebase, cherry-pick, revert) non le
+    /// ricevono, e su una macchina senza `user.name`/`user.email` globali (la CI) fallirebbero.
     pub fn init(&self, name: &str) {
         std::fs::create_dir_all(self.path(name)).unwrap();
         self.git(name, &["init", "-q", "-b", "main"]);
         self.git(name, &["config", "core.autocrlf", "false"]);
+        self.git(name, &["config", "user.name", "Ada"]);
+        self.git(name, &["config", "user.email", "ada@example.com"]);
     }
 
     pub fn write(&self, rel: &str, content: &str) {
