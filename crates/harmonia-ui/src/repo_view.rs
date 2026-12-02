@@ -540,11 +540,6 @@ impl RepoView {
             }
             return;
         };
-        ui.label(
-            RichText::new(open.handle.display_name())
-                .strong()
-                .color(theme.ui.text_strong),
-        );
         let Some(info) = &open.info else {
             ui.label(RichText::new(tr().repo_reading_status()).color(muted).small());
             return;

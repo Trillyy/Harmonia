@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use egui::{RichText, Sense};
-use egui_extras::{Column, TableBuilder};
+use egui::{Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
 use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
 use harmonia_workspace::model::same_path;
@@ -523,91 +522,212 @@ impl DashboardView {
             return None;
         }
         let order = self.ordered();
-        let mut clicked: Option<(usize, egui::Modifiers)> = None;
-        let row_h = ui.spacing().interact_size.y + 2.0;
-        let header = |ui: &mut egui::Ui, label: &str, key: SortKey, sort: &mut (SortKey, bool)| {
-            let arrow = if sort.0 == key {
-                if sort.1 { " ^" } else { " v" }
-            } else {
-                ""
-            };
-            let text = RichText::new(format!("{label}{arrow}"))
-                .small()
-                .strong()
-                .color(muted);
-            if ui.add(egui::Button::new(text).frame(false)).clicked() {
-                *sort = if sort.0 == key {
-                    (key, !sort.1)
-                } else {
-                    (key, true)
-                };
-            }
-        };
-        let mut sort = self.sort;
+        let (clicked, open) = self.list(ui, theme, &order);
+        if let Some(entry) = open {
+            action = Some(DashboardAction::OpenRepo(entry));
+        }
+        if let Some((position, modifiers)) = clicked {
+            self.click(&order, position, modifiers);
+        }
+        action
+    }
+
+    /// Lista dei repo, disegnata come le liste di commit (history, ricerca, timeline): stessa intestazione con
+    /// colonne ridimensionabili, stesse righe senza strisce, evidenza al passaggio e sulla selezione.
+    /// Restituisce il clic (posizione in `order`, modificatori) e il repo da aprire (doppio clic).
+    fn list(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        order: &[usize],
+    ) -> (Option<(usize, egui::Modifiers)>, Option<RepoEntry>) {
         let ctx = ui.ctx().clone();
         let cols: Vec<Col> = Col::ALL
             .iter()
             .copied()
             .filter(|c| *c == Col::Repo || !crate::layout::hidden(&ctx, c.key()))
             .collect();
-        // Area figlia: la tabella disegna i separatori di colonna fino al fondo del suo contenitore, che altrimenti
-        // includerebbe anche il pannello del report sotto.
-        let size = ui.available_size();
-        let mut widths = vec![0.0_f32; cols.len()];
-        ui.allocate_ui(size, |ui| {
-            let mut table = TableBuilder::new(ui)
-                // L'id cambia con il workspace e con le colonne visibili: le larghezze iniziali sono quelle salvate.
-                .id_salt(("dashboard", crate::layout::salt(&ctx, "dashboard"), &cols))
-                .striped(true)
-                .resizable(true)
-                .sense(Sense::click())
-                .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
-            for (i, c) in cols.iter().enumerate() {
-                let column = if i + 1 == cols.len() {
-                    Column::remainder()
-                } else {
-                    let w = crate::layout::size(&ctx, &c.size_key()).unwrap_or(c.default_width());
-                    Column::initial(w)
-                };
-                table = table.column(column.at_least(c.min_width()).clip(c.clip()));
-            }
-            table
-                .header(row_h, |mut h| {
-                    for (i, c) in cols.iter().enumerate() {
-                        h.col(|ui| {
-                            widths[i] = ui.max_rect().width();
-                            header(ui, c.title(), c.sort(), &mut sort);
+        let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
+        let mut clicked = None;
+        let mut open = None;
+        ui.push_id("dashboard-repos", |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            list_header(ui, theme, &cols, &mut self.sort);
+            let height = ui.available_height().max(200.0);
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .auto_shrink([false, true])
+                .show_rows(ui, row_h, order.len(), |ui, range| {
+                    let width = ui.available_width();
+                    #[allow(clippy::cast_precision_loss)]
+                    let size = vec2(width, row_h * range.len() as f32);
+                    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                    let painter = ui.painter_at(rect);
+                    let row_rect = |i: usize| {
+                        #[allow(clippy::cast_precision_loss)]
+                        let top = rect.top() + (i - range.start) as f32 * row_h;
+                        Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h))
+                    };
+                    // `contains_pointer` e non `hovered`: le etichette delle celle (con i loro tooltip) stanno sopra.
+                    let pointer_row = response
+                        .contains_pointer()
+                        .then(|| ctx.pointer_hover_pos())
+                        .flatten()
+                        .map(|p| {
+                            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                            let offset = ((p.y - rect.top()) / row_h) as usize;
+                            (range.start + offset).min(order.len().saturating_sub(1))
                         });
+                    if response.clicked() {
+                        clicked = pointer_row.map(|i| (i, ctx.input(|inp| inp.modifiers)));
                     }
-                })
-                .body(|body| {
-                    body.rows(row_h, order.len(), |mut table_row| {
-                        let row = &self.rows[order[table_row.index()]];
-                        table_row.set_selected(self.is_selected(&row.entry.path));
+                    if response.double_clicked()
+                        && let Some(i) = pointer_row
+                    {
+                        open = Some(self.rows[order[i]].entry.clone());
+                    }
+                    for i in range.clone() {
+                        let fill = if self.is_selected(&self.rows[order[i]].entry.path) {
+                            theme.ui.selection_bg
+                        } else if Some(i) == pointer_row {
+                            theme.ui.surface_hover_bg
+                        } else {
+                            continue;
+                        };
+                        painter.rect_filled(row_rect(i), 0.0, fill);
+                    }
+
+                    let placed = place(&ctx, &cols, rect.left() + 8.0, rect.right() - 8.0);
+                    for i in range.clone() {
+                        let row = &self.rows[order[i]];
                         let snap = snapshot(row);
-                        for c in &cols {
-                            table_row.col(|ui| cell(ui, theme, *c, row, snap));
+                        let r = row_rect(i);
+                        for &(col, x, w) in &placed {
+                            let cell_rect = Rect::from_x_y_ranges(x..=x + w - 8.0, r.y_range());
+                            let mut cell_ui = ui.new_child(
+                                UiBuilder::new()
+                                    .id_salt((i, col.key()))
+                                    .max_rect(cell_rect)
+                                    .layout(Layout::left_to_right(Align::Center)),
+                            );
+                            cell_ui.set_clip_rect(cell_rect.intersect(ui.clip_rect()));
+                            // Le etichette non devono prendere i clic, che vanno alla riga.
+                            cell_ui.style_mut().interaction.selectable_labels = false;
+                            cell_ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                            cell(&mut cell_ui, theme, col, row, snap);
                         }
-                        let response = table_row.response();
-                        if response.clicked() {
-                            clicked = Some((table_row.index(), response.ctx.input(|i| i.modifiers)));
-                        }
-                        if response.double_clicked() {
-                            action = Some(DashboardAction::OpenRepo(row.entry.clone()));
-                        }
-                    });
+                    }
                 });
         });
-        // Larghezze delle colonne (non l'ultima, che occupa lo spazio rimasto).
-        for (c, w) in cols.iter().zip(&widths).take(cols.len().saturating_sub(1)) {
-            crate::layout::remember(&ctx, &c.size_key(), *w);
-        }
-        self.sort = sort;
-        if let Some((position, modifiers)) = clicked {
-            self.click(&order, position, modifiers);
-        }
-        action
+        (clicked, open)
     }
+}
+
+/// Larghezza massima di una colonna ridimensionata a mano.
+const COL_MAX_WIDTH: f32 = 600.0;
+
+/// Posiziona le colonne da sinistra a destra tra `left` e `right`: (colonna, x di inizio, larghezza). L'ultima
+/// occupa lo spazio rimasto.
+fn place(ctx: &egui::Context, cols: &[Col], left: f32, right: f32) -> Vec<(Col, f32, f32)> {
+    let mut x = left;
+    cols.iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let w = if i + 1 == cols.len() {
+                (right - x).max(c.min_width())
+            } else {
+                crate::layout::size(ctx, &c.size_key())
+                    .unwrap_or_else(|| c.default_width())
+                    .clamp(c.min_width(), COL_MAX_WIDTH)
+            };
+            let out = (c, x, w);
+            x += w;
+            out
+        })
+        .collect()
+}
+
+/// Intestazione della lista dei repo, come quella delle liste di commit: clic sul titolo per ordinare, separatori
+/// da trascinare per la larghezza della colonna a sinistra (doppio clic: larghezza iniziale), tasto destro per
+/// scegliere le colonne visibili.
+fn list_header(ui: &mut egui::Ui, theme: &Theme, cols: &[Col], sort: &mut (SortKey, bool)) {
+    let ctx = ui.ctx().clone();
+    let height = (theme.typography.size * 1.9).round();
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let painter = ui.painter_at(rect);
+    let (muted, cy) = (theme.ui.text_muted, rect.center().y);
+    let font = FontId::proportional((theme.typography.size * 0.9).round());
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, theme.ui.border),
+    );
+    let placed = place(&ctx, cols, rect.left() + 8.0, rect.right() - 8.0);
+    let last = placed.len().saturating_sub(1);
+    for (i, &(col, x, w)) in placed.iter().enumerate() {
+        let title_rect = Rect::from_x_y_ranges(x..=x + w - 8.0, rect.y_range());
+        let title = ui.interact(
+            title_rect,
+            ui.scope_id().with(("dash_sort", col.key())),
+            Sense::click(),
+        );
+        let active = sort.0 == col.sort();
+        let mut text = col.title().to_owned();
+        if active {
+            let arrow = if sort.1 {
+                crate::icons::Icon::Ahead
+            } else {
+                crate::icons::Icon::Behind
+            };
+            text.push(' ');
+            text.push_str(arrow.text());
+        }
+        let color = if title.hovered() || active {
+            theme.ui.text
+        } else {
+            muted
+        };
+        painter
+            .with_clip_rect(title_rect)
+            .text(pos2(x, cy), Align2::LEFT_CENTER, text, font.clone(), color);
+        if title.clicked() {
+            *sort = if active {
+                (sort.0, !sort.1)
+            } else {
+                (col.sort(), true)
+            };
+        }
+        title.context_menu(columns_menu_items);
+        if i == last {
+            continue;
+        }
+
+        let edge = x + w - 6.0;
+        let handle = Rect::from_center_size(pos2(edge, cy), vec2(9.0, rect.height()));
+        let drag = ui
+            .interact(
+                handle,
+                ui.scope_id().with(("dash_col", col.key())),
+                Sense::click_and_drag(),
+            )
+            .on_hover_text(tr().hist_col_resize());
+        let hot = drag.hovered() || drag.dragged();
+        let line = if hot { theme.ui.accent } else { theme.ui.border };
+        painter.vline(edge, rect.y_range().shrink(6.0), Stroke::new(1.0, line));
+        if hot {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if drag.double_clicked() {
+            crate::layout::remember(&ctx, &col.size_key(), col.default_width());
+        } else if drag.dragged()
+            && let Some(pointer) = drag.interact_pointer_pos()
+        {
+            // Dal puntatore e non dal delta: il layout arrotonda e ignorerebbe i movimenti piccoli.
+            let width = (pointer.x + 6.0 - x).clamp(col.min_width(), COL_MAX_WIDTH);
+            crate::layout::remember(&ctx, &col.size_key(), width);
+        }
+    }
+    response.context_menu(columns_menu_items);
 }
 
 /// Colonne della tabella dei repo. `Repo` è sempre visibile.
@@ -649,12 +769,12 @@ impl Col {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Repo => "REPO",
-            Self::Branch => "BRANCH",
-            Self::Sync => "SYNC",
-            Self::Status => tr().dash_col_status(),
-            Self::LastFetch => tr().dash_col_last_fetch(),
-            Self::LastCommit => tr().dash_col_last_commit(),
+            Self::Repo => "Repo",
+            Self::Branch => "Branch",
+            Self::Sync => "Sync",
+            Self::Status => tr().dash_status_label(),
+            Self::LastFetch => tr().dash_menu_last_fetch(),
+            Self::LastCommit => tr().dash_menu_last_commit(),
         }
     }
 
@@ -702,10 +822,6 @@ impl Col {
             Self::LastCommit => 200.0,
         }
     }
-
-    fn clip(self) -> bool {
-        !matches!(self, Self::Sync | Self::LastFetch)
-    }
 }
 
 fn cell(ui: &mut egui::Ui, theme: &Theme, col: Col, row: &Row, snap: Option<&RepoSnapshot>) {
@@ -743,15 +859,18 @@ fn cell(ui: &mut egui::Ui, theme: &Theme, col: Col, row: &Row, snap: Option<&Rep
 
 /// Menu per mostrare o nascondere le colonne (ricordato per workspace).
 fn columns_menu(ui: &mut egui::Ui) {
+    ui.menu_button(tr().dash_columns(), columns_menu_items);
+}
+
+/// Voci per mostrare o nascondere le colonne: nel menu "Colonne" e col tasto destro sull'intestazione.
+fn columns_menu_items(ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    ui.menu_button(tr().dash_columns(), |ui| {
-        for c in Col::ALL.iter().copied().filter(|c| *c != Col::Repo) {
-            let mut shown = !crate::layout::hidden(&ctx, c.key());
-            if ui.checkbox(&mut shown, c.label()).changed() {
-                crate::layout::set_hidden(&ctx, c.key(), !shown);
-            }
+    for c in Col::ALL.iter().copied().filter(|c| *c != Col::Repo) {
+        let mut shown = !crate::layout::hidden(&ctx, c.key());
+        if ui.checkbox(&mut shown, c.label()).changed() {
+            crate::layout::set_hidden(&ctx, c.key(), !shown);
         }
-    });
+    }
 }
 
 fn snapshot(row: &Row) -> Option<&RepoSnapshot> {

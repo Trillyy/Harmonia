@@ -19,9 +19,6 @@ strings! {
     dash_select_none => "Nessuno", "None";
     dash_selection_help => "Ctrl+clic e Maiusc+clic per selezionare più repo; doppio clic per aprirne uno", "Ctrl+click and Shift+click to select several repos; double-click to open one";
     dash_empty => "Nessun repository: aggiungili dal menu del workspace nella barra laterale.", "No repositories: add them from the workspace menu in the sidebar.";
-    dash_col_status => "STATO", "STATUS";
-    dash_col_last_fetch => "ULTIMO FETCH", "LAST FETCH";
-    dash_col_last_commit => "ULTIMO COMMIT", "LAST COMMIT";
     dash_menu_sync => "Avanti/indietro", "Ahead/behind";
     dash_menu_last_fetch => "Ultimo fetch", "Last fetch";
     dash_menu_last_commit => "Ultimo commit", "Last commit";
