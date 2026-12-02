@@ -405,13 +405,11 @@ fn branch_lifecycle() {
 /// Remote bare con `main` e due clone (`work`, `other`) allineati.
 fn remote_setup(fx: &Fixture) {
     fx.git("", &["init", "-q", "--bare", "-b", "main", "remote.git"]);
-    fx.git("", &["clone", "-q", "remote.git", "work"]);
-    fx.git("work", &["config", "core.autocrlf", "false"]);
+    fx.clone("remote.git", "work");
     fx.write("work/a.txt", "a\n");
     fx.commit_all("work", "init");
     fx.git("work", &["push", "-q", "origin", "main"]);
-    fx.git("", &["clone", "-q", "remote.git", "other"]);
-    fx.git("other", &["config", "core.autocrlf", "false"]);
+    fx.clone("remote.git", "other");
 }
 
 fn publish_from_other(fx: &Fixture, file: &str, msg: &str) {

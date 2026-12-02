@@ -30,8 +30,7 @@ fn skipped(o: &Outcome<String>, why: &str) -> bool {
 fn cloned(fx: &Fixture, name: &str) {
     let remote = format!("{name}.git");
     fx.git("", &["init", "-q", "--bare", "-b", "main", &remote]);
-    fx.git("", &["clone", "-q", &remote, name]);
-    fx.git(name, &["config", "core.autocrlf", "false"]);
+    fx.clone(&remote, name);
     fx.write(&format!("{name}/a.txt"), "a\n");
     fx.commit_all(name, "init");
     fx.git(name, &["push", "-q", "origin", "main"]);

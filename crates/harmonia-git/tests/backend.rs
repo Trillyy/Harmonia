@@ -146,8 +146,7 @@ fn head_states() {
 fn refs_upstream_tags_and_stashes() {
     let fx = Fixture::new();
     fx.git("", &["init", "-q", "--bare", "-b", "main", "remote.git"]);
-    fx.git("", &["clone", "-q", "remote.git", "work"]);
-    fx.git("work", &["config", "core.autocrlf", "false"]);
+    fx.clone("remote.git", "work");
     fx.write("work/a.txt", "a\n");
     fx.commit_all("work", "init");
     fx.git("work", &["push", "-q", "origin", "main"]);
@@ -155,7 +154,7 @@ fn refs_upstream_tags_and_stashes() {
     fx.git("work", &["tag", "light"]);
 
     // Un altro clone pubblica un commit: `work` sarà indietro di 1.
-    fx.git("", &["clone", "-q", "remote.git", "other"]);
+    fx.clone("remote.git", "other");
     fx.write("other/x.txt", "x\n");
     fx.commit_all("other", "remoto");
     fx.git("other", &["push", "-q", "origin", "main"]);
@@ -446,11 +445,11 @@ fn fetch_reports_remote_ref_changes_and_errors() {
     use std::time::Duration;
     let fx = Fixture::new();
     fx.git("", &["init", "-q", "--bare", "-b", "main", "remote.git"]);
-    fx.git("", &["clone", "-q", "remote.git", "work"]);
+    fx.clone("remote.git", "work");
     fx.write("work/a.txt", "a\n");
     fx.commit_all("work", "init");
     fx.git("work", &["push", "-q", "origin", "main"]);
-    fx.git("", &["clone", "-q", "remote.git", "other"]);
+    fx.clone("remote.git", "other");
     fx.write("other/a.txt", "b\n");
     fx.commit_all("other", "remoto");
     fx.git("other", &["push", "-q", "origin", "main"]);

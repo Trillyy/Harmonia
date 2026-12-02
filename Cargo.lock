@@ -2486,11 +2486,9 @@ name = "harmonia-theme"
 version = "0.1.0"
 dependencies = [
  "egui",
- "serde",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
- "tracing",
 ]
 
 [[package]]
