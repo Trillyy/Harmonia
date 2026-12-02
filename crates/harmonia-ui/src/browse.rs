@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use crate::text_menu::TextMenuExt;
 use harmonia_i18n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +49,7 @@ pub fn path_row(ui: &mut egui::Ui, value: &mut String, hint: &str, pick: Pick, w
                     .hint_text(hint)
                     .desired_width(width - 90.0),
             )
+            .text_menu()
             .changed();
         button(ui, value, pick) || edited
     })

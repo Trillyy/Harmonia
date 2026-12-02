@@ -14,6 +14,7 @@ use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manif
 
 use crate::browse::Pick;
 use crate::task::Task;
+use crate::text_menu::TextMenuExt;
 
 /// Cosa l'app deve fare dopo un'interazione con il pannello.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,7 +391,8 @@ impl WorkspacePanel {
                 egui::TextEdit::singleline(value)
                     .hint_text(hint)
                     .desired_width(420.0),
-            );
+            )
+            .text_menu();
         };
         let path_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, pick: Pick| {
             ui.label(label);
@@ -480,7 +482,8 @@ impl WorkspacePanel {
                             .desired_rows(6)
                             .desired_width(420.0)
                             .font(egui::TextStyle::Monospace),
-                    );
+                    )
+                    .text_menu();
                     let entries: Vec<RepoEntry> = urls
                         .lines()
                         .map(str::trim)
@@ -535,7 +538,9 @@ impl WorkspacePanel {
                 }
                 Dialog::Rename { ws, name } => {
                     ui.heading(tr().ws_rename_title());
-                    let edit = ui.add(egui::TextEdit::singleline(name).desired_width(420.0));
+                    let edit = ui
+                        .add(egui::TextEdit::singleline(name).desired_width(420.0))
+                        .text_menu();
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     ui.horizontal(|ui| {
                         if (ui

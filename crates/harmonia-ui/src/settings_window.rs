@@ -14,6 +14,7 @@ use harmonia_theme::{Theme, ThemeKind, ThemeSet};
 use crate::browse::{self, Pick};
 use crate::shortcut_window::ShortcutWindow;
 use crate::task::Task;
+use crate::text_menu::TextMenuExt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Section {
@@ -476,7 +477,8 @@ impl SettingsWindow {
                         egui::TextEdit::singleline(value)
                             .hint_text(hint)
                             .desired_width(360.0),
-                    );
+                    )
+                    .text_menu();
                 });
             };
             let e = &mut self.git.edited;
@@ -512,7 +514,8 @@ impl SettingsWindow {
                 egui::TextEdit::singleline(&mut e.merge_tool)
                     .hint_text(tr().set_merge_tool_hint())
                     .desired_width(430.0),
-            );
+            )
+            .text_menu();
             let changed = self.git.loaded.as_ref() != Some(&self.git.edited);
             ui.horizontal(|ui| {
                 if ui

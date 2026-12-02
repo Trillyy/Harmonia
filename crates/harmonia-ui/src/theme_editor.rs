@@ -16,6 +16,7 @@ use harmonia_theme::{
     Density, Diagnostic, DiffColors, RefTokens, StatusTokens, Theme, ThemeKind, ThemeSet, UiTokens, parse_hex,
 };
 
+use crate::text_menu::TextMenuExt;
 use crate::theme_preview;
 
 /// Larghezza della colonna di anteprima.
@@ -246,7 +247,8 @@ impl ThemeEditor {
                         .code_editor()
                         .desired_rows(6)
                         .desired_width(f32::INFINITY),
-                );
+                )
+                .text_menu();
                 ui.horizontal(|ui| {
                     if ui.button(tr().te_import()).clicked() {
                         match ThemeDraft::import(set, &self.import_text) {
@@ -280,6 +282,7 @@ impl ThemeEditor {
                 let mut name = draft.name().to_owned();
                 if ui
                     .add(egui::TextEdit::singleline(&mut name).desired_width(220.0))
+                    .text_menu()
                     .changed()
                 {
                     draft.set_name(&name);
@@ -502,12 +505,14 @@ impl ThemeEditor {
                 self.buffers.remove(&buf_key);
             }
             let buf = self.buffers.entry(buf_key.clone()).or_insert_with(|| raw.clone());
-            let edit = ui.add_enabled(
-                editable,
-                egui::TextEdit::singleline(buf)
-                    .desired_width(150.0)
-                    .font(egui::TextStyle::Monospace),
-            );
+            let edit = ui
+                .add_enabled(
+                    editable,
+                    egui::TextEdit::singleline(buf)
+                        .desired_width(150.0)
+                        .font(egui::TextStyle::Monospace),
+                )
+                .text_menu();
             if edit.changed()
                 && valid_color_text(buf)
                 && let Some(d) = &mut self.draft
@@ -544,12 +549,14 @@ impl ThemeEditor {
         let editable = self.draft.is_some();
         let buf_key = ("graph".to_owned(), "lanes".to_owned());
         let buf = self.buffers.entry(buf_key.clone()).or_insert_with(|| raw.clone());
-        let edit = ui.add_enabled(
-            editable,
-            egui::TextEdit::singleline(buf)
-                .desired_width(f32::INFINITY)
-                .font(egui::TextStyle::Monospace),
-        );
+        let edit = ui
+            .add_enabled(
+                editable,
+                egui::TextEdit::singleline(buf)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            )
+            .text_menu();
         let items: Vec<String> = buf
             .split(',')
             .map(|s| s.trim().to_owned())

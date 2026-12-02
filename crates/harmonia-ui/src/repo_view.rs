@@ -20,6 +20,7 @@ use crate::detail_view::DetailView;
 use crate::history_view::{HistoryAction, HistoryView};
 use crate::repo_watch::{self, RepoWatch};
 use crate::task::Task;
+use crate::text_menu::TextMenuExt;
 use crate::working_copy_view::WorkingCopyView;
 
 #[derive(Debug)]
@@ -1087,7 +1088,8 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                     egui::TextEdit::singleline(name)
                         .hint_text("upstream")
                         .desired_width(440.0),
-                );
+                )
+                .text_menu();
                 let problem = name_problem(name, None);
                 if let Some(p) = problem {
                     ui.label(RichText::new(p).small());
@@ -1097,7 +1099,8 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                     egui::TextEdit::singleline(url)
                         .hint_text(tr().remote_url_hint())
                         .desired_width(440.0),
-                );
+                )
+                .text_menu();
                 ui.checkbox(fetch, tr().remote_fetch_after());
                 let ok = problem.is_none() && !name.trim().is_empty() && !url.trim().is_empty();
                 ui.horizontal(|ui| {
@@ -1112,7 +1115,8 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             }
             RemoteDialog::Rename { old, new } => {
                 ui.heading(tr().remote_rename_title(old));
-                ui.add(egui::TextEdit::singleline(new).desired_width(440.0));
+                ui.add(egui::TextEdit::singleline(new).desired_width(440.0))
+                    .text_menu();
                 let problem = name_problem(new, Some(old.as_str()));
                 if let Some(p) = problem {
                     ui.label(RichText::new(p).small());
@@ -1133,13 +1137,15 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             } => {
                 ui.heading(tr().remote_url_title(name));
                 ui.label(tr().remote_url());
-                ui.add(egui::TextEdit::singleline(url).desired_width(440.0));
+                ui.add(egui::TextEdit::singleline(url).desired_width(440.0))
+                    .text_menu();
                 ui.label(tr().remote_push_url());
                 ui.add(
                     egui::TextEdit::singleline(push_url)
                         .hint_text(tr().remote_push_url_hint())
                         .desired_width(440.0),
-                );
+                )
+                .text_menu();
                 let ok = !url.trim().is_empty();
                 ui.horizontal(|ui| {
                     if ui
@@ -1279,7 +1285,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     egui::TextEdit::singleline(name)
                         .hint_text("feature/JIRA-123")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.checkbox(checkout, tr().branch_switch());
                 let ok = valid_branch_name(name);
                 if !name.is_empty() && !ok {
@@ -1297,7 +1304,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             }
             BranchDialog::Rename { old, new } => {
                 ui.heading(tr().branch_rename_title(old));
-                ui.add(egui::TextEdit::singleline(new).desired_width(400.0));
+                ui.add(egui::TextEdit::singleline(new).desired_width(400.0))
+                    .text_menu();
                 let ok = valid_branch_name(new) && new.trim() != old.as_str();
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() {
@@ -1322,13 +1330,15 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     egui::TextEdit::singleline(name)
                         .hint_text("v1.4.0")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.add(
                     egui::TextEdit::multiline(message)
                         .hint_text(tr().tag_message())
                         .desired_rows(2)
                         .desired_width(400.0),
                 )
+                .text_menu()
                 .on_hover_text(tr().help_tag_annotated());
                 ui.checkbox(push, tr().tag_push());
                 let ok = valid_branch_name(name);
@@ -1849,7 +1859,8 @@ impl OpenRepo {
                 egui::TextEdit::singleline(&mut dialog.message)
                     .hint_text(tr().stash_description_hint())
                     .desired_width(440.0),
-            );
+            )
+            .text_menu();
             ui.checkbox(&mut dialog.include_untracked, tr().stash_include_untracked());
             ui.label(RichText::new(tr().stash_files()).small());
             egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {

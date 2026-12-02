@@ -10,6 +10,7 @@ use harmonia_workspace::{RepoEntry, WorkspaceId};
 
 use crate::bulk_dialog::BulkKind;
 use crate::shortcuts::Action;
+use crate::text_menu::TextMenuExt;
 
 /// Righe visibili senza scorrere.
 const VISIBLE_ROWS: usize = 12;
@@ -168,11 +169,13 @@ impl CommandPalette {
             )
             .show(ctx, |ui| {
                 ui.set_width(560.0);
-                let input = ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(tr().palette_hint())
-                        .desired_width(f32::INFINITY),
-                );
+                let input = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.query)
+                            .hint_text(tr().palette_hint())
+                            .desired_width(f32::INFINITY),
+                    )
+                    .text_menu();
                 if !self.focus_requested {
                     input.request_focus();
                     self.focus_requested = true;

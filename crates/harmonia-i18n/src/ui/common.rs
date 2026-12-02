@@ -35,6 +35,12 @@ counts! {
 }
 
 strings! {
+    // Menu contestuale dei campi di testo
+    text_cut => "Taglia", "Cut";
+    text_copy => "Copia", "Copy";
+    text_paste => "Incolla", "Paste";
+    text_select_all => "Seleziona tutto", "Select all";
+
     // Azioni (scorciatoie e palette)
     action_refresh => "Aggiorna", "Refresh";
     action_commit => "Commit (nella working copy)", "Commit (in the working copy)";

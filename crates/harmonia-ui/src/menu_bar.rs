@@ -13,6 +13,7 @@ use harmonia_workspace::{RepoEntry, manifest};
 use crate::browse::{self, Pick};
 use crate::command_palette::Command as C;
 use crate::shortcuts::Action;
+use crate::text_menu::TextMenuExt;
 use crate::workspace_panel::PanelRequest;
 use crate::{Center, HarmoniaApp};
 
@@ -408,7 +409,8 @@ impl HarmoniaApp {
                         egui::TextEdit::singleline(url)
                             .hint_text("git@github.com:acme/orders.git")
                             .desired_width(470.0),
-                    );
+                    )
+                    .text_menu();
                     ui.label(tr().clone_parent());
                     browse::path_row(ui, parent, tr().ws_destination_hint(), Pick::Folder, 480.0);
                     let target = manifest::dir_from_url(url.trim())

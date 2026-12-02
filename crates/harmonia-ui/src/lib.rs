@@ -24,6 +24,7 @@ mod settings_window;
 mod shortcut_window;
 mod shortcuts;
 mod task;
+mod text_menu;
 mod theme_editor;
 mod theme_preview;
 mod toast;
@@ -1275,6 +1276,7 @@ impl HarmoniaApp {
 
 impl eframe::App for HarmoniaApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        text_menu::deliver(ctx);
         self.sync_layout(ctx);
         let capturing = self
             .shortcut_window

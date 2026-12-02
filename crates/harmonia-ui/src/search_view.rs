@@ -20,6 +20,7 @@ use harmonia_workspace::search::{self, Hit, Query, RepoIndex};
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
 use crate::task::Task;
+use crate::text_menu::TextMenuExt;
 
 const MAX_HITS: usize = 1000;
 const MAX_BODY_HITS_PER_REPO: usize = 200;
@@ -328,11 +329,13 @@ impl SearchView {
         self.ensure_index(&ctx);
         let muted = theme.ui.text_muted;
         ui.horizontal(|ui| {
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(tr().search_hint())
-                    .desired_width(360.0),
-            );
+            let edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text(tr().search_hint())
+                        .desired_width(360.0),
+                )
+                .text_menu();
             if edit.changed() {
                 self.edited = Some(Instant::now());
                 self.body = None;

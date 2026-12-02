@@ -20,6 +20,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::JobRunner;
 
 use crate::task::Task;
+use crate::text_menu::TextMenuExt;
 
 /// File mostrato nel diff: quale lato (in stage / non in stage).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -617,7 +618,8 @@ impl WorkingCopyView {
             egui::TextEdit::singleline(&mut self.subject)
                 .hint_text(tr().wc_subject_hint())
                 .desired_width(f32::INFINITY),
-        );
+        )
+        .text_menu();
         let len = self.subject.chars().count();
         if len > crate::prefs::get().subject_limit {
             ui.label(
@@ -631,7 +633,8 @@ impl WorkingCopyView {
                 .hint_text(tr().wc_body_hint())
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
-        );
+        )
+        .text_menu();
         ui.horizontal(|ui| {
             if ui
                 .checkbox(&mut self.amend, "Amend")

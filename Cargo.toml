@@ -26,6 +26,8 @@ gix = { version = "0.91", default-features = false, features = ["max-performance
 directories = "6"
 eframe = { version = "0.37", default-features = false, features = [
     "accesskit",
+    "clipboard",
+    "links",
     "default_fonts",
     "wayland",
     "x11",

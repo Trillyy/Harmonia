@@ -20,6 +20,7 @@ use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry, Workspa
 
 use crate::repo_watch::RepoWatch;
 use crate::task::Task;
+use crate::text_menu::TextMenuExt;
 
 /// Repo letti insieme per la dashboard. Misurato in M6 (60 repo × 3.000 file, Windows, 16 core): 4 → 0,90 s,
 /// 8 → 1,08 s, 16 → 1,27 s. Lo status di ogni repo è dominato dalle chiamate al filesystem, che oltre poche letture
@@ -481,7 +482,8 @@ impl DashboardView {
                 egui::TextEdit::singleline(&mut self.filter.text)
                     .hint_text(tr().dash_filter_hint())
                     .desired_width(220.0),
-            );
+            )
+            .text_menu();
             ui.checkbox(&mut self.filter.dirty, tr().dash_filter_dirty());
             ui.checkbox(&mut self.filter.behind, tr().dash_filter_behind());
             ui.checkbox(&mut self.filter.ahead, tr().dash_filter_ahead());

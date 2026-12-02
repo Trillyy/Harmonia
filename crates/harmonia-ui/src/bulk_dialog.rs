@@ -6,6 +6,7 @@ use harmonia_i18n::tr;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::text_menu::TextMenuExt;
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
 use harmonia_core::repo::{Head, PullMode};
@@ -314,7 +315,8 @@ impl BulkDialog {
                     egui::TextEdit::singleline(&mut self.name)
                         .hint_text("feature/JIRA-123")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.checkbox(&mut self.checkout, tr().bulk_checkout_new());
                 ui.label(RichText::new(tr().bulk_branch_from_current()).small());
             }
@@ -323,7 +325,8 @@ impl BulkDialog {
                     egui::TextEdit::singleline(&mut self.name)
                         .hint_text("feature/JIRA-123")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.label(tr().bulk_missing_branch());
                 ui.radio_value(&mut self.missing, MissingBranch::Skip, tr().bulk_missing_skip());
                 ui.radio_value(
@@ -338,7 +341,8 @@ impl BulkDialog {
                     egui::TextEdit::singleline(&mut self.name)
                         .hint_text("feature/JIRA-123")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.label(RichText::new(tr().bulk_delete_note()).small());
                 ui.checkbox(&mut self.force, tr().bulk_force_delete())
                     .on_hover_text(tr().help_force_delete());
@@ -369,7 +373,8 @@ impl BulkDialog {
                         .hint_text(tr().bulk_commit_message_hint())
                         .desired_rows(3)
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.checkbox(&mut self.signoff, "Sign-off")
                     .on_hover_text(tr().help_signoff());
                 ui.label(RichText::new(tr().bulk_commit_note()).small());
@@ -379,13 +384,15 @@ impl BulkDialog {
                     egui::TextEdit::singleline(&mut self.name)
                         .hint_text("v1.4.0")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
                         .hint_text(tr().bulk_tag_message_hint())
                         .desired_rows(2)
                         .desired_width(400.0),
                 )
+                .text_menu()
                 .on_hover_text(tr().help_tag_annotated());
                 ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
@@ -394,7 +401,8 @@ impl BulkDialog {
                     egui::TextEdit::singleline(&mut self.name)
                         .hint_text("v1.4.0")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.label(RichText::new(tr().bulk_delete_tag_note()).small());
                 ui.checkbox(&mut self.delete_remote, tr().bulk_delete_tag_remote());
                 if self.delete_remote {
@@ -409,13 +417,15 @@ impl BulkDialog {
                     egui::TextEdit::singleline(&mut self.name)
                         .hint_text("upstream")
                         .desired_width(400.0),
-                );
+                )
+                .text_menu();
                 ui.add(
                     egui::TextEdit::singleline(&mut self.url_template)
                         .hint_text("git@github.com:mio-fork/{repo}.git")
                         .desired_width(400.0)
                         .font(egui::TextStyle::Monospace),
-                );
+                )
+                .text_menu();
                 ui.label(RichText::new(tr().bulk_remote_template_note()).small());
                 ui.checkbox(&mut self.fetch_after, tr().remote_fetch_after());
             }
@@ -425,7 +435,8 @@ impl BulkDialog {
                         .hint_text(tr().bulk_command_hint())
                         .desired_width(400.0)
                         .font(egui::TextStyle::Monospace),
-                );
+                )
+                .text_menu();
                 if !self.recent_commands.is_empty() {
                     egui::ComboBox::from_id_salt("recent-commands")
                         .selected_text(tr().bulk_recent())
