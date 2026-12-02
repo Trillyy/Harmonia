@@ -437,7 +437,7 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
             .max_scroll_height(height)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::initial(150.0).clip(true))
-            .column(Column::initial(130.0))
+            .column(Column::initial(150.0))
             .column(Column::initial(140.0).clip(true))
             .column(Column::remainder().clip(true))
             .column(Column::exact(80.0))
@@ -449,8 +449,7 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
                     });
                     table_row.col(|ui| {
                         ui.label(
-                            RichText::new(crate::history_view::format_date(r.commit.time))
-                                .color(theme.ui.text_muted),
+                            RichText::new(tr().format_date_time(r.commit.time)).color(theme.ui.text_muted),
                         );
                     });
                     table_row.col(|ui| {

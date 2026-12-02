@@ -1,0 +1,127 @@
+//! Date e numeri nel formato della lingua corrente.
+//!
+//! - italiano: `2 dic 2026 14:30`, numeri `1.234.567`
+//! - inglese: `Dec 2, 2026 2:30 PM`, numeri `1,234,567`
+//!
+//! I secondi sono Unix (UTC): chi vuole un fuso li sposta prima di chiamare.
+
+use crate::{Lang, Tr};
+
+const MONTHS_IT: [&str; 12] = [
+    "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
+];
+const MONTHS_EN: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Componenti di data e ora (UTC) di un istante Unix.
+struct Civil {
+    year: i64,
+    /// 1-12
+    month: usize,
+    day: i64,
+    hour: i64,
+    minute: i64,
+}
+
+impl Civil {
+    fn from_unix(secs: i64) -> Self {
+        let days = secs.div_euclid(86_400);
+        let rem = secs.rem_euclid(86_400);
+        // Algoritmo civil_from_days (Howard Hinnant).
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        Self {
+            year,
+            month: usize::try_from(month).unwrap_or(1),
+            day,
+            hour: rem / 3600,
+            minute: rem % 3600 / 60,
+        }
+    }
+}
+
+impl Tr {
+    /// Solo la data: `2 dic 2026` / `Dec 2, 2026`.
+    pub fn format_date(self, secs: i64) -> String {
+        let c = Civil::from_unix(secs);
+        let m = c.month - 1;
+        match self.lang() {
+            Lang::It => format!("{} {} {}", c.day, MONTHS_IT[m], c.year),
+            Lang::En => format!("{} {}, {}", MONTHS_EN[m], c.day, c.year),
+        }
+    }
+
+    /// Data e ora: `2 dic 2026 14:30` / `Dec 2, 2026 2:30 PM`.
+    pub fn format_date_time(self, secs: i64) -> String {
+        let c = Civil::from_unix(secs);
+        let date = self.format_date(secs);
+        match self.lang() {
+            Lang::It => format!("{date} {:02}:{:02}", c.hour, c.minute),
+            Lang::En => {
+                let suffix = if c.hour < 12 { "AM" } else { "PM" };
+                let h12 = match c.hour % 12 {
+                    0 => 12,
+                    h => h,
+                };
+                format!("{date} {h12}:{:02} {suffix}", c.minute)
+            }
+        }
+    }
+
+    /// Intero con il separatore delle migliaia: `355.825` / `355,825`.
+    pub fn format_thousands(self, n: usize) -> String {
+        let sep = self.pick('.', ',');
+        let s = n.to_string();
+        let mut out = String::with_capacity(s.len() + s.len() / 3);
+        for (i, ch) in s.chars().enumerate() {
+            if i > 0 && (s.len() - i).is_multiple_of(3) {
+                out.push(sep);
+            }
+            out.push(ch);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Lang, Tr};
+
+    const IT: Tr = Tr(Lang::It);
+    const EN: Tr = Tr(Lang::En);
+
+    #[test]
+    fn dates_in_italian() {
+        assert_eq!(IT.format_date_time(0), "1 gen 1970 00:00");
+        assert_eq!(IT.format_date_time(951_782_400), "29 feb 2000 00:00"); // anno bisestile secolare
+        assert_eq!(IT.format_date_time(1_709_164_799), "28 feb 2024 23:59");
+        assert_eq!(IT.format_date_time(1_798_761_599), "31 dic 2026 23:59");
+        assert_eq!(IT.format_date_time(-1), "31 dic 1969 23:59"); // commit con data prima del 1970
+        assert_eq!(IT.format_date(1_798_761_599), "31 dic 2026");
+    }
+
+    #[test]
+    fn dates_in_english() {
+        assert_eq!(EN.format_date_time(0), "Jan 1, 1970 12:00 AM");
+        assert_eq!(EN.format_date_time(43_200), "Jan 1, 1970 12:00 PM");
+        assert_eq!(EN.format_date_time(1_709_164_799), "Feb 28, 2024 11:59 PM");
+        assert_eq!(EN.format_date_time(1_798_761_599), "Dec 31, 2026 11:59 PM");
+        assert_eq!(EN.format_date(1_798_761_599), "Dec 31, 2026");
+    }
+
+    #[test]
+    fn thousands_separator() {
+        assert_eq!(IT.format_thousands(0), "0");
+        assert_eq!(IT.format_thousands(999), "999");
+        assert_eq!(IT.format_thousands(355_825), "355.825");
+        assert_eq!(EN.format_thousands(1_000_000), "1,000,000");
+    }
+}

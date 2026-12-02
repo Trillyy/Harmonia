@@ -201,7 +201,7 @@ impl FileView {
                                 c.summary,
                                 c.id.short(8),
                                 c.author,
-                                crate::history_view::format_date(c.time)
+                                tr().format_date_time(c.time)
                             );
                             let mut tip = c.summary.clone();
                             if fc.path != self.path {
@@ -257,7 +257,7 @@ impl FileView {
         let font = FontId::monospace(theme.typography.size);
         let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();
         let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
-        let meta_w = char_w * 40.0;
+        let meta_w = char_w * 42.0;
         let num_w = char_w * 6.0;
         // Gruppi di righe consecutive dello stesso commit, a fondi alterni.
         let mut group = Vec::with_capacity(lines.len());
@@ -290,10 +290,7 @@ impl FileView {
                         let cy = rect.center().y;
                         if first_of_group {
                             let author: String = l.author.chars().take(16).collect();
-                            let date: String = crate::history_view::format_date(l.time)
-                                .chars()
-                                .take(10)
-                                .collect();
+                            let date = tr().format_date(l.time);
                             let meta = format!("{}  {author:<16}  {date}", l.commit.short(8));
                             painter.text(
                                 egui::pos2(rect.left() + 4.0, cy),
@@ -320,7 +317,7 @@ impl FileView {
                                 "{}\n{} · {}\n{}",
                                 l.summary,
                                 l.author,
-                                crate::history_view::format_date(l.time),
+                                tr().format_date_time(l.time),
                                 l.commit
                             ));
                         }

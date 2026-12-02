@@ -287,7 +287,7 @@ impl DetailView {
 }
 
 fn format_signature(s: &Signature) -> String {
-    let local = crate::history_view::format_date(s.time + i64::from(s.offset_seconds));
+    let local = tr().format_date_time(s.time + i64::from(s.offset_seconds));
     let (sign, off) = if s.offset_seconds < 0 {
         ('-', -s.offset_seconds)
     } else {

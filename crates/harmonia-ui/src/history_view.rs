@@ -99,7 +99,7 @@ impl HistoryView {
     /// Riepilogo per la status bar.
     pub fn status(&self) -> String {
         let h = self.read();
-        let n = thousands(h.len());
+        let n = tr().format_thousands(h.len());
         let metrics = crate::prefs::get().show_metrics;
         let first = h
             .first_page
@@ -412,7 +412,7 @@ impl HistoryView {
                     for &(column, x, w) in &placed {
                         let (text, font) = match column {
                             Column::Author => (h.author(row).to_owned(), &font),
-                            Column::Date => (format_date(row.time), &font),
+                            Column::Date => (tr().format_date_time(row.time), &font),
                             Column::Sha => (row.id.short(8), &mono),
                         };
                         painter
@@ -458,7 +458,7 @@ impl Column {
     fn default_width(self) -> f32 {
         match self {
             Self::Author => 160.0,
-            Self::Date => 130.0,
+            Self::Date => 150.0,
             Self::Sha => 80.0,
         }
     }
@@ -592,35 +592,6 @@ fn ref_badge(
     rect.width()
 }
 
-fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-/// `AAAA-MM-GG hh:mm` (UTC). Il fuso locale arriverà con la formattazione definitiva delle date.
-pub(crate) fn format_date(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    // Algoritmo civil_from_days (Howard Hinnant).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
-}
-
 /// Ordine dei commit: `HARMONIA_COMMIT_ORDER=auto|date|git-date|topo` (default `auto`).
 fn commit_order() -> CommitOrder {
     std::env::var("HARMONIA_COMMIT_ORDER")
@@ -635,27 +606,5 @@ fn order_label(order: CommitOrder) -> &'static str {
         CommitOrder::Auto => tr().order_auto(),
         CommitOrder::Date => tr().order_date(),
         CommitOrder::GitDate | CommitOrder::Topo => order.label(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{format_date, thousands};
-
-    #[test]
-    fn dates_are_formatted_in_utc() {
-        assert_eq!(format_date(0), "1970-01-01 00:00");
-        assert_eq!(format_date(951_782_400), "2000-02-29 00:00"); // anno bisestile secolare
-        assert_eq!(format_date(1_709_164_799), "2024-02-28 23:59");
-        assert_eq!(format_date(1_798_761_599), "2026-12-31 23:59");
-        assert_eq!(format_date(-1), "1969-12-31 23:59"); // commit con data prima del 1970
-    }
-
-    #[test]
-    fn thousands_separator() {
-        assert_eq!(thousands(0), "0");
-        assert_eq!(thousands(999), "999");
-        assert_eq!(thousands(355_825), "355.825");
-        assert_eq!(thousands(1_000_000), "1.000.000");
     }
 }

@@ -10,6 +10,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
+mod date;
 mod git;
 mod ui;
 mod workspace;

@@ -860,14 +860,14 @@ fn status_cell(ui: &mut egui::Ui, theme: &Theme, row: &Row) {
 /// Tempo trascorso in forma breve ("3 min fa", "2 g fa"); oltre un mese la data.
 fn ago(seconds: i64, unix: i64) -> String {
     if crate::prefs::get().absolute_dates {
-        return crate::history_view::format_date(unix);
+        return tr().format_date_time(unix);
     }
     match seconds {
         s if s < 60 => tr().ago_now().into(),
         s if s < 3600 => tr().ago_minutes(s / 60),
         s if s < 86_400 => tr().ago_hours(s / 3600),
         s if s < 30 * 86_400 => tr().ago_days(s / 86_400),
-        _ => crate::history_view::format_date(unix).chars().take(10).collect(),
+        _ => tr().format_date(unix),
     }
 }
 
