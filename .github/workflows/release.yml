@@ -87,6 +87,24 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Storia completa e tag: servono per trovare il tag precedente.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Note di rilascio (commit dal tag precedente)
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          range=${prev:+$prev..}$GITHUB_REF_NAME
+          {
+            echo "## Modifiche"
+            echo
+            git log --no-merges --format="- %s ([\`%h\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/%H))" "$range"
+            if [ -n "$prev" ]; then
+              echo
+              echo "**Tutte le modifiche**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_REF_NAME"
+            fi
+          } > release-notes.md
+          cat release-notes.md
       - uses: actions/download-artifact@v5
         with:
           path: dist
@@ -94,4 +112,5 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
+          body_path: release-notes.md
           files: dist/*
