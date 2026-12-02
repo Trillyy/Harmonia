@@ -422,10 +422,13 @@ impl WorkspacePanel {
         if !list.singles.is_empty() {
             ui.add_space(8.0);
             ui.label(
-                RichText::new(crate::icons::label(crate::icons::Icon::Branch, tr().single_section()))
-                    .color(muted)
-                    .small()
-                    .strong(),
+                RichText::new(crate::icons::label(
+                    crate::icons::Icon::Branch,
+                    tr().single_section(),
+                ))
+                .color(muted)
+                .small()
+                .strong(),
             );
         }
         let mut edit: Option<SingleEdit> = None;
@@ -675,14 +678,23 @@ impl WorkspacePanel {
                 Dialog::AddSingle { path, error } => {
                     ui.heading(tr().single_add_title());
                     ui.label(RichText::new(tr().single_add_note()).small());
-                    path_field(ui, tr().single_path(), path, tr().single_path_hint(), Pick::Folder);
+                    path_field(
+                        ui,
+                        tr().single_path(),
+                        path,
+                        tr().single_path_hint(),
+                        Pick::Folder,
+                    );
                     if let Some(e) = error {
                         ui.colored_label(error_color, e.as_str());
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(!path.trim().is_empty(), egui::Button::new(tr().single_add_button()))
+                            .add_enabled(
+                                !path.trim().is_empty(),
+                                egui::Button::new(tr().single_add_button()),
+                            )
                             .clicked()
                         {
                             let p = PathBuf::from(path.trim());

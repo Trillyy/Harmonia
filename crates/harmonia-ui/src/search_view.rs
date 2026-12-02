@@ -486,7 +486,10 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
                     let r = row_rect(i);
                     let cy = r.center().y;
                     painter
-                        .with_clip_rect(Rect::from_x_y_ranges(rect.left() + 8.0..=message_end, r.y_range()))
+                        .with_clip_rect(Rect::from_x_y_ranges(
+                            rect.left() + 8.0..=message_end,
+                            r.y_range(),
+                        ))
                         .text(
                             pos2(rect.left() + 8.0, cy),
                             Align2::LEFT_CENTER,

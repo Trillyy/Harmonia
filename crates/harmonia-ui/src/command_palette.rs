@@ -26,7 +26,10 @@ pub enum Command {
     RecentRepo(std::path::PathBuf),
     /// Repo singolo della barra laterale.
     SingleRepo(std::path::PathBuf),
-    Theme { id: String, kind: ThemeKind },
+    Theme {
+        id: String,
+        kind: ThemeKind,
+    },
     ShortcutWindow,
     ThemeEditor,
     ThemesFolder,
