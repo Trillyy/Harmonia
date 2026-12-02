@@ -15,6 +15,9 @@ strings! {
     hist_new_branch => "Nuovo branch da qui…", "New branch from here…";
     hist_copy_sha => "Copia SHA", "Copy SHA";
     hist_new_tag => "Nuovo tag qui…", "New tag here…";
+    hist_col_message => "Messaggio", "Message";
+    hist_col_resize => "Trascina per ridimensionare, doppio clic per la larghezza iniziale", "Drag to resize, double-click for the default width";
+    hist_col_columns => "Colonne", "Columns";
 
     // Dettaglio del commit
     detail_loading => "Caricamento del commit…", "Loading the commit…";

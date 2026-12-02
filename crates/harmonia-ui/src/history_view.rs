@@ -154,8 +154,10 @@ impl HistoryView {
             self.reveal = None; // non raggiungibile dai ref: niente da mostrare
         }
 
+        let columns = Column::visible(ui.ctx());
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            header(ui, theme, &columns);
             {
                 let mut area = egui::ScrollArea::vertical();
                 if let Some(offset) = scroll_to {
@@ -384,18 +386,16 @@ impl HistoryView {
                     }
                 }
 
-                // Colonne di testo: ref + messaggio | autore | data | sha.
-                let (author_w, date_w, sha_w) = (160.0, 130.0, 80.0);
-                let right = rect.right() - 8.0;
-                let sha_x = right - sha_w;
-                let date_x = sha_x - date_w;
-                let author_x = date_x - author_w;
+                // Colonne di testo: ref + messaggio, poi le colonne a destra (larghezze dall'intestazione).
+                let placed = place(&columns, rect.right() - 8.0);
+                let message_end = placed.first().map_or(rect.right() - 8.0, |(_, x, _)| x - 12.0);
+                let muted = theme.ui.text_muted;
                 for i in range.clone() {
                     let row = &h.rows[i];
                     let r = row_rect(i);
                     let cy = r.center().y;
                     let mut cursor = rect.left() + graph_w + 4.0;
-                    let summary_clip = Rect::from_x_y_ranges(cursor..=author_x - 12.0, r.y_range());
+                    let summary_clip = Rect::from_x_y_ranges(cursor..=message_end, r.y_range());
                     let sp = painter.with_clip_rect(summary_clip);
                     if let Some(labels) = h.refs.get(&row.id) {
                         for label in labels {
@@ -409,34 +409,154 @@ impl HistoryView {
                         font.clone(),
                         theme.ui.text,
                     );
-                    let muted = theme.ui.text_muted;
-                    painter
-                        .with_clip_rect(Rect::from_x_y_ranges(author_x..=date_x - 8.0, r.y_range()))
-                        .text(
-                            pos2(author_x, cy),
-                            Align2::LEFT_CENTER,
-                            h.author(row),
-                            font.clone(),
-                            muted,
-                        );
-                    painter.text(
-                        pos2(date_x, cy),
-                        Align2::LEFT_CENTER,
-                        format_date(row.time),
-                        font.clone(),
-                        muted,
-                    );
-                    painter.text(
-                        pos2(sha_x, cy),
-                        Align2::LEFT_CENTER,
-                        row.id.short(8),
-                        mono.clone(),
-                        muted,
-                    );
+                    for &(column, x, w) in &placed {
+                        let (text, font) = match column {
+                            Column::Author => (h.author(row).to_owned(), &font),
+                            Column::Date => (format_date(row.time), &font),
+                            Column::Sha => (row.id.short(8), &mono),
+                        };
+                        painter
+                            .with_clip_rect(Rect::from_x_y_ranges(x..=x + w - 8.0, r.y_range()))
+                            .text(pos2(x, cy), Align2::LEFT_CENTER, text, font.clone(), muted);
+                    }
                 }
             });
         });
     }
+}
+
+/// Colonne a destra del messaggio, nell'ordine in cui compaiono. Larghezza e visibilità stanno nel layout del
+/// workspace ([`crate::layout`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    Author,
+    Date,
+    Sha,
+}
+
+impl Column {
+    const ALL: [Self; 3] = [Self::Author, Self::Date, Self::Sha];
+    const MIN_WIDTH: f32 = 48.0;
+    const MAX_WIDTH: f32 = 600.0;
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Author => "hist_author",
+            Self::Date => "hist_date",
+            Self::Sha => "hist_sha",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Author => tr().detail_author(),
+            Self::Date => tr().detail_date(),
+            Self::Sha => "SHA",
+        }
+    }
+
+    fn default_width(self) -> f32 {
+        match self {
+            Self::Author => 160.0,
+            Self::Date => 130.0,
+            Self::Sha => 80.0,
+        }
+    }
+
+    /// Colonne visibili con la loro larghezza.
+    fn visible(ctx: &egui::Context) -> Vec<(Self, f32)> {
+        Self::ALL
+            .into_iter()
+            .filter(|c| !crate::layout::hidden(ctx, c.key()))
+            .map(|c| {
+                let w = crate::layout::size(ctx, c.key()).unwrap_or_else(|| c.default_width());
+                (c, w.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH))
+            })
+            .collect()
+    }
+}
+
+/// Posiziona le colonne allineate a destra fino a `right`: (colonna, x di inizio, larghezza), da sinistra.
+fn place(columns: &[(Column, f32)], right: f32) -> Vec<(Column, f32, f32)> {
+    let mut x = right;
+    let mut out: Vec<_> = columns
+        .iter()
+        .rev()
+        .map(|&(c, w)| {
+            x -= w;
+            (c, x, w)
+        })
+        .collect();
+    out.reverse();
+    out
+}
+
+/// Intestazione delle colonne, fissa sopra la lista. I separatori si trascinano per cambiare la larghezza della
+/// colonna alla loro destra (doppio clic: larghezza iniziale); col tasto destro si scelgono le colonne visibili.
+fn header(ui: &mut egui::Ui, theme: &Theme, columns: &[(Column, f32)]) {
+    let ctx = ui.ctx().clone();
+    let height = (theme.typography.size * 1.9).round();
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let painter = ui.painter_at(rect);
+    let (muted, cy) = (theme.ui.text_muted, rect.center().y);
+    let font = FontId::proportional((theme.typography.size * 0.9).round());
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, theme.ui.border),
+    );
+    painter.text(
+        pos2(rect.left() + 8.0, cy),
+        Align2::LEFT_CENTER,
+        tr().hist_col_message(),
+        font.clone(),
+        muted,
+    );
+    for (column, x, w) in place(columns, rect.right() - 8.0) {
+        painter
+            .with_clip_rect(Rect::from_x_y_ranges(x..=x + w - 8.0, rect.y_range()))
+            .text(
+                pos2(x, cy),
+                Align2::LEFT_CENTER,
+                column.title(),
+                font.clone(),
+                muted,
+            );
+
+        let edge = x - 6.0;
+        let handle = Rect::from_center_size(pos2(edge, cy), vec2(9.0, rect.height()));
+        let drag = ui
+            .interact(
+                handle,
+                ui.scope_id().with(("hist_col", column.key())),
+                Sense::click_and_drag(),
+            )
+            .on_hover_text(tr().hist_col_resize());
+        let active = drag.hovered() || drag.dragged();
+        let line = if active { theme.ui.accent } else { theme.ui.border };
+        painter.vline(edge, rect.y_range().shrink(6.0), Stroke::new(1.0, line));
+        if active {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if drag.double_clicked() {
+            crate::layout::remember(&ctx, column.key(), column.default_width());
+        } else if drag.dragged()
+            && let Some(pointer) = drag.interact_pointer_pos()
+        {
+            // Dal puntatore e non dal delta: il layout arrotonda e ignorerebbe i movimenti piccoli.
+            let width = (x + w - pointer.x - 6.0).clamp(Column::MIN_WIDTH, Column::MAX_WIDTH);
+            crate::layout::remember(&ctx, column.key(), width);
+        }
+    }
+    response.context_menu(|ui| {
+        ui.label(RichText::new(tr().hist_col_columns()).small().color(muted));
+        for column in Column::ALL {
+            let mut shown = !crate::layout::hidden(&ctx, column.key());
+            if ui.checkbox(&mut shown, column.title()).changed() {
+                crate::layout::set_hidden(&ctx, column.key(), !shown);
+            }
+        }
+    });
 }
 
 /// Disegna l'etichetta di un ref e restituisce la sua larghezza.
