@@ -29,6 +29,8 @@ pub enum PanelAction {
     Clone(WorkspaceId, Vec<RepoEntry>),
     /// Tema del workspace (`None` = tema globale).
     SetTheme(WorkspaceId, Option<String>),
+    /// Aprire un repo singolo della barra laterale.
+    OpenSingle(PathBuf),
 }
 
 #[derive(Debug)]
@@ -58,6 +60,22 @@ enum Dialog {
     Delete {
         ws: WorkspaceId,
     },
+    AddSingle {
+        path: String,
+        error: Option<String>,
+    },
+}
+
+/// Modifica a un repo singolo chiesta dal suo menu: applicata dopo il ciclo, che tiene in prestito la lista.
+enum SingleEdit {
+    MoveTo(PathBuf, WorkspaceId),
+    Convert(PathBuf),
+    Remove(PathBuf),
+}
+
+/// Repository git (working tree o bare)?
+fn is_repo(path: &std::path::Path) -> bool {
+    path.join(".git").exists() || (path.join("HEAD").is_file() && path.join("objects").is_dir())
 }
 
 /// Dove mettere i repo trovati.
@@ -109,6 +127,7 @@ pub enum PanelRequest {
     Import(WorkspaceId),
     Rename(WorkspaceId),
     Delete(WorkspaceId),
+    AddSingle,
 }
 
 fn run_import(
@@ -184,6 +203,10 @@ impl WorkspacePanel {
                 Dialog::Rename { ws, name }
             }
             PanelRequest::Delete(ws) => Dialog::Delete { ws },
+            PanelRequest::AddSingle => Dialog::AddSingle {
+                path: String::new(),
+                error: None,
+            },
         });
     }
 
@@ -245,20 +268,42 @@ impl WorkspacePanel {
                     .strong(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button(match crate::icons::Icon::Add.text() {
-                        "" => "+",
-                        i => i,
-                    })
-                    .on_hover_text(tr().ws_new())
-                    .clicked()
-                {
-                    self.dialog = Some(Dialog::New {
-                        name: String::new(),
-                        folder: String::new(),
-                        manifest: String::new(),
-                    });
-                }
+                let add = match crate::icons::Icon::Add.text() {
+                    "" => "+",
+                    i => i,
+                };
+                ui.menu_button(add, |ui| {
+                    if ui.button(format!("{}…", tr().ws_new())).clicked() {
+                        self.dialog = Some(Dialog::New {
+                            name: String::new(),
+                            folder: String::new(),
+                            manifest: String::new(),
+                        });
+                        ui.close();
+                    }
+                    if ui.button(tr().single_add()).clicked() {
+                        self.dialog = Some(Dialog::AddSingle {
+                            path: String::new(),
+                            error: None,
+                        });
+                        ui.close();
+                    }
+                    // Il repo aperto, se non è già nella barra laterale.
+                    if let Some(path) = active_repo
+                        && list.single(path).is_none()
+                        && !list.workspaces.iter().any(|w| w.contains(path))
+                    {
+                        let name = RepoEntry::new(path.to_path_buf()).name();
+                        if ui.button(tr().single_add_open(&name)).clicked() {
+                            list.add_single(path.to_path_buf());
+                            actions.push(PanelAction::Changed);
+                            actions.push(PanelAction::OpenSingle(path.to_path_buf()));
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(tr().ws_add_hint());
             });
         });
         if self.job.is_some() {
@@ -374,6 +419,74 @@ impl WorkspacePanel {
             actions.push(PanelAction::Changed);
         }
 
+        if !list.singles.is_empty() {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(crate::icons::label(crate::icons::Icon::Branch, tr().single_section()))
+                    .color(muted)
+                    .small()
+                    .strong(),
+            );
+        }
+        let mut edit: Option<SingleEdit> = None;
+        for single in &list.singles {
+            // Evidenziato solo fuori da un workspace: lo stesso repo può stare anche in un workspace.
+            let is_open = active_ws.is_none() && active_repo.is_some_and(|p| same_path(p, &single.path));
+            let response = ui
+                .selectable_label(is_open, single.name())
+                .on_hover_text(single.path.display().to_string());
+            if response.clicked() {
+                actions.push(PanelAction::OpenSingle(single.path.clone()));
+            }
+            response.context_menu(|ui| {
+                ui.add_enabled_ui(!list.workspaces.is_empty(), |ui| {
+                    ui.menu_button(tr().single_move_to(), |ui| {
+                        for ws in &list.workspaces {
+                            if ui.button(&ws.name).clicked() {
+                                edit = Some(SingleEdit::MoveTo(single.path.clone(), ws.id.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                if ui.button(tr().single_convert()).clicked() {
+                    edit = Some(SingleEdit::Convert(single.path.clone()));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(tr().single_remove()).clicked() {
+                    edit = Some(SingleEdit::Remove(single.path.clone()));
+                    ui.close();
+                }
+            });
+        }
+        match edit {
+            Some(SingleEdit::MoveTo(path, id)) => {
+                if let Some(ws) = list.get_mut(&id) {
+                    ws.add_repos([RepoEntry::new(path.clone())]);
+                    list.remove_single(&path);
+                    actions.push(PanelAction::Changed);
+                    actions.push(PanelAction::OpenRepo(id, RepoEntry::new(path)));
+                }
+            }
+            Some(SingleEdit::Convert(path)) => {
+                if let Some(single) = list.single(&path).cloned() {
+                    let mut ws = Workspace::new(single.name());
+                    ws.add_repos([single.entry()]);
+                    let id = ws.id.clone();
+                    list.workspaces.push(ws);
+                    list.remove_single(&path);
+                    actions.push(PanelAction::Changed);
+                    actions.push(PanelAction::Select(id));
+                }
+            }
+            Some(SingleEdit::Remove(path)) if list.remove_single(&path) => {
+                self.message = Some((tr().single_removed(path.display()), false));
+                actions.push(PanelAction::Changed);
+            }
+            _ => {}
+        }
+
         actions.extend(self.dialogs(ui.ctx(), list));
         actions
     }
@@ -399,6 +512,7 @@ impl WorkspacePanel {
             crate::browse::path_row(ui, value, hint, pick, 430.0);
         };
         let depth = self.scan_depth;
+        let error_color = harmonia_theme::current(ctx).ui.error;
         let modal = egui::Modal::new(egui::Id::unique("workspace-dialog")).show(ctx, |ui| {
             ui.set_width(440.0);
             match dialog {
@@ -552,6 +666,35 @@ impl WorkspacePanel {
                             w.name = name.trim().to_owned();
                             actions.push(PanelAction::Changed);
                             close = true;
+                        }
+                        if ui.button(tr().cancel()).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                Dialog::AddSingle { path, error } => {
+                    ui.heading(tr().single_add_title());
+                    ui.label(RichText::new(tr().single_add_note()).small());
+                    path_field(ui, tr().single_path(), path, tr().single_path_hint(), Pick::Folder);
+                    if let Some(e) = error {
+                        ui.colored_label(error_color, e.as_str());
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(!path.trim().is_empty(), egui::Button::new(tr().single_add_button()))
+                            .clicked()
+                        {
+                            let p = PathBuf::from(path.trim());
+                            let p = std::path::absolute(&p).unwrap_or(p);
+                            if is_repo(&p) {
+                                list.add_single(p.clone());
+                                actions.push(PanelAction::Changed);
+                                actions.push(PanelAction::OpenSingle(p));
+                                close = true;
+                            } else {
+                                *error = Some(tr().single_not_a_repo(p.display()));
+                            }
                         }
                         if ui.button(tr().cancel()).clicked() {
                             close = true;

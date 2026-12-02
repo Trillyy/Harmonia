@@ -157,9 +157,12 @@ fn workspace_list_roundtrip_and_corrupt_file_backup() {
     entry.alias = Some("ordini".into());
     entry.tags = vec!["core".into()];
     ws.add_repos([entry]);
-    let list = WorkspaceList {
+    let mut list = WorkspaceList {
         workspaces: vec![ws.clone()],
+        singles: Vec::new(),
     };
+    assert!(list.add_single(dir.path().join("dotfiles")));
+    assert!(!list.add_single(dir.path().join("dotfiles")), "niente doppioni");
     list.save(&path).unwrap();
     assert_eq!(WorkspaceList::load_or_default(&path), list);
     assert_eq!(list.get(&ws.id).unwrap().repos[0].name(), "ordini");

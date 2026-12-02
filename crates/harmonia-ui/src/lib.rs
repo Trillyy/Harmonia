@@ -300,6 +300,38 @@ impl HarmoniaApp {
             ctx,
         ));
         self.center = Center::Repo;
+        // Un repo singolo della barra laterale, fuori dal workspace attivo, si apre fuori da ogni workspace.
+        let in_ws = self
+            .active_ws
+            .as_ref()
+            .and_then(|id| self.workspaces.get(id))
+            .is_some_and(|w| w.contains(path));
+        if !in_ws && self.workspaces.single(path).is_some() {
+            self.leave_workspace(ctx);
+        }
+    }
+
+    /// Workspace attivo; riapplica il tema se cambia.
+    fn set_workspace(&mut self, ws: Option<WorkspaceId>, ctx: &egui::Context) {
+        let before = self.workspace_theme();
+        self.active_ws = ws;
+        if self.workspace_theme() != before {
+            self.apply_theme(ctx);
+        }
+    }
+
+    /// Nessun workspace attivo: la dashboard si chiude e i suoi watcher si fermano.
+    fn leave_workspace(&mut self, ctx: &egui::Context) {
+        self.dashboard = None;
+        self.set_workspace(None, ctx);
+    }
+
+    /// Tema del workspace attivo (`None` = temi globali).
+    fn workspace_theme(&self) -> Option<String> {
+        self.active_ws
+            .as_ref()
+            .and_then(|id| self.workspaces.get(id))
+            .and_then(|w| w.theme.clone())
     }
 
     /// Apre un repository recente: dentro il suo workspace, se fa parte di uno (tema e barra laterale).
@@ -312,6 +344,9 @@ impl HarmoniaApp {
         });
         match owner {
             Some((id, entry)) => self.handle_panel(vec![PanelAction::OpenRepo(id, entry)], ctx),
+            None if self.workspaces.single(path).is_some() => {
+                self.handle_panel(vec![PanelAction::OpenSingle(path.to_path_buf())], ctx);
+            }
             None => self.open_repo(path, ctx),
         }
     }
@@ -347,12 +382,8 @@ impl HarmoniaApp {
                 ctx,
             ));
         }
-        let changed = self.active_ws.as_ref() != Some(id);
-        self.active_ws = Some(id.clone());
+        self.set_workspace(Some(id.clone()), ctx); // il workspace può avere un tema suo
         self.center = Center::Dashboard;
-        if changed {
-            self.apply_theme(ctx); // il workspace può avere un tema suo
-        }
         if self.settings.last_workspace.as_deref() != Some(id.0.as_str()) {
             self.settings.last_workspace = Some(id.0.clone());
             self.save_settings();
@@ -370,12 +401,12 @@ impl HarmoniaApp {
             match action {
                 PanelAction::Select(id) => self.select_workspace(&id, ctx),
                 PanelAction::OpenRepo(id, entry) => {
-                    let changed = self.active_ws.as_ref() != Some(&id);
-                    self.active_ws = Some(id);
+                    self.set_workspace(Some(id), ctx);
                     self.open_repo(&entry.path, ctx);
-                    if changed {
-                        self.apply_theme(ctx);
-                    }
+                }
+                PanelAction::OpenSingle(path) => {
+                    self.leave_workspace(ctx);
+                    self.open_repo(&path, ctx);
                 }
                 PanelAction::Clone(_, entries) => {
                     if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
@@ -622,11 +653,7 @@ impl HarmoniaApp {
             };
             (Arc::clone(&t), t, preference)
         };
-        let ws_theme = self
-            .active_ws
-            .as_ref()
-            .and_then(|id| self.workspaces.get(id))
-            .and_then(|w| w.theme.clone());
+        let ws_theme = self.workspace_theme();
         let preview = self
             .theme_editor
             .as_ref()
@@ -1048,6 +1075,13 @@ impl HarmoniaApp {
                 ));
             }
         }
+        for single in &self.workspaces.singles {
+            items.push(Item::new(
+                C::SingleRepo(single.path.clone()),
+                tr().palette_repo_item(&single.name()),
+                "",
+            ));
+        }
         for source in self.themes.iter() {
             let Some(kind) = self.themes.kind_of(&source.id) else {
                 continue;
@@ -1074,6 +1108,11 @@ impl HarmoniaApp {
         items.push(Item::new(
             C::Panel(workspace_panel::PanelRequest::NewWorkspace),
             tr().menu_new_workspace(),
+            "",
+        ));
+        items.push(Item::new(
+            C::Panel(workspace_panel::PanelRequest::AddSingle),
+            tr().single_add(),
             "",
         ));
         items.push(Item::new(C::ShortcutWindow, tr().palette_shortcuts(), ""));
@@ -1117,6 +1156,7 @@ impl HarmoniaApp {
             C::Workspace(id) => self.select_workspace(&id, ctx),
             C::Repo(id, entry) => self.handle_panel(vec![PanelAction::OpenRepo(id, entry)], ctx),
             C::RecentRepo(path) => self.open_recent(&path, ctx),
+            C::SingleRepo(path) => self.handle_panel(vec![PanelAction::OpenSingle(path)], ctx),
             C::Theme { id, kind } => {
                 let system = ctx.input(|i| i.raw.system_theme);
                 let a = &mut self.settings.appearance;

@@ -24,6 +24,8 @@ pub enum Command {
     Workspace(WorkspaceId),
     Repo(WorkspaceId, RepoEntry),
     RecentRepo(std::path::PathBuf),
+    /// Repo singolo della barra laterale.
+    SingleRepo(std::path::PathBuf),
     Theme { id: String, kind: ThemeKind },
     ShortcutWindow,
     ThemeEditor,

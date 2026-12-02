@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use egui::RichText;
-use egui_extras::{Column, TableBuilder};
+use egui::{Align2, FontId, Rect, RichText, Sense, pos2, vec2};
 use harmonia_core::Oid;
 use harmonia_core::repo::CommitSummary;
 use harmonia_git::GitBackend;
@@ -19,6 +18,7 @@ use harmonia_workspace::model::same_path;
 use harmonia_workspace::search::{self, Hit, Query, RepoIndex};
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
+use crate::history_view::{Column, header, place};
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
 
@@ -422,58 +422,92 @@ impl SearchView {
     }
 }
 
+/// Lista di commit di più repo, disegnata come la history di un repo (stesse righe, intestazione e colonne
+/// configurabili, senza grafo). Clic: seleziona; doppio clic: restituisce il commit da aprire.
 fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Option<OpenCommit> {
     if rows.is_empty() {
         return None;
     }
     let mut open = None;
-    let row_h = ui.spacing().interact_size.y;
+    let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
+    let font = FontId::proportional(theme.typography.size);
+    let mono = FontId::monospace(theme.typography.size);
+    let columns = Column::visible(ui.ctx(), &Column::WORKSPACE);
     ui.push_id(id, |ui| {
+        let selected_id = ui.scope_id().with("selected");
+        let mut selected: Option<usize> = ui.data(|d| d.get_temp(selected_id));
+        ui.spacing_mut().item_spacing.y = 0.0;
+        header(ui, theme, &Column::WORKSPACE, &columns);
         let height = ui.available_height().max(200.0);
-        TableBuilder::new(ui)
-            .striped(true)
-            .resizable(true)
-            .sense(egui::Sense::click())
-            .max_scroll_height(height)
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::initial(150.0).clip(true))
-            .column(Column::initial(150.0))
-            .column(Column::initial(140.0).clip(true))
-            .column(Column::remainder().clip(true))
-            .column(Column::exact(80.0))
-            .body(|body| {
-                body.rows(row_h, rows.len(), |mut table_row| {
-                    let r = &rows[table_row.index()];
-                    table_row.col(|ui| {
-                        ui.label(RichText::new(r.repo.name()).color(theme.ui.text_strong));
-                    });
-                    table_row.col(|ui| {
-                        ui.label(
-                            RichText::new(tr().format_date_time(r.commit.time)).color(theme.ui.text_muted),
-                        );
-                    });
-                    table_row.col(|ui| {
-                        ui.label(RichText::new(&r.commit.author).color(theme.ui.text_muted));
-                    });
-                    table_row.col(|ui| {
-                        ui.label(RichText::new(&r.commit.summary).color(theme.ui.text));
-                    });
-                    table_row.col(|ui| {
-                        ui.label(
-                            RichText::new(r.commit.id.short(8))
-                                .monospace()
-                                .color(theme.ui.text_muted),
-                        );
-                    });
-                    if table_row
-                        .response()
-                        .on_hover_text(tr().open_commit_hint())
-                        .double_clicked()
-                    {
-                        open = Some((r.repo.clone(), r.commit.id));
-                    }
+        egui::ScrollArea::vertical()
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show_rows(ui, row_h, rows.len(), |ui, range| {
+                let width = ui.available_width();
+                #[allow(clippy::cast_precision_loss)]
+                let size = vec2(width, row_h * range.len() as f32);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                let painter = ui.painter_at(rect);
+                let row_rect = |i: usize| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let top = rect.top() + (i - range.start) as f32 * row_h;
+                    Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h))
+                };
+                let pointer_row = response.hover_pos().map(|p| {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let offset = ((p.y - rect.top()) / row_h) as usize;
+                    (range.start + offset).min(rows.len() - 1)
                 });
+                if response.clicked() {
+                    selected = pointer_row;
+                }
+                if response.double_clicked()
+                    && let Some(r) = pointer_row.map(|i| &rows[i])
+                {
+                    open = Some((r.repo.clone(), r.commit.id));
+                }
+                response.on_hover_text(tr().open_commit_hint());
+                for i in range.clone() {
+                    let fill = if Some(i) == selected {
+                        theme.ui.selection_bg
+                    } else if Some(i) == pointer_row {
+                        theme.ui.surface_hover_bg
+                    } else {
+                        continue;
+                    };
+                    painter.rect_filled(row_rect(i), 0.0, fill);
+                }
+
+                let placed = place(&columns, rect.right() - 8.0);
+                let message_end = placed.first().map_or(rect.right() - 8.0, |(_, x, _)| x - 12.0);
+                let muted = theme.ui.text_muted;
+                for i in range.clone() {
+                    let row = &rows[i];
+                    let r = row_rect(i);
+                    let cy = r.center().y;
+                    painter
+                        .with_clip_rect(Rect::from_x_y_ranges(rect.left() + 8.0..=message_end, r.y_range()))
+                        .text(
+                            pos2(rect.left() + 8.0, cy),
+                            Align2::LEFT_CENTER,
+                            &row.commit.summary,
+                            font.clone(),
+                            theme.ui.text,
+                        );
+                    for &(column, x, w) in &placed {
+                        let (text, font, color) = match column {
+                            Column::Repo => (row.repo.name(), &font, theme.ui.text_strong),
+                            Column::Author => (row.commit.author.clone(), &font, muted),
+                            Column::Date => (tr().format_date_time(row.commit.time), &font, muted),
+                            Column::Sha => (row.commit.id.short(8), &mono, muted),
+                        };
+                        painter
+                            .with_clip_rect(Rect::from_x_y_ranges(x..=x + w - 8.0, r.y_range()))
+                            .text(pos2(x, cy), Align2::LEFT_CENTER, text, font.clone(), color);
+                    }
+                }
             });
+        ui.data_mut(|d| d.insert_temp(selected_id, selected));
     });
     open
 }

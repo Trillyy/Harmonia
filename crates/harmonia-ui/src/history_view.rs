@@ -154,10 +154,10 @@ impl HistoryView {
             self.reveal = None; // non raggiungibile dai ref: niente da mostrare
         }
 
-        let columns = Column::visible(ui.ctx());
+        let columns = Column::visible(ui.ctx(), &Column::HISTORY);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            header(ui, theme, &columns);
+            header(ui, theme, &Column::HISTORY, &columns);
             {
                 let mut area = egui::ScrollArea::vertical();
                 if let Some(offset) = scroll_to {
@@ -411,6 +411,7 @@ impl HistoryView {
                     );
                     for &(column, x, w) in &placed {
                         let (text, font) = match column {
+                            Column::Repo => continue,
                             Column::Author => (h.author(row).to_owned(), &font),
                             Column::Date => (tr().format_date_time(row.time), &font),
                             Column::Sha => (row.id.short(8), &mono),
@@ -426,21 +427,27 @@ impl HistoryView {
 }
 
 /// Colonne a destra del messaggio, nell'ordine in cui compaiono. Larghezza e visibilità stanno nel layout del
-/// workspace ([`crate::layout`]).
+/// workspace ([`crate::layout`]). Le liste di commit del workspace (ricerca, timeline) usano le stesse colonne,
+/// più quella del repo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Column {
+pub(crate) enum Column {
+    Repo,
     Author,
     Date,
     Sha,
 }
 
 impl Column {
-    const ALL: [Self; 3] = [Self::Author, Self::Date, Self::Sha];
+    /// Colonne della history di un repo.
+    pub(crate) const HISTORY: [Self; 3] = [Self::Author, Self::Date, Self::Sha];
+    /// Colonne delle liste di commit di più repo.
+    pub(crate) const WORKSPACE: [Self; 4] = [Self::Repo, Self::Author, Self::Date, Self::Sha];
     const MIN_WIDTH: f32 = 48.0;
     const MAX_WIDTH: f32 = 600.0;
 
     fn key(self) -> &'static str {
         match self {
+            Self::Repo => "hist_repo",
             Self::Author => "hist_author",
             Self::Date => "hist_date",
             Self::Sha => "hist_sha",
@@ -449,6 +456,7 @@ impl Column {
 
     fn title(self) -> &'static str {
         match self {
+            Self::Repo => "Repo",
             Self::Author => tr().detail_author(),
             Self::Date => tr().detail_date(),
             Self::Sha => "SHA",
@@ -457,6 +465,7 @@ impl Column {
 
     fn default_width(self) -> f32 {
         match self {
+            Self::Repo => 150.0,
             Self::Author => 160.0,
             Self::Date => 150.0,
             Self::Sha => 80.0,
@@ -464,9 +473,9 @@ impl Column {
     }
 
     /// Colonne visibili con la loro larghezza.
-    fn visible(ctx: &egui::Context) -> Vec<(Self, f32)> {
-        Self::ALL
-            .into_iter()
+    pub(crate) fn visible(ctx: &egui::Context, set: &[Self]) -> Vec<(Self, f32)> {
+        set.iter()
+            .copied()
             .filter(|c| !crate::layout::hidden(ctx, c.key()))
             .map(|c| {
                 let w = crate::layout::size(ctx, c.key()).unwrap_or_else(|| c.default_width());
@@ -477,7 +486,7 @@ impl Column {
 }
 
 /// Posiziona le colonne allineate a destra fino a `right`: (colonna, x di inizio, larghezza), da sinistra.
-fn place(columns: &[(Column, f32)], right: f32) -> Vec<(Column, f32, f32)> {
+pub(crate) fn place(columns: &[(Column, f32)], right: f32) -> Vec<(Column, f32, f32)> {
     let mut x = right;
     let mut out: Vec<_> = columns
         .iter()
@@ -493,7 +502,7 @@ fn place(columns: &[(Column, f32)], right: f32) -> Vec<(Column, f32, f32)> {
 
 /// Intestazione delle colonne, fissa sopra la lista. I separatori si trascinano per cambiare la larghezza della
 /// colonna alla loro destra (doppio clic: larghezza iniziale); col tasto destro si scelgono le colonne visibili.
-fn header(ui: &mut egui::Ui, theme: &Theme, columns: &[(Column, f32)]) {
+pub(crate) fn header(ui: &mut egui::Ui, theme: &Theme, set: &[Column], columns: &[(Column, f32)]) {
     let ctx = ui.ctx().clone();
     let height = (theme.typography.size * 1.9).round();
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
@@ -550,7 +559,7 @@ fn header(ui: &mut egui::Ui, theme: &Theme, columns: &[(Column, f32)]) {
     }
     response.context_menu(|ui| {
         ui.label(RichText::new(tr().hist_col_columns()).small().color(muted));
-        for column in Column::ALL {
+        for &column in set {
             let mut shown = !crate::layout::hidden(&ctx, column.key());
             if ui.checkbox(&mut shown, column.title()).changed() {
                 crate::layout::set_hidden(&ctx, column.key(), !shown);

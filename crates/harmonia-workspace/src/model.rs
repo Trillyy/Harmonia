@@ -120,6 +120,26 @@ impl Workspace {
     }
 }
 
+/// Repository singolo nella barra laterale, fuori da ogni workspace: si apre direttamente, senza dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SingleRepo {
+    pub path: PathBuf,
+}
+
+impl SingleRepo {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    pub fn entry(&self) -> RepoEntry {
+        RepoEntry::new(self.path.clone())
+    }
+
+    pub fn name(&self) -> String {
+        self.entry().name()
+    }
+}
+
 /// Stesso percorso? Confronta i componenti (su Windows `/` e `\` sono equivalenti, così come una barra finale)
 /// ignorando maiuscole/minuscole su Windows e macOS, che hanno filesystem case-insensitive.
 pub fn same_path(a: &Path, b: &Path) -> bool {

@@ -46,6 +46,19 @@ strings! {
     ws_delete_menu => "Elimina workspace…", "Delete workspace…";
     ws_empty_hint => "vuoto: tasto destro sul nome", "empty: right-click the name";
     ws_remove_repo => "Rimuovi dal workspace", "Remove from workspace";
+    ws_add_hint => "Nuovo workspace o repository singolo", "New workspace or single repository";
+
+    // Repository singoli nella barra laterale
+    single_section => "REPOSITORY", "REPOSITORIES";
+    single_add => "Aggiungi repository…", "Add repository…";
+    single_add_title => "Aggiungi repository alla barra laterale", "Add repository to the sidebar";
+    single_add_note => "Il repository compare nella barra laterale da solo, fuori dai workspace.", "The repository appears in the sidebar on its own, outside any workspace.";
+    single_path => "Percorso del repository", "Repository path";
+    single_path_hint => "C:\\percorso\\del\\repository", "C:\\path\\to\\repository";
+    single_add_button => "Aggiungi", "Add";
+    single_move_to => "Sposta in workspace", "Move to workspace";
+    single_convert => "Converti in workspace", "Convert to workspace";
+    single_remove => "Rimuovi dalla barra laterale", "Remove from sidebar";
     ws_name => "Nome", "Name";
     ws_name_hint => "es. ecommerce-platform (dal manifest se vuoto)", "e.g. ecommerce-platform (from the manifest if empty)";
     ws_scan_folder => "Cartella da scansionare (opzionale)", "Folder to scan (optional)";
@@ -184,6 +197,26 @@ impl Tr {
             ));
         }
         text
+    }
+
+    pub fn single_add_open(self, name: &str) -> String {
+        choose!(self, format!("Aggiungi «{name}»"), format!("Add “{name}”"))
+    }
+
+    pub fn single_removed(self, path: impl Display) -> String {
+        choose!(
+            self,
+            format!("{path} rimosso dalla barra laterale"),
+            format!("{path} removed from the sidebar")
+        )
+    }
+
+    pub fn single_not_a_repo(self, path: impl Display) -> String {
+        choose!(
+            self,
+            format!("{path} non è un repository git"),
+            format!("{path} is not a git repository")
+        )
     }
 
     pub fn ws_repo_removed(self, path: impl Display) -> String {
