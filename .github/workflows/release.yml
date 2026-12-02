@@ -53,6 +53,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libgl1-mesa-dev libwayland-dev libfuse2
+      # cargo-packager scarica AppRun con mode 0764, ma appimagetool rifiuta un AppRun non eseguibile da tutti
+      # ("needs at least mode 0755"). Se il file è già in cache cargo-packager non lo riscarica: lo mettiamo noi.
+      - name: AppRun eseguibile per l'AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/AppRun-x86_64" \
+            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$dir/AppRun-x86_64"
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@${{ env.CARGO_PACKAGER_VERSION }}
