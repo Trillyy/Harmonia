@@ -187,7 +187,10 @@ impl FileView {
             )
             .show(ui, |ui| {
                 ui.label(RichText::new(tr().n_commits(history.len())).small().color(muted));
-                let row_h = ui.spacing().interact_size.y * 2.0;
+                let (pad_x, pad_y, gap) = (8.0, 5.0, 2.0);
+                let body_h = ui.text_style_height(&egui::TextStyle::Body);
+                let small_h = ui.text_style_height(&egui::TextStyle::Small);
+                let row_h = (body_h + gap + small_h + pad_y * 2.0).round();
                 egui::ScrollArea::vertical().auto_shrink(false).show_rows(
                     ui,
                     row_h,
@@ -196,21 +199,41 @@ impl FileView {
                         for i in range {
                             let fc = &history[i];
                             let c = &fc.commit;
-                            let text = format!(
-                                "{}\n{} · {} · {}",
-                                c.summary,
-                                c.id.short(8),
-                                c.author,
-                                tr().format_date_time(c.time)
-                            );
+                            let selected = self.selected == Some(i);
+                            let (rect, response) = ui
+                                .allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::click());
+                            if ui.is_rect_visible(rect) {
+                                if selected {
+                                    ui.painter().rect_filled(rect, 3.0, theme.ui.selection_bg);
+                                } else if response.hovered() {
+                                    ui.painter().rect_filled(rect, 3.0, theme.ui.surface_hover_bg);
+                                }
+                                let inner = rect.shrink2(vec2(pad_x, pad_y));
+                                let wrap = Some(egui::TextWrapMode::Truncate);
+                                let title_color = if selected {
+                                    theme.ui.text_strong
+                                } else {
+                                    theme.ui.text
+                                };
+                                let title =
+                                    egui::WidgetText::from(RichText::new(&c.summary).color(title_color))
+                                        .into_galley(ui, wrap, inner.width(), egui::TextStyle::Body);
+                                let meta = format!(
+                                    "{} · {} · {}",
+                                    c.id.short(8),
+                                    c.author,
+                                    tr().format_date_time(c.time)
+                                );
+                                let meta = egui::WidgetText::from(RichText::new(meta).small().color(muted))
+                                    .into_galley(ui, wrap, inner.width(), egui::TextStyle::Small);
+                                ui.painter().galley(inner.left_top(), title, title_color);
+                                ui.painter()
+                                    .galley(inner.left_top() + vec2(0.0, body_h + gap), meta, muted);
+                            }
                             let mut tip = c.summary.clone();
                             if fc.path != self.path {
                                 tip.push_str(&tr().file_path_in_commit(fc.path.display()));
                             }
-                            let response = ui.add_sized(
-                                vec2(ui.available_width(), row_h),
-                                egui::Button::selectable(self.selected == Some(i), text).truncate(),
-                            );
                             if response.on_hover_text(tip).clicked() {
                                 clicked = Some(i);
                             }
