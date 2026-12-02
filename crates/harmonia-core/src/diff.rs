@@ -53,6 +53,9 @@ pub struct DiffLine {
     pub new_no: Option<u32>,
     /// Senza terminatore di riga.
     pub text: Box<str>,
+    /// Intervalli di byte di `text` cambiati rispetto alla riga corrispondente dell'altro lato (vuoto se non
+    /// calcolati o non significativi). Vedi [`crate::inline`].
+    pub changed: Box<[std::ops::Range<u32>]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +183,7 @@ pub fn unified_rows_with(
                     old_no: Some(*b + 1),
                     new_no: Some(*a + 1),
                     text: line(old[*b as usize]),
+                    changed: Box::default(),
                 }));
                 *b += 1;
                 *a += 1;
@@ -193,6 +197,7 @@ pub fn unified_rows_with(
                     old_no: Some(k + 1),
                     new_no: None,
                     text: line(old[k as usize]),
+                    changed: Box::default(),
                 }));
             }
             for k in e.after.clone() {
@@ -201,6 +206,7 @@ pub fn unified_rows_with(
                     old_no: None,
                     new_no: Some(k + 1),
                     text: line(new[k as usize]),
+                    changed: Box::default(),
                 }));
             }
             deletions += e.before.end - e.before.start;
@@ -213,9 +219,11 @@ pub fn unified_rows_with(
 
         if rows.len() > FileDiff::MAX_ROWS {
             rows.truncate(FileDiff::MAX_ROWS);
+            crate::inline::mark_inline_changes(&mut rows);
             return (rows, additions, deletions, true);
         }
         i = j + 1;
     }
+    crate::inline::mark_inline_changes(&mut rows);
     (rows, additions, deletions, false)
 }

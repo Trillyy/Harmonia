@@ -302,12 +302,24 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
     ui.label(RichText::new(subject.trim()).strong().color(theme.ui.text_strong));
     let body = body.trim();
     if !body.is_empty() {
+        // Il corpo può essere lungo: fino a metà del pannello, poi scorre (barra sempre visibile, così si capisce
+        // che c'è dell'altro).
+        let max_height = (ui.ctx().content_rect().height() * 0.4).max(120.0);
         egui::ScrollArea::vertical()
             .id_salt("message_body")
-            .max_height(120.0)
+            .max_height(max_height)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.label(RichText::new(body).color(theme.ui.text));
             });
+    }
+    if ui
+        .small_button(tr().detail_copy_message())
+        .on_hover_text(subject.trim())
+        .clicked()
+    {
+        ui.ctx().copy_text(c.message.trim_end().to_owned());
     }
     ui.add_space(4.0);
     egui::Grid::new("commit_meta")
@@ -437,38 +449,85 @@ fn file_list(
     (clicked, request)
 }
 
-/// Testo di una riga con i colori di sintassi (tab espansi a 4 spazi, riga tagliata se lunghissima).
-fn line_job(
+/// Parti cambiate di una riga (`DiffLine::changed`) e il colore con cui evidenziarle.
+pub(crate) struct WordChanges<'a> {
+    pub ranges: &'a [std::ops::Range<u32>],
+    pub background: Color32,
+}
+
+impl<'a> WordChanges<'a> {
+    pub(crate) fn of(line: &'a DiffLine, theme: &Theme) -> Self {
+        let background = match line.kind {
+            LineKind::Added => theme.diff.colors.added_word,
+            LineKind::Removed => theme.diff.colors.removed_word,
+            LineKind::Context => Color32::TRANSPARENT,
+        };
+        Self {
+            ranges: &line.changed,
+            background,
+        }
+    }
+}
+
+/// Testo di una riga con i colori di sintassi e lo sfondo sulle parti cambiate (tab espansi a 4 spazi, riga
+/// tagliata se lunghissima).
+pub(crate) fn line_job(
     text: &str,
     spans: Option<&[harmonia_syntax::Span]>,
+    words: &WordChanges<'_>,
     default: Color32,
     font: &FontId,
 ) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let push = |piece: &str, color: Color32, job: &mut LayoutJob| {
-        if !piece.is_empty() {
-            job.append(
-                &piece.replace('\t', "    "),
-                0.0,
-                TextFormat::simple(font.clone(), color),
-            );
-        }
-    };
     let text = match text.char_indices().nth(MAX_LINE_CHARS) {
         Some((cut, _)) => &text[..cut],
         None => text,
     };
+    // Segmenti di colore (sintassi) che coprono tutta la riga.
+    let mut segments: Vec<(usize, usize, Color32)> = Vec::new();
     let mut pos = 0;
     for span in spans.unwrap_or_default() {
         let (start, end) = (span.range.start.min(text.len()), span.range.end.min(text.len()));
         if start < pos || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
             continue;
         }
-        push(&text[pos..start], default, &mut job);
-        push(&text[start..end], span.color, &mut job);
+        segments.push((pos, start, default));
+        segments.push((start, end, span.color));
         pos = end;
     }
-    push(&text[pos..], default, &mut job);
+    segments.push((pos, text.len(), default));
+
+    let changed: Vec<std::ops::Range<usize>> = words
+        .ranges
+        .iter()
+        .map(|r| (r.start as usize).min(text.len())..(r.end as usize).min(text.len()))
+        .filter(|r| r.start < r.end && text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
+        .collect();
+
+    let mut job = LayoutJob::default();
+    let mut push = |range: std::ops::Range<usize>, color: Color32, background: Color32| {
+        if range.start < range.end {
+            job.append(
+                &text[range].replace('\t', "    "),
+                0.0,
+                TextFormat {
+                    font_id: font.clone(),
+                    color,
+                    background,
+                    ..TextFormat::default()
+                },
+            );
+        }
+    };
+    for (start, end, color) in segments {
+        let mut p = start;
+        for r in changed.iter().filter(|r| r.end > start && r.start < end) {
+            let (s, e) = (r.start.max(p), r.end.min(end));
+            push(p..s, color, Color32::TRANSPARENT);
+            push(s..e, color, words.background);
+            p = e;
+        }
+        push(p..end, color, Color32::TRANSPARENT);
+    }
     job
 }
 
@@ -562,26 +621,39 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
             .id_salt("diff")
             .auto_shrink(false)
             .show_rows(ui, row_h, rows.len(), |ui, range| {
-                let min_w = ui.available_width();
-                for row in &rows[range] {
-                    let (bg, job, sign, nums) = match row {
-                        DiffRow::Hunk(header) => {
-                            let mut job = LayoutJob::default();
-                            job.append(header, 0.0, TextFormat::simple(font.clone(), muted));
-                            (theme.ui.code_bg, job, ' ', (None, None))
-                        }
-                        DiffRow::Line(line) => {
-                            let (bg, sign) = match line.kind {
-                                LineKind::Added => (theme.diff.colors.added_bg, '+'),
-                                LineKind::Removed => (theme.diff.colors.removed_bg, '-'),
-                                LineKind::Context => (Color32::TRANSPARENT, ' '),
-                            };
-                            let job = line_job(&line.text, spans_for(line, highlights), theme.ui.text, &font);
-                            (bg, job, sign, (line.old_no, line.new_no))
-                        }
-                    };
-                    let galley = ui.fonts_mut(|f| f.layout_job(job));
-                    let width = (gutter_w + 8.0 + galley.size().x).max(min_w);
+                // Prima si impaginano le righe visibili: tutte prendono la larghezza della più lunga, così lo
+                // sfondo arriva fino in fondo anche scorrendo in orizzontale.
+                let laid: Vec<_> = rows[range]
+                    .iter()
+                    .map(|row| {
+                        let (bg, job, sign, nums) = match row {
+                            DiffRow::Hunk(header) => {
+                                let mut job = LayoutJob::default();
+                                job.append(header, 0.0, TextFormat::simple(font.clone(), muted));
+                                (theme.ui.code_bg, job, ' ', (None, None))
+                            }
+                            DiffRow::Line(line) => {
+                                let (bg, sign) = match line.kind {
+                                    LineKind::Added => (theme.diff.colors.added_bg, '+'),
+                                    LineKind::Removed => (theme.diff.colors.removed_bg, '-'),
+                                    LineKind::Context => (Color32::TRANSPARENT, ' '),
+                                };
+                                let job = line_job(
+                                    &line.text,
+                                    spans_for(line, highlights),
+                                    &WordChanges::of(line, theme),
+                                    theme.ui.text,
+                                    &font,
+                                );
+                                (bg, job, sign, (line.old_no, line.new_no))
+                            }
+                        };
+                        (bg, ui.fonts_mut(|f| f.layout_job(job)), sign, nums)
+                    })
+                    .collect();
+                let widest = laid.iter().map(|(_, g, ..)| g.size().x).fold(0.0, f32::max);
+                let width = (gutter_w + 8.0 + widest).max(ui.available_width());
+                for (bg, galley, sign, nums) in laid {
                     let (rect, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
                     let painter = ui.painter_at(rect);
                     painter.rect_filled(rect, 0.0, bg);

@@ -22,6 +22,35 @@ use harmonia_workspace::JobRunner;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
 
+/// Patch del file selezionato con quello che serve a mostrarla (diff con le parole cambiate, posizione di ogni
+/// riga nella patch), calcolati una volta nel thread di caricamento invece che a ogni frame.
+#[derive(Debug)]
+struct LoadedPatch {
+    patch: FilePatch,
+    diff: harmonia_core::diff::FileDiff,
+    positions: Vec<Option<(usize, usize)>>,
+}
+
+impl LoadedPatch {
+    fn new(patch: FilePatch, path: GitPath) -> Self {
+        let diff = patch.to_file_diff(path);
+        let positions = patch.row_positions();
+        Self {
+            patch,
+            diff,
+            positions,
+        }
+    }
+}
+
+impl std::ops::Deref for LoadedPatch {
+    type Target = FilePatch;
+
+    fn deref(&self) -> &FilePatch {
+        &self.patch
+    }
+}
+
 /// File mostrato nel diff: quale lato (in stage / non in stage).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Selected {
@@ -78,8 +107,8 @@ pub struct WorkingCopyView {
     runner: Arc<JobRunner>,
     repo: RepoHandle,
     selected: Option<Selected>,
-    patch: Option<Result<Arc<FilePatch>, String>>,
-    patch_task: Option<(Selected, Task<Result<FilePatch, String>>)>,
+    patch: Option<Result<Arc<LoadedPatch>, String>>,
+    patch_task: Option<(Selected, Task<Result<LoadedPatch, String>>)>,
     conflict: Option<ConflictState>,
     conflict_task: Option<(Selected, Task<Result<String, String>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
@@ -170,6 +199,7 @@ impl WorkingCopyView {
         let task = Task::spawn("working-patch", ctx, move || {
             backend
                 .working_patch_with(&repo, &s.path, s.staged, s.untracked, &options)
+                .map(|patch| LoadedPatch::new(patch, s.path.clone()))
                 .map_err(|e| e.to_string())
         });
         if self.selected.as_ref() != Some(&sel) {
@@ -846,16 +876,15 @@ impl WorkingCopyView {
         &mut self,
         ui: &mut egui::Ui,
         theme: &Theme,
-        patch: &FilePatch,
+        patch: &LoadedPatch,
         sel: &Selected,
         busy: bool,
         ctx: &egui::Context,
     ) {
-        let file_diff = patch.to_file_diff(sel.path.clone());
-        let DiffContent::Text { rows, .. } = &file_diff.content else {
+        let DiffContent::Text { rows, .. } = &patch.diff.content else {
             return;
         };
-        let positions = patch.row_positions();
+        let positions = &patch.positions;
         let muted = theme.ui.text_muted;
         let font = FontId::monospace(theme.typography.size);
         let row_h = (theme.typography.size * theme.typography.line_height + 4.0).round();
@@ -871,7 +900,26 @@ impl WorkingCopyView {
                 .id_salt("wc_diff")
                 .auto_shrink(false)
                 .show_rows(ui, row_h, rows.len(), |ui, range| {
-                    let min_w = ui.available_width();
+                    // Righe visibili impaginate prima: tutte larghe quanto la più lunga, così lo sfondo arriva
+                    // fino in fondo anche scorrendo in orizzontale.
+                    let galleys: Vec<Option<Arc<egui::Galley>>> = range
+                        .clone()
+                        .map(|i| match &rows[i] {
+                            DiffRow::Line(line) => Some(ui.fonts_mut(|f| {
+                                f.layout_job(crate::detail_view::line_job(
+                                    &line.text,
+                                    None,
+                                    &crate::detail_view::WordChanges::of(line, theme),
+                                    theme.ui.text,
+                                    &font,
+                                ))
+                            })),
+                            DiffRow::Hunk(_) => None,
+                        })
+                        .collect();
+                    let widest = galleys.iter().flatten().map(|g| g.size().x).fold(0.0, f32::max);
+                    let width = (gutter + 8.0 + widest).max(ui.available_width());
+                    let first = range.start;
                     for i in range {
                         match (&rows[i], positions.get(i).copied().flatten()) {
                             (DiffRow::Hunk(header), _) => {
@@ -921,14 +969,9 @@ impl WorkingCopyView {
                                     LineKind::Removed => (theme.diff.colors.removed_bg, '-'),
                                     LineKind::Context => (Color32::TRANSPARENT, ' '),
                                 };
-                                let mut job = LayoutJob::default();
-                                job.append(
-                                    &line.text.replace('\t', "    "),
-                                    0.0,
-                                    TextFormat::simple(font.clone(), theme.ui.text),
-                                );
-                                let galley = ui.fonts_mut(|f| f.layout_job(job));
-                                let width = (gutter + 8.0 + galley.size().x).max(min_w);
+                                let Some(galley) = galleys[i - first].clone() else {
+                                    continue;
+                                };
                                 let sense = if line.kind == LineKind::Context || !partial {
                                     Sense::hover()
                                 } else {

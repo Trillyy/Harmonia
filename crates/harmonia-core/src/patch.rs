@@ -378,9 +378,11 @@ impl FilePatch {
                     old_no,
                     new_no,
                     text,
+                    changed: Box::default(),
                 }));
             }
         }
+        crate::inline::mark_inline_changes(&mut rows);
         FileDiff {
             path,
             content: DiffContent::Text {

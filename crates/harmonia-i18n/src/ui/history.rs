@@ -21,6 +21,7 @@ strings! {
     detail_computing_diff => "Calcolo del diff…", "Computing the diff…";
     detail_no_files => "Nessun file cambiato", "No files changed";
     detail_copy => "Copia", "Copy";
+    detail_copy_message => "Copia messaggio", "Copy message";
     detail_author => "Autore", "Author";
     detail_date => "Data", "Date";
     detail_parents => "Genitori", "Parents";

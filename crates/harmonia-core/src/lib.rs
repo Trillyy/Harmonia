@@ -6,6 +6,7 @@ pub mod conflict;
 pub mod diff;
 pub mod graph;
 pub mod history;
+pub mod inline;
 pub mod patch;
 pub mod repo;
 
