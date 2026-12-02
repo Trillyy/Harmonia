@@ -134,7 +134,11 @@ fn workspace_deduplicates_repos_by_path() {
     // Stesso percorso scritto diversamente (separatori, barra finale; maiuscole dove il FS non le distingue).
     let mut variants = vec![RepoEntry::new("C:/dev/a/".into())];
     if cfg!(any(windows, target_os = "macos")) {
-        variants.push(RepoEntry::new("C:\\DEV\\A".into()));
+        variants.push(RepoEntry::new("C:/DEV/A".into()));
+    }
+    // `\` separa i percorsi solo su Windows: su macOS e Linux è un carattere valido in un nome.
+    if cfg!(windows) {
+        variants.push(RepoEntry::new("C:\\dev\\a".into()));
     }
     assert_eq!(ws.add_repos(variants), 0);
     assert!(ws.remove_repo(Path::new("C:/dev/a")));
