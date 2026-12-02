@@ -158,6 +158,31 @@ fn coordinated_commit_tag_push_and_pull() {
 }
 
 #[test]
+fn coordinated_tag_delete_local_and_remote() {
+    let fx = Fixture::new();
+    for r in ["a", "b"] {
+        cloned(&fx, r);
+    }
+    let be = backend();
+    let tag = coordinated::tag_op(Arc::clone(&be), "v2.0".into(), None, true);
+    assert!(matches!(run(&tag, &fx, "a"), Outcome::Ok(_)));
+    assert!(matches!(run(&tag, &fx, "b"), Outcome::Ok(_)));
+
+    // Solo locale: sul remote resta.
+    let local = coordinated::delete_tag_op(Arc::clone(&be), "v2.0".into(), false);
+    assert!(matches!(run(&local, &fx, "a"), Outcome::Ok(_)));
+    assert!(fx.git("a", &["tag", "--list", "v2.0"]).trim().is_empty());
+    assert!(!fx.git("a.git", &["tag", "--list", "v2.0"]).trim().is_empty());
+    assert!(skipped(&run(&local, &fx, "a"), "assente"));
+
+    // Anche sul remote.
+    let remote = coordinated::delete_tag_op(Arc::clone(&be), "v2.0".into(), true);
+    assert!(matches!(run(&remote, &fx, "b"), Outcome::Ok(t) if t.contains("origin")));
+    assert!(fx.git("b", &["tag", "--list", "v2.0"]).trim().is_empty());
+    assert!(fx.git("b.git", &["tag", "--list", "v2.0"]).trim().is_empty());
+}
+
+#[test]
 fn batch_clone() {
     let fx = Fixture::new();
     cloned(&fx, "src");

@@ -64,6 +64,11 @@ coordinato. Disponibile anche il *Sign-off*.
 Crea lo stesso tag sul commit corrente di ogni repository. Con un messaggio il tag è annotato, senza è leggero.
 **Pubblica il tag sul remote** lo invia anche al remote. I repository in cui il tag esiste già vengono saltati.
 
+## Elimina tag
+
+Elimina un tag in tutti i repository che lo hanno; gli altri vengono saltati. Con **Elimina anche sul remote** il
+tag viene tolto anche da `origin` (o dal primo remote): attenzione a release e pipeline che lo usano.
+
 ## Clona i mancanti
 
 Clona i repository del workspace che hanno un URL (da manifest o aggiunti da URL) ma non sono ancora sul disco.

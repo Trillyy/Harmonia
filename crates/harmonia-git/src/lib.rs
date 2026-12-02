@@ -190,8 +190,16 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Nomi dei branch locali e remoti (`origin/x`), senza calcolare la divergenza: economico.
     fn branch_names(&self, repo: &RepoHandle) -> Result<BranchNames, GitError>;
 
-    /// Crea un tag su HEAD: annotato se c'è un messaggio, leggero altrimenti.
-    fn create_tag(&self, repo: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError>;
+    /// Crea un tag su `target` (HEAD se `None`): annotato se c'è un messaggio, leggero altrimenti.
+    fn create_tag(
+        &self,
+        repo: &RepoHandle,
+        name: &str,
+        message: Option<&str>,
+        target: Option<&str>,
+    ) -> Result<(), GitError>;
+    /// Elimina il tag locale (sul remote resta: vedi [`Self::delete_remote_tag`]).
+    fn delete_tag(&self, repo: &RepoHandle, name: &str) -> Result<(), GitError>;
 
     /// Crea un branch locale che segue il branch remoto (`origin/x` → `x`) e ci passa. Con più remote che hanno
     /// lo stesso branch, `checkout x` sarebbe ambiguo: qui il remote è esplicito.
@@ -298,6 +306,17 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// Pubblica un tag sul remote indicato.
     fn push_tag(
+        &self,
+        repo: &RepoHandle,
+        remote: &str,
+        tag: &str,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError>;
+
+    /// **Distruttivo**: elimina il tag dal remote indicato (chi lo ha già scaricato lo conserva).
+    fn delete_remote_tag(
         &self,
         repo: &RepoHandle,
         remote: &str,

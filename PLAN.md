@@ -411,6 +411,7 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 ### M4 — Operazioni di massa (2 settimane)
 - [x] Branch coordinati (create/checkout/delete) con policy per repo dove il branch manca
 - [x] Pull All, Push All, commit coordinato, tag coordinati
+- [x] Gestione tag: elimina (locale e remoto, anche coordinato), tag su un commit qualsiasi, menu dei tag in sidebar
 - [x] Clone in batch da manifest/lista URL
 - [x] Comandi custom per repo con output aggregato
 - [x] Anteprima + conferma per operazioni distruttive

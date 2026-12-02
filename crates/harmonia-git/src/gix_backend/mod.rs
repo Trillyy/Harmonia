@@ -521,8 +521,18 @@ impl GitBackend for GixBackend {
         Ok(names)
     }
 
-    fn create_tag(&self, handle: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError> {
-        crate::write::create_tag(handle, name, message)
+    fn create_tag(
+        &self,
+        handle: &RepoHandle,
+        name: &str,
+        message: Option<&str>,
+        target: Option<&str>,
+    ) -> Result<(), GitError> {
+        crate::write::create_tag(handle, name, message, target)
+    }
+
+    fn delete_tag(&self, handle: &RepoHandle, name: &str) -> Result<(), GitError> {
+        crate::write::delete_tag(handle, name)
     }
 
     fn checkout_remote_branch(&self, handle: &RepoHandle, remote_branch: &str) -> Result<(), GitError> {
@@ -574,6 +584,18 @@ impl GitBackend for GixBackend {
         progress: &mut dyn FnMut(Progress),
     ) -> Result<(), GitError> {
         crate::write::push_tag(handle, remote, tag, timeout, cancel, progress)
+    }
+
+    fn delete_remote_tag(
+        &self,
+        handle: &RepoHandle,
+        remote: &str,
+        tag: &str,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError> {
+        crate::write::delete_remote_tag(handle, remote, tag, timeout, cancel, progress)
     }
 
     fn clone_repo(

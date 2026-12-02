@@ -72,10 +72,24 @@ repository può avere più remote: per esempio `origin` per il tuo fork e `upstr
 Per aggiungere lo stesso remote a tutti i repository di un workspace c'è l'operazione di massa
 [Aggiungi remote](operazioni-di-massa.md#aggiungi-remote).
 
-## Nuovo tag
+## Tag
 
-**Repository → Nuovo tag…** crea un tag sul commit corrente: con un messaggio il tag è annotato, senza è leggero.
-Con *Pubblica il tag sul remote* viene inviato anche a `origin` (o al primo remote).
+**Repository → Nuovo tag…** (o il **+** accanto a TAGS nella barra laterale) crea un tag sul commit corrente: con
+un messaggio il tag è annotato, senza è leggero. Con *Pubblica il tag sul remote* viene inviato anche a `origin`
+(o al primo remote). Per mettere un tag su un commit qualsiasi, tasto destro sul commit nella history →
+*Nuovo tag qui…*.
+
+Nella sezione TAGS della barra laterale, un clic su un tag mostra il suo commit nella history; il passaggio del
+mouse dice se è annotato o leggero. Dal tasto destro:
+
+- **Checkout**: passa al commit del tag, con HEAD staccato (per lavorarci crea poi un branch).
+- **Nuovo branch da qui…**: crea un branch che parte dal tag.
+- **Pubblica su origin**: invia il tag al remote.
+- **Copia nome**.
+- **Elimina…**: elimina il tag locale e, se scegli *Elimina anche su origin*, anche quello sul remote. Chi ha già
+  scaricato il tag lo conserva.
+
+Lo stesso *Elimina il tag…* è nel menu del commit nella history, per ogni tag che punta a quel commit.
 
 ## Fetch, pull e push
 

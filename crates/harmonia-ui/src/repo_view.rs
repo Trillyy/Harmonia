@@ -60,7 +60,30 @@ enum BranchDialog {
         name: String,
         message: String,
         push: bool,
+        /// Commit su cui creare il tag; `None` = HEAD.
+        target: Option<String>,
     },
+    DeleteTag {
+        name: String,
+        /// Elimina anche sul remote preferito.
+        remote: bool,
+    },
+}
+
+/// Azioni sui tag raccolte durante il disegno della barra laterale.
+enum TagAction {
+    Reveal(harmonia_core::Oid),
+    Checkout(String),
+    Push(String),
+}
+
+/// Remote preferito del repo aperto: `origin` se esiste, altrimenti il primo.
+fn preferred_remote(info: Option<&RepoInfo>) -> Option<String> {
+    info.and_then(|i| {
+        let r = &i.refs.remotes;
+        r.iter().find(|r| r.name == "origin").or_else(|| r.first())
+    })
+    .map(|r| r.name.clone())
 }
 
 /// Finestre per le operazioni sui remote.
@@ -529,6 +552,7 @@ impl RepoView {
         let mut stash_action: Option<(usize, StashAction)> = None;
         let mut remote_dialog: Option<RemoteDialog> = None;
         let mut remote_action: Option<RemoteAction> = None;
+        let mut tag_action: Option<TagAction> = None;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let refs = &info.refs;
             let busy = open.working.is_busy();
@@ -782,23 +806,102 @@ impl RepoView {
                     }
                 });
             }
+            let remote = preferred_remote(Some(info));
+            ui.horizontal(|ui| {
+                ui.label(section_title(
+                    crate::icons::Icon::Tag,
+                    "TAGS",
+                    refs.tags.len(),
+                    theme,
+                ));
+                let can_tag = !busy && !matches!(info.status.head, Head::Unborn { .. });
+                if ui
+                    .add_enabled(can_tag, egui::Button::new("+").small())
+                    .on_hover_text(tr().tag_new_hint())
+                    .clicked()
+                {
+                    dialog = Some(BranchDialog::Tag {
+                        name: String::new(),
+                        message: String::new(),
+                        push: true,
+                        target: None,
+                    });
+                }
+            });
+            CollapsingHeader::new(RichText::new(tr().repo_local()).small().color(muted))
+                .id_salt("tags")
+                .default_open(refs.tags.len() <= 30)
+                .show(ui, |ui| {
+                    for t in &refs.tags {
+                        let kind = if t.annotated {
+                            tr().tag_annotated()
+                        } else {
+                            tr().tag_lightweight()
+                        };
+                        let response = ui
+                            .add(
+                                egui::Label::new(RichText::new(&t.name).color(theme.refs.tag))
+                                    .selectable(false)
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text(format!("{kind} · {}", t.target.short(8)))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if response.clicked() {
+                            tag_action = Some(TagAction::Reveal(t.target));
+                        }
+                        response.context_menu(|ui| {
+                            if ui.button(tr().tag_show_in_history()).clicked() {
+                                tag_action = Some(TagAction::Reveal(t.target));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Checkout"))
+                                .on_hover_text(tr().tag_checkout_hint())
+                                .clicked()
+                            {
+                                tag_action = Some(TagAction::Checkout(t.name.clone()));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
+                                .clicked()
+                            {
+                                dialog = Some(BranchDialog::New {
+                                    name: String::new(),
+                                    start: Some(t.name.clone()),
+                                    checkout: true,
+                                });
+                                ui.close();
+                            }
+                            if let Some(r) = &remote
+                                && ui
+                                    .add_enabled(!busy, egui::Button::new(tr().tag_push_to(r)))
+                                    .clicked()
+                            {
+                                tag_action = Some(TagAction::Push(t.name.clone()));
+                                ui.close();
+                            }
+                            if ui.button(tr().tag_copy_name()).clicked() {
+                                ui.ctx().copy_text(t.name.clone());
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui
+                                .add_enabled(!busy, egui::Button::new(tr().repo_delete()))
+                                .clicked()
+                            {
+                                dialog = Some(BranchDialog::DeleteTag {
+                                    name: t.name.clone(),
+                                    remote: false,
+                                });
+                                ui.close();
+                            }
+                        });
+                    }
+                });
             if dialog.is_some() {
                 open.branch_dialog = dialog;
             }
-
-            CollapsingHeader::new(section_title(
-                crate::icons::Icon::Tag,
-                "TAGS",
-                refs.tags.len(),
-                theme,
-            ))
-            .id_salt("tags")
-            .default_open(refs.tags.len() <= 30)
-            .show(ui, |ui| {
-                for t in &refs.tags {
-                    ui.label(RichText::new(&t.name).color(theme.refs.tag));
-                }
-            });
 
             ui.horizontal(|ui| {
                 ui.label(section_title(
@@ -888,6 +991,30 @@ impl RepoView {
         }
         if let Some(action) = history_action {
             open.handle_history_action(action, &ui.ctx().clone());
+        }
+        if let Some(action) = tag_action {
+            let ctx = ui.ctx().clone();
+            match action {
+                TagAction::Reveal(id) => {
+                    open.stash_shown = None;
+                    open.mode = Mode::History;
+                    open.history.reveal(id);
+                }
+                // Il checkout di un tag lascia HEAD staccato: stessa gestione degli errori dei branch.
+                TagAction::Checkout(name) => {
+                    submit_checkout(&mut open.working, &open.checkout_slot, name, &ctx)
+                }
+                TagAction::Push(name) => {
+                    if let Some(remote) = preferred_remote(open.info.as_ref()) {
+                        let timeout = harmonia_workspace::ops::network_timeout();
+                        open.working
+                            .submit_msg(tr().tag_push_label(&name), true, &ctx, move |b, r| {
+                                b.push_tag(r, &remote, &name, timeout, &Default::default(), &mut |_| {})?;
+                                Ok(format!("{} → {remote}", tr().out_published()))
+                            });
+                    }
+                }
+            }
         }
         if let Some((index, action)) = stash_action {
             let ctx = ui.ctx().clone();
@@ -1130,6 +1257,7 @@ fn submit_checkout(working: &mut WorkingCopyView, slot: &CheckoutSlot, name: Str
 }
 
 fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
+    let remote_name = preferred_remote(open.info.as_ref());
     let Some(dialog) = &mut open.branch_dialog else {
         return;
     };
@@ -1179,9 +1307,15 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     }
                 });
             }
-            BranchDialog::Tag { name, message, push } => {
+            BranchDialog::Tag {
+                name,
+                message,
+                push,
+                target,
+            } => {
                 ui.heading(tr().tag_title());
-                ui.label(tr().branch_from("HEAD"));
+                let from = target.as_deref().map_or("HEAD", |t| t.get(..10).unwrap_or(t));
+                ui.label(tr().branch_from(from));
                 ui.add(
                     egui::TextEdit::singleline(name)
                         .hint_text("v1.4.0")
@@ -1201,6 +1335,28 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() {
+                        submit = Some(dialog.clone());
+                        close = true;
+                    }
+                    if ui.button(tr().cancel()).clicked() {
+                        close = true;
+                    }
+                });
+            }
+            BranchDialog::DeleteTag { name, remote } => {
+                ui.heading(tr().tag_delete_title(name));
+                ui.label(tr().tag_delete_note());
+                match &remote_name {
+                    Some(r) => {
+                        ui.checkbox(remote, tr().tag_delete_on_remote(r));
+                    }
+                    None => *remote = false,
+                }
+                if *remote {
+                    ui.label(RichText::new(tr().tag_delete_remote_warning()).strong());
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(tr().delete()).clicked() {
                         submit = Some(dialog.clone());
                         close = true;
                     }
@@ -1267,22 +1423,37 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     b.delete_branch(r, &name, force)
                 });
         }
-        BranchDialog::Tag { name, message, push } => {
+        BranchDialog::DeleteTag { name, remote } => {
+            let remote = remote_name.filter(|_| remote);
+            let timeout = harmonia_workspace::ops::network_timeout();
+            open.working
+                .submit_msg(tr().tag_delete_title(&name), true, ctx, move |b, r| {
+                    b.delete_tag(r, &name)?;
+                    match remote {
+                        Some(remote) => {
+                            b.delete_remote_tag(r, &remote, &name, timeout, &Default::default(), &mut |_| {})
+                                .map_err(|e| {
+                                    harmonia_git::GitError::Command(tr().out_tag_remote_delete_failed(e))
+                                })?;
+                            Ok(tr().out_tag_deleted_remote(&remote))
+                        }
+                        None => Ok(tr().out_deleted().to_owned()),
+                    }
+                });
+        }
+        BranchDialog::Tag {
+            name,
+            message,
+            push,
+            target,
+        } => {
             let name = name.trim().to_owned();
             let message = (!message.trim().is_empty()).then(|| message.trim().to_owned());
-            let remote = open
-                .info
-                .as_ref()
-                .and_then(|i| {
-                    let r = &i.refs.remotes;
-                    r.iter().find(|r| r.name == "origin").or_else(|| r.first())
-                })
-                .map(|r| r.name.clone())
-                .filter(|_| push);
+            let remote = remote_name.filter(|_| push);
             let timeout = harmonia_workspace::ops::network_timeout();
             open.working
                 .submit_msg(tr().tag_label(&name), true, ctx, move |b, r| {
-                    b.create_tag(r, &name, message.as_deref())?;
+                    b.create_tag(r, &name, message.as_deref(), target.as_deref())?;
                     match remote {
                         Some(remote) => {
                             b.push_tag(r, &remote, &name, timeout, &Default::default(), &mut |_| {})?;
@@ -1404,6 +1575,17 @@ impl OpenRepo {
                     start: Some(start),
                     checkout: true,
                 });
+            }
+            HistoryAction::NewTag(target) => {
+                self.branch_dialog = Some(BranchDialog::Tag {
+                    name: String::new(),
+                    message: String::new(),
+                    push: true,
+                    target: Some(target),
+                });
+            }
+            HistoryAction::DeleteTag(name) => {
+                self.branch_dialog = Some(BranchDialog::DeleteTag { name, remote: false });
             }
             HistoryAction::CopySha(id) => ctx.copy_text(id.to_string()),
         }
@@ -1791,6 +1973,7 @@ impl RepoView {
                 name: String::new(),
                 message: String::new(),
                 push: true,
+                target: None,
             });
         }
     }

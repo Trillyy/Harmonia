@@ -263,7 +263,7 @@ pub fn tag_op(
         if let Head::Unborn { .. } = b.head(repo).map_err(|e| Outcome::Failed(e.to_string()))? {
             return Ok(Outcome::Skipped(tr().out_no_commits_repo().into()));
         }
-        if let Err(e) = b.create_tag(repo, &name, message.as_deref()) {
+        if let Err(e) = b.create_tag(repo, &name, message.as_deref(), None) {
             return Ok(Outcome::Failed(e.to_string()));
         }
         if !push {
@@ -276,6 +276,31 @@ pub fn tag_op(
             match b.push_tag(repo, remote, &name, network_timeout(), cancel, progress) {
                 Ok(()) => Outcome::Ok(tr().out_tag_pushed(remote)),
                 Err(e) => Outcome::Failed(tr().out_tag_push_failed(e)),
+            },
+        )
+    })
+}
+
+/// Elimina il tag in ogni repo che lo ha; con `remote` anche sul remote preferito.
+pub fn delete_tag_op(backend: Arc<dyn GitBackend>, name: String, remote: bool) -> Arc<RepoOp<String>> {
+    with_repo(backend, move |b, repo, _, cancel, progress| {
+        let n = names(b, repo)?;
+        if !n.has_tag(&name) {
+            return Ok(Outcome::Skipped(tr().out_tag_missing().into()));
+        }
+        if let Err(e) = b.delete_tag(repo, &name) {
+            return Ok(Outcome::Failed(e.to_string()));
+        }
+        if !remote {
+            return Ok(Outcome::Ok(tr().out_deleted().into()));
+        }
+        let Some(r) = n.preferred_remote() else {
+            return Ok(Outcome::Ok(tr().out_deleted_no_remote().into()));
+        };
+        Ok(
+            match b.delete_remote_tag(repo, r, &name, network_timeout(), cancel, progress) {
+                Ok(()) => Outcome::Ok(tr().out_tag_deleted_remote(r)),
+                Err(e) => Outcome::Failed(tr().out_tag_remote_delete_failed(e)),
             },
         )
     })

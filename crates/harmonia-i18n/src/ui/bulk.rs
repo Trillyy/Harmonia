@@ -8,6 +8,7 @@ strings! {
     bulk_delete_branch => "Elimina branch", "Delete branch";
     bulk_commit => "Commit coordinato", "Coordinated commit";
     bulk_tag => "Tag coordinato", "Coordinated tag";
+    bulk_delete_tag => "Elimina tag", "Delete tag";
     bulk_clone_missing => "Clona i mancanti", "Clone missing";
     bulk_run_command => "Esegui comando", "Run command";
     bulk_add_remote => "Aggiungi remote", "Add remote";
@@ -41,6 +42,11 @@ strings! {
     bulk_commit_note => "Ogni repo committa ciò che ha in stage.", "Each repo commits what it has staged.";
     bulk_tag_message_hint => "Messaggio (facoltativo: con messaggio il tag è annotato)", "Message (optional: with a message the tag is annotated)";
     bulk_push_tag => "Pubblica il tag sul remote", "Push the tag to the remote";
+    bulk_delete_tag_note => "Elimina il tag locale nei repo che lo hanno; gli altri vengono saltati.", "Deletes the local tag in the repos that have it; the others are skipped.";
+    bulk_delete_tag_remote => "Elimina anche sul remote (origin o il primo)", "Also delete on the remote (origin or the first one)";
+    plan_tag_missing => "tag assente", "tag missing";
+    plan_tag_deleted => "eliminato", "deleted";
+    plan_tag_deleted_remote => "eliminato, anche sul remote", "deleted, also on the remote";
     bulk_clone_note => "Clona i repo del workspace che hanno un URL ma non sono sul disco.", "Clones workspace repos that have a URL but are not on disk.";
     bulk_command_hint => "es. cargo build, mvn -q test, npm ci", "e.g. cargo build, mvn -q test, npm ci";
     bulk_recent => "Recenti", "Recent";

@@ -40,6 +40,10 @@ pub enum HistoryAction {
     Rebase(String),
     /// Punto di partenza del nuovo branch (SHA).
     NewBranch(String),
+    /// Commit su cui creare il tag (SHA).
+    NewTag(String),
+    /// Nome del tag da eliminare.
+    DeleteTag(String),
     CopySha(harmonia_core::Oid),
 }
 
@@ -194,11 +198,22 @@ impl HistoryView {
                             .find(|l| l.kind == RefKind::LocalBranch)
                             .map(|l| l.name.clone())
                     });
-                    (row.id, branch, row.summary.to_string())
+                    let tags: Vec<String> = h
+                        .refs
+                        .get(&row.id)
+                        .map(|labels| {
+                            labels
+                                .iter()
+                                .filter(|l| l.kind == RefKind::Tag)
+                                .map(|l| l.name.clone())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    (row.id, branch, row.summary.to_string(), tags)
                 });
                 let mut chosen = None;
                 response.context_menu(|ui| {
-                    let Some((id, branch, summary)) = &menu_target else {
+                    let Some((id, branch, summary, tags)) = &menu_target else {
                         return;
                     };
                     let short: String = summary.chars().take(48).collect();
@@ -249,7 +264,24 @@ impl HistoryView {
                         None,
                         HistoryAction::NewBranch(id.to_string()),
                     );
+                    item(
+                        ui,
+                        tr().hist_new_tag(),
+                        None,
+                        HistoryAction::NewTag(id.to_string()),
+                    );
                     item(ui, tr().hist_copy_sha(), None, HistoryAction::CopySha(*id));
+                    if !tags.is_empty() {
+                        ui.separator();
+                        for tag in tags {
+                            item(
+                                ui,
+                                &tr().hist_delete_tag(tag),
+                                None,
+                                HistoryAction::DeleteTag(tag.clone()),
+                            );
+                        }
+                    }
                 });
                 if chosen.is_some() {
                     self.action = chosen;

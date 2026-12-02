@@ -14,6 +14,7 @@ strings! {
     hist_rebase_onto => "Rebase del branch corrente su questo…", "Rebase the current branch onto this…";
     hist_new_branch => "Nuovo branch da qui…", "New branch from here…";
     hist_copy_sha => "Copia SHA", "Copy SHA";
+    hist_new_tag => "Nuovo tag qui…", "New tag here…";
 
     // Dettaglio del commit
     detail_loading => "Caricamento del commit…", "Loading the commit…";
@@ -83,6 +84,14 @@ impl Tr {
             self,
             format!("Merge di {what} nel branch corrente"),
             format!("Merge {what} into the current branch")
+        )
+    }
+
+    pub fn hist_delete_tag(self, name: &str) -> String {
+        choose!(
+            self,
+            format!("Elimina il tag {name}…"),
+            format!("Delete tag {name}…")
         )
     }
 

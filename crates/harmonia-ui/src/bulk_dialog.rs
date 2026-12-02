@@ -26,13 +26,14 @@ pub enum BulkKind {
     PushAll,
     Commit,
     Tag,
+    DeleteTag,
     Clone,
     Command,
     AddRemote,
 }
 
 impl BulkKind {
-    pub const MENU: [BulkKind; 10] = [
+    pub const MENU: [BulkKind; 11] = [
         Self::CreateBranch,
         Self::Checkout,
         Self::DeleteBranch,
@@ -40,6 +41,7 @@ impl BulkKind {
         Self::PushAll,
         Self::Commit,
         Self::Tag,
+        Self::DeleteTag,
         Self::Clone,
         Self::AddRemote,
         Self::Command,
@@ -54,6 +56,7 @@ impl BulkKind {
             Self::PushAll => "Push",
             Self::Commit => tr().bulk_commit(),
             Self::Tag => tr().bulk_tag(),
+            Self::DeleteTag => tr().bulk_delete_tag(),
             Self::Clone => tr().bulk_clone_missing(),
             Self::Command => tr().bulk_run_command(),
             Self::AddRemote => tr().bulk_add_remote(),
@@ -89,6 +92,8 @@ pub struct BulkDialog {
     set_upstream: bool,
     signoff: bool,
     push_tag: bool,
+    /// Elimina tag: anche sul remote.
+    delete_remote: bool,
     command: String,
     recent_commands: Vec<String>,
     url_template: String,
@@ -121,6 +126,7 @@ impl BulkDialog {
             set_upstream: true,
             signoff: crate::prefs::get().signoff,
             push_tag: true,
+            delete_remote: false,
             command: recent_commands.first().cloned().unwrap_or_default(),
             recent_commands,
             url_template: String::new(),
@@ -137,7 +143,7 @@ impl BulkDialog {
             BulkKind::CreateBranch | BulkKind::Checkout | BulkKind::DeleteBranch => {
                 crate::repo_view::valid_branch_name(&self.name)
             }
-            BulkKind::Tag => crate::repo_view::valid_branch_name(&self.name),
+            BulkKind::Tag | BulkKind::DeleteTag => crate::repo_view::valid_branch_name(&self.name),
             BulkKind::Commit => !self.message.trim().is_empty(),
             BulkKind::Command => !self.command.trim().is_empty(),
             BulkKind::AddRemote => {
@@ -278,6 +284,15 @@ impl BulkDialog {
                     Plan::Run(tr().plan_tag_on(&s.branch(), &push.unwrap_or_default()))
                 }
             }
+            BulkKind::DeleteTag => {
+                if !s.names.has_tag(name) {
+                    Plan::Skip(tr().plan_tag_missing().into())
+                } else if self.delete_remote && s.names.preferred_remote().is_some() {
+                    Plan::Run(tr().plan_tag_deleted_remote().into())
+                } else {
+                    Plan::Run(tr().plan_tag_deleted().into())
+                }
+            }
             BulkKind::AddRemote => {
                 if s.names.remotes.iter().any(|r| r == name) {
                     Plan::Skip(tr().out_remote_exists().into())
@@ -374,6 +389,18 @@ impl BulkDialog {
                 .on_hover_text(tr().help_tag_annotated());
                 ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
+            BulkKind::DeleteTag => {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.name)
+                        .hint_text("v1.4.0")
+                        .desired_width(400.0),
+                );
+                ui.label(RichText::new(tr().bulk_delete_tag_note()).small());
+                ui.checkbox(&mut self.delete_remote, tr().bulk_delete_tag_remote());
+                if self.delete_remote {
+                    warn(ui, tr().tag_delete_remote_warning());
+                }
+            }
             BulkKind::Clone => {
                 ui.label(RichText::new(tr().bulk_clone_note()).small());
             }
@@ -455,6 +482,11 @@ impl BulkDialog {
                     None,
                 )
             }
+            BulkKind::DeleteTag => (
+                tr().tag_delete_title(&name),
+                coordinated::delete_tag_op(backend, name, self.delete_remote),
+                None,
+            ),
             BulkKind::Clone => (
                 tr().clone_label().to_owned(),
                 coordinated::clone_op(backend),

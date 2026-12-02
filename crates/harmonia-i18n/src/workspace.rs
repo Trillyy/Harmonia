@@ -30,6 +30,8 @@ strings! {
     out_conflicts_to_resolve => "conflitti da risolvere", "conflicts to resolve";
     out_nothing_staged => "niente in stage", "nothing staged";
     out_tag_exists => "tag già presente", "tag already exists";
+    out_tag_missing => "tag assente", "tag missing";
+    out_deleted_no_remote => "eliminato (nessun remote: solo in locale)", "deleted (no remote: local only)";
     out_remote_exists => "remote già presente", "remote already exists";
     out_created_no_remote => "creato (nessun remote: non pubblicato)", "created (no remote: not pushed)";
     out_no_url => "nessun URL", "no URL";
@@ -90,6 +92,22 @@ impl Tr {
             self,
             format!("creato in locale, push non riuscito: {e}"),
             format!("created locally, push failed: {e}")
+        )
+    }
+
+    pub fn out_tag_deleted_remote(self, remote: &str) -> String {
+        choose!(
+            self,
+            format!("eliminato, anche su {remote}"),
+            format!("deleted, also on {remote}")
+        )
+    }
+
+    pub fn out_tag_remote_delete_failed(self, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("eliminato in locale, eliminazione sul remote non riuscita: {e}"),
+            format!("deleted locally, remote deletion failed: {e}")
         )
     }
 

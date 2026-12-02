@@ -296,7 +296,12 @@ pub(crate) fn push(
     run(&repo_dir(repo), &args, timeout, cancel, progress).map(|_| ())
 }
 
-pub(crate) fn create_tag(repo: &RepoHandle, name: &str, message: Option<&str>) -> Result<(), GitError> {
+pub(crate) fn create_tag(
+    repo: &RepoHandle,
+    name: &str,
+    message: Option<&str>,
+    target: Option<&str>,
+) -> Result<(), GitError> {
     let dir = repo_dir(repo);
     match message.map(str::trim).filter(|m| !m.is_empty()) {
         // Annotato: il messaggio passa da un file come per i commit.
@@ -304,12 +309,41 @@ pub(crate) fn create_tag(repo: &RepoHandle, name: &str, message: Option<&str>) -
             let file = repo.git_dir.join("HARMONIA_TAG_MSG");
             std::fs::write(&file, msg).map_err(|e| GitError::Command(e.to_string()))?;
             let file_arg = file.to_string_lossy().into_owned();
-            let result = run_local(&dir, &["tag", "-a", name, "-F", file_arg.as_str()], None).map(|_| ());
+            let mut args = vec!["tag", "-a", "-F", file_arg.as_str(), "--", name];
+            args.extend(target);
+            let result = run_local(&dir, &args, None).map(|_| ());
             let _ = std::fs::remove_file(&file);
             result
         }
-        None => run_local(&dir, &["tag", name], None).map(|_| ()),
+        None => {
+            let mut args = vec!["tag", "--", name];
+            args.extend(target);
+            run_local(&dir, &args, None).map(|_| ())
+        }
     }
+}
+
+pub(crate) fn delete_tag(repo: &RepoHandle, name: &str) -> Result<(), GitError> {
+    run_local(&repo_dir(repo), &["tag", "-d", "--", name], None).map(|_| ())
+}
+
+pub(crate) fn delete_remote_tag(
+    repo: &RepoHandle,
+    remote: &str,
+    tag: &str,
+    timeout: Duration,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(), GitError> {
+    let refspec = format!("refs/tags/{tag}");
+    run(
+        &repo_dir(repo),
+        &["push", "--progress", "--delete", remote, refspec.as_str()],
+        timeout,
+        cancel,
+        progress,
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn push_tag(

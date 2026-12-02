@@ -38,6 +38,16 @@ strings! {
     branch_delete_note => "Il branch locale viene eliminato; quello remoto non viene toccato.", "The local branch is deleted; the remote one is not touched.";
     branch_force_delete => "Elimina anche se non è unito (-D)", "Delete even if not merged (-D)";
 
+    // Tag
+    tag_new_hint => "Nuovo tag su HEAD", "New tag on HEAD";
+    tag_show_in_history => "Mostra nella history", "Show in history";
+    tag_checkout_hint => "Checkout del tag: HEAD resta staccato sul suo commit", "Tag checkout: HEAD stays detached on its commit";
+    tag_copy_name => "Copia nome", "Copy name";
+    tag_annotated => "tag annotato", "annotated tag";
+    tag_lightweight => "tag leggero", "lightweight tag";
+    tag_delete_note => "Il tag locale viene eliminato. Chi ha già scaricato il tag dal remote lo conserva.", "The local tag is deleted. Anyone who already fetched it from the remote keeps it.";
+    tag_delete_remote_warning => "Il tag sparirà dal remote: le release o le pipeline che lo usano potrebbero non trovarlo più.", "The tag will disappear from the remote: releases or pipelines using it may no longer find it.";
+
     // Operazioni in corso
     integration_done => "completato", "completed";
     integration_conflicts => "conflitti da risolvere nella Working copy", "conflicts to resolve in the Working copy";
@@ -127,6 +137,30 @@ impl Tr {
 
     pub fn branch_delete_title(self, name: &str) -> String {
         choose!(self, format!("Elimina {name}"), format!("Delete {name}"))
+    }
+
+    pub fn tag_delete_title(self, name: &str) -> String {
+        choose!(
+            self,
+            format!("Elimina il tag {name}"),
+            format!("Delete tag {name}")
+        )
+    }
+
+    pub fn tag_delete_on_remote(self, remote: &str) -> String {
+        choose!(
+            self,
+            format!("Elimina anche su {remote}"),
+            format!("Also delete on {remote}")
+        )
+    }
+
+    pub fn tag_push_to(self, remote: &str) -> String {
+        choose!(self, format!("Pubblica su {remote}"), format!("Push to {remote}"))
+    }
+
+    pub fn tag_push_label(self, name: &str) -> String {
+        choose!(self, format!("Push del tag {name}"), format!("Push tag {name}"))
     }
 
     pub fn branch_new_label(self, name: &str) -> String {
