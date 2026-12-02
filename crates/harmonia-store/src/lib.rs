@@ -287,6 +287,14 @@ impl Default for BulkSettings {
     }
 }
 
+/// Un repository aperto di recente.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentRepo {
+    pub path: PathBuf,
+    /// Ultima apertura, in secondi Unix.
+    pub opened: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -301,12 +309,31 @@ pub struct Settings {
     pub last_workspace: Option<String>,
     /// Comandi personalizzati usati di recente (il primo è il più recente).
     pub recent_commands: Vec<String>,
+    /// Repository aperti di recente (il primo è il più recente), per la schermata iniziale e la palette.
+    pub recent_repos: Vec<RecentRepo>,
     /// Layout dei pannelli per workspace (chiave: id del workspace, o `global` fuori da un workspace).
     pub layouts: BTreeMap<String, PanelLayout>,
     pub shortcuts: ShortcutSettings,
 }
 
 impl Settings {
+    /// Repository recenti conservati.
+    pub const MAX_RECENT_REPOS: usize = 12;
+
+    /// Mette `path` in cima ai recenti (togliendo un'eventuale voce uguale) e tiene gli ultimi
+    /// [`Self::MAX_RECENT_REPOS`]. `same` confronta due percorsi (maiuscole, separatori…).
+    pub fn remember_repo(&mut self, path: &Path, opened: i64, same: impl Fn(&Path, &Path) -> bool) {
+        self.recent_repos.retain(|r| !same(&r.path, path));
+        self.recent_repos.insert(
+            0,
+            RecentRepo {
+                path: path.to_path_buf(),
+                opened,
+            },
+        );
+        self.recent_repos.truncate(Self::MAX_RECENT_REPOS);
+    }
+
     /// Legge le impostazioni; se il file manca o non è valido restituisce i default.
     pub fn load_or_default(path: &Path) -> Self {
         match std::fs::read_to_string(path) {

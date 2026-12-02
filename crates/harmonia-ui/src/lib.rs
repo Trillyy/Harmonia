@@ -10,6 +10,7 @@ mod bulk_view;
 mod command_palette;
 mod dashboard_view;
 mod detail_view;
+mod file_menu;
 mod file_view;
 mod fonts;
 mod history_view;
@@ -28,6 +29,7 @@ mod text_menu;
 mod theme_editor;
 mod theme_preview;
 mod toast;
+mod welcome;
 mod working_copy_view;
 mod workspace_panel;
 
@@ -128,6 +130,7 @@ pub struct HarmoniaApp {
     net_dialog: Option<NetDialog>,
     bulk_dialog: Option<bulk_dialog::BulkDialog>,
     toasts: toast::Toasts,
+    welcome: welcome::Welcome,
     bench: Option<ScrollBench>,
 }
 
@@ -218,6 +221,7 @@ impl HarmoniaApp {
             net_dialog: None,
             bulk_dialog: None,
             toasts: toast::Toasts::default(),
+            welcome: welcome::Welcome::new(),
             bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
             frames: 0,
@@ -283,6 +287,12 @@ impl HarmoniaApp {
     }
 
     fn open_repo(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+        // Solo i repository veri finiscono tra i recenti (un percorso sbagliato apre comunque la vista d'errore).
+        if path.join(".git").exists() {
+            self.settings
+                .remember_repo(path, dashboard_view::now_unix(), same_path);
+            self.save_settings();
+        }
         self.repo = Some(repo_view::RepoView::open(
             path,
             Arc::clone(&self.backend),
@@ -290,6 +300,40 @@ impl HarmoniaApp {
             ctx,
         ));
         self.center = Center::Repo;
+    }
+
+    /// Apre un repository recente: dentro il suo workspace, se fa parte di uno (tema e barra laterale).
+    fn open_recent(&mut self, path: &std::path::Path, ctx: &egui::Context) {
+        let owner = self.workspaces.workspaces.iter().find_map(|ws| {
+            ws.repos
+                .iter()
+                .find(|r| same_path(&r.path, path))
+                .map(|r| (ws.id.clone(), r.clone()))
+        });
+        match owner {
+            Some((id, entry)) => self.handle_panel(vec![PanelAction::OpenRepo(id, entry)], ctx),
+            None => self.open_repo(path, ctx),
+        }
+    }
+
+    fn handle_welcome(&mut self, action: welcome::WelcomeAction, ctx: &egui::Context) {
+        use welcome::WelcomeAction as W;
+        match action {
+            W::Command(command) => self.run_palette_command(command, ctx),
+            W::Workspace(id) => self.select_workspace(&id, ctx),
+            W::OpenRecent(path) => self.open_recent(&path, ctx),
+            W::OpenFolder(path) => open_in_file_manager(&path),
+            W::Forget(path) => {
+                self.settings.recent_repos.retain(|r| !same_path(&r.path, &path));
+                self.save_settings();
+            }
+            W::ForgetMissing => {
+                self.settings
+                    .recent_repos
+                    .retain(|r| r.path.join(".git").exists());
+                self.save_settings();
+            }
+        }
     }
 
     fn select_workspace(&mut self, id: &WorkspaceId, ctx: &egui::Context) {
@@ -980,6 +1024,21 @@ impl HarmoniaApp {
                 tr().n_repos(ws.repos.len()),
             ));
         }
+        // Recenti che esistono ancora (una `stat` per voce, solo all'apertura della palette).
+        for recent in &self.settings.recent_repos {
+            if !recent.path.join(".git").exists() {
+                continue;
+            }
+            let name = recent.path.file_name().map_or_else(
+                || recent.path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            items.push(Item::new(
+                C::RecentRepo(recent.path.clone()),
+                tr().palette_recent_item(&name),
+                dashboard_view::ago_unix(recent.opened),
+            ));
+        }
         for ws in &self.workspaces.workspaces {
             for entry in &ws.repos {
                 items.push(Item::new(
@@ -1057,6 +1116,7 @@ impl HarmoniaApp {
             C::Bulk(kind) => self.open_bulk(kind),
             C::Workspace(id) => self.select_workspace(&id, ctx),
             C::Repo(id, entry) => self.handle_panel(vec![PanelAction::OpenRepo(id, entry)], ctx),
+            C::RecentRepo(path) => self.open_recent(&path, ctx),
             C::Theme { id, kind } => {
                 let system = ctx.input(|i| i.raw.system_theme);
                 let a = &mut self.settings.appearance;
@@ -1486,11 +1546,17 @@ impl eframe::App for HarmoniaApp {
                     }
                     Center::Welcome => {}
                 }
-                ui.heading("Harmonia");
-                ui.label(RichText::new(tr().tagline()).color(tokens.text_muted));
-                ui.label(RichText::new(tr().welcome()).color(tokens.text_muted));
-                ui.add_space(16.0);
-                theme_preview::show(ui, &theme);
+                let open_hint = self.keymap.hint(ui.ctx(), shortcuts::Action::OpenRepo);
+                if let Some(action) = self.welcome.show(
+                    ui,
+                    &theme,
+                    &self.settings.recent_repos,
+                    &self.workspaces,
+                    self.active_ws.as_ref(),
+                    &open_hint,
+                ) {
+                    self.handle_welcome(action, ui.ctx());
+                }
             });
         self.toasts.show(ui.ctx(), &theme, central.response.rect);
 

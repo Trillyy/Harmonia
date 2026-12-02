@@ -65,7 +65,16 @@ strings! {
     show_report => "Mostra il report", "Show the report";
     ready => "Pronto", "Ready";
     tagline => "Client Git multi-repository", "Multi-repository Git client";
-    welcome => "Crea un workspace con il pulsante + nella barra laterale, oppure apri un repository dalla toolbar.", "Create a workspace with the + button in the sidebar, or open a repository from the toolbar.";
+    welcome => "Apri o clona un repository, oppure crea un workspace per lavorare su più repository insieme.", "Open or clone a repository, or create a workspace to work on several repositories together.";
+    welcome_start => "Inizia", "Start";
+    welcome_workspaces => "Workspace", "Workspaces";
+    welcome_recent => "Recenti", "Recent";
+    welcome_no_recent => "I repository che apri compariranno qui.", "Repositories you open will appear here.";
+    welcome_missing => "non trovato", "not found";
+    welcome_missing_hint => "La cartella non esiste più o è stata spostata.", "The folder no longer exists or was moved.";
+    welcome_forget => "Togli dall'elenco", "Remove from list";
+    welcome_forget_missing => "Togli quelli non trovati", "Remove the missing ones";
+    welcome_open_folder => "Apri cartella", "Open folder";
 }
 
 impl Tr {
@@ -121,6 +130,10 @@ impl Tr {
 
     pub fn palette_workspace_item(self, name: &str) -> String {
         format!("Workspace: {name}")
+    }
+
+    pub fn palette_recent_item(self, name: &str) -> String {
+        choose!(self, format!("Recente: {name}"), format!("Recent: {name}"))
     }
 
     pub fn palette_repo_item(self, name: &str) -> String {

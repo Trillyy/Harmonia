@@ -23,6 +23,7 @@ pub enum Command {
     Bulk(BulkKind),
     Workspace(WorkspaceId),
     Repo(WorkspaceId, RepoEntry),
+    RecentRepo(std::path::PathBuf),
     Theme { id: String, kind: ThemeKind },
     ShortcutWindow,
     ThemeEditor,

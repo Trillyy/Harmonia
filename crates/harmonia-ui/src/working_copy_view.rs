@@ -594,6 +594,8 @@ impl WorkingCopyView {
                     action = Some(RowAction::Blame);
                     ui.close();
                 }
+                ui.separator();
+                crate::file_menu::items(ui, self.repo.work_dir.as_deref(), &f.path);
                 if !staged {
                     ui.separator();
                     if ui.button(tr().wc_discard_changes()).clicked() {

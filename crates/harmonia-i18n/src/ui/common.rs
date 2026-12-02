@@ -41,6 +41,11 @@ strings! {
     text_paste => "Incolla", "Paste";
     text_select_all => "Seleziona tutto", "Select all";
 
+    // Menu contestuale dei file
+    file_open => "Apri file", "Open file";
+    file_reveal => "Mostra nella cartella", "Show in folder";
+    file_missing => "Il file non c'è nella working copy.", "The file is not in the working copy.";
+
     // Azioni (scorciatoie e palette)
     action_refresh => "Aggiorna", "Refresh";
     action_commit => "Commit (nella working copy)", "Commit (in the working copy)";

@@ -871,13 +871,13 @@ fn ago(seconds: i64, unix: i64) -> String {
     }
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
-fn ago_unix(time: i64) -> String {
+pub(crate) fn ago_unix(time: i64) -> String {
     ago(now_unix() - time, time)
 }
 

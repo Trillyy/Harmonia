@@ -31,6 +31,17 @@
   (o sui repo selezionati).
 - **Pannelli**: si ridimensionano trascinandone il bordo. Le dimensioni vengono ricordate per ogni workspace.
 
+## Schermata iniziale
+
+Quando non c'è un workspace o un repository aperto, al centro compare la schermata iniziale:
+
+- **Inizia**: apri o clona un repository, crea un workspace, importa un manifest `harmonia.toml`.
+- **Workspace**: i workspace esistenti; un clic apre la dashboard.
+- **Recenti**: gli ultimi repository aperti (fino a 12), con il percorso e quando li hai aperti. Un clic riapre
+  il repository, dentro il suo workspace se fa parte di uno. Con il tasto destro: **Apri cartella** o **Togli
+  dall'elenco**. Un repository spostato o cancellato resta in grigio con «non trovato»; **Togli quelli non
+  trovati** li toglie tutti.
+
 ## Creare un workspace
 
 Un workspace è un gruppo di repository su cui lavori insieme. Premi **+** in cima alla barra laterale e indica:
@@ -70,7 +81,8 @@ anche avviare Harmonia con il percorso come argomento: `harmonia C:\progetti\ord
 ## Command palette
 
 **Ctrl+K** apre la command palette. Scrivi qualche lettera di ciò che cerchi: azioni (con la loro scorciatoia),
-operazioni di massa, workspace, repository di tutti i workspace, temi e finestre di impostazione. Non serve
+operazioni di massa, workspace, repository di tutti i workspace, repository recenti, temi e finestre di
+impostazione. Non serve
 scrivere le parole per intero: `pa` trova *Push All*, `ord` trova il repository *orders*.
 
 - Frecce su/giù per scegliere, Invio per eseguire, Esc per chiudere.

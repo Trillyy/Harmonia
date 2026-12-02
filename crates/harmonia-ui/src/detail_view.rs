@@ -251,7 +251,8 @@ impl DetailView {
             .show(ui, |ui| {
                 commit_meta(ui, theme, &commit);
                 ui.separator();
-                let (clicked, request) = file_list(ui, theme, &commit, self.file);
+                let (clicked, request) =
+                    file_list(ui, theme, &commit, self.file, self.repo.work_dir.as_deref());
                 clicked_file = clicked;
                 if request.is_some() {
                     self.file_request = request;
@@ -364,6 +365,7 @@ fn file_list(
     theme: &Theme,
     c: &CommitDetail,
     selected: Option<usize>,
+    work_dir: Option<&std::path::Path>,
 ) -> (
     Option<usize>,
     Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
@@ -427,6 +429,8 @@ fn file_list(
                         request = Some((f.path.clone(), crate::file_view::FileTab::Blame));
                         ui.close();
                     }
+                    ui.separator();
+                    crate::file_menu::items(ui, work_dir, &f.path);
                 });
             }
         });
