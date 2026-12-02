@@ -42,6 +42,8 @@ pub enum Icon {
     History,
     Blame,
     Add,
+    Success,
+    Failure,
 }
 
 impl Icon {
@@ -71,6 +73,8 @@ impl Icon {
             Self::History => "\u{E19A}",    // CLOCK
             Self::Blame => "\u{E4C2}",      // USER
             Self::Add => "\u{E3D4}",        // PLUS
+            Self::Success => "\u{E184}",    // CHECK_CIRCLE
+            Self::Failure => "\u{E4F8}",    // X_CIRCLE
         }
     }
 

@@ -67,6 +67,10 @@ impl Tr {
         )
     }
 
+    pub fn hist_count(self, n: &str) -> String {
+        choose!(self, format!("{n} commit"), format!("{n} commits"))
+    }
+
     pub fn hist_cancelled(self, n: &str) -> String {
         choose!(
             self,

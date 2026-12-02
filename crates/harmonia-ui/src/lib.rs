@@ -26,6 +26,7 @@ mod shortcuts;
 mod task;
 mod theme_editor;
 mod theme_preview;
+mod toast;
 mod working_copy_view;
 mod workspace_panel;
 
@@ -125,6 +126,7 @@ pub struct HarmoniaApp {
     fetch: Option<BulkRun>,
     net_dialog: Option<NetDialog>,
     bulk_dialog: Option<bulk_dialog::BulkDialog>,
+    toasts: toast::Toasts,
     bench: Option<ScrollBench>,
 }
 
@@ -214,6 +216,7 @@ impl HarmoniaApp {
             fetch: None,
             net_dialog: None,
             bulk_dialog: None,
+            toasts: toast::Toasts::default(),
             bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
             frames: 0,
@@ -1301,6 +1304,9 @@ impl eframe::App for HarmoniaApp {
             .as_mut()
             .map(BulkRun::take_completed)
             .unwrap_or_default();
+        if let Some((kind, title, detail)) = self.fetch.as_mut().and_then(BulkRun::take_notice) {
+            self.toasts.push(kind, title, detail);
+        }
         self.sync_zoom(ctx);
         for path in fetched {
             if self
@@ -1358,7 +1364,9 @@ impl eframe::App for HarmoniaApp {
             .frame(panel_frame)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if let Some(run) = &mut self.fetch {
+                    if let Some(run) = &mut self.fetch
+                        && run.in_status_bar()
+                    {
                         if run.is_running() {
                             ui.spinner();
                         }
@@ -1427,7 +1435,7 @@ impl eframe::App for HarmoniaApp {
         }
         self.sidebar_visible = sidebar_visible;
 
-        egui::CentralPanel::default()
+        let central = egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.window_bg).inner_margin(Margin::same(16)))
             .show(ui, |ui| {
                 if let Some(run) = &mut self.fetch
@@ -1482,6 +1490,7 @@ impl eframe::App for HarmoniaApp {
                 ui.add_space(16.0);
                 theme_preview::show(ui, &theme);
             });
+        self.toasts.show(ui.ctx(), &theme, central.response.rect);
 
         self.fired = None;
         self.frames += 1;

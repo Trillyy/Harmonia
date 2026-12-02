@@ -509,11 +509,13 @@ impl RepoView {
                 theme.status.dirty
             };
             ui.label(RichText::new(files).color(color).small());
-            ui.label(
-                RichText::new(format!("status {} ms", info.elapsed.as_millis()))
-                    .color(muted)
-                    .small(),
-            );
+            if crate::prefs::get().show_metrics {
+                ui.label(
+                    RichText::new(format!("status {} ms", info.elapsed.as_millis()))
+                        .color(muted)
+                        .small(),
+                );
+            }
             ui.separator();
         }
         if let Some(e) = &open.info_error {

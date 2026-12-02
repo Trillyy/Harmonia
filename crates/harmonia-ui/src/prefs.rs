@@ -12,6 +12,8 @@ use harmonia_store::{DiffSettings, Settings};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
     pub absolute_dates: bool,
+    /// Tempi di caricamento nella status bar.
+    pub show_metrics: bool,
     pub subject_limit: usize,
     pub signoff: bool,
     pub pull_mode: PullMode,
@@ -36,6 +38,7 @@ impl Prefs {
     pub fn from_settings(s: &Settings) -> Self {
         Self {
             absolute_dates: s.general.absolute_dates,
+            show_metrics: s.general.show_metrics,
             subject_limit: s.git.subject_limit,
             signoff: s.git.signoff,
             pull_mode: parse_pull_mode(&s.git.pull_mode),

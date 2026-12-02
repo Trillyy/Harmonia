@@ -327,6 +327,9 @@ impl SettingsWindow {
                     }
                 });
                 ui.add_space(12.0);
+                ui.label(RichText::new(tr().set_diagnostics()).strong());
+                ui.checkbox(&mut settings.general.show_metrics, tr().set_show_metrics());
+                ui.add_space(12.0);
                 note(ui, tr().set_reset_note());
                 if self.confirm_reset {
                     ui.horizontal(|ui| {

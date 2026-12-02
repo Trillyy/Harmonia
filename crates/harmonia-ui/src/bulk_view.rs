@@ -9,11 +9,17 @@ use harmonia_theme::Theme;
 use harmonia_workspace::bulk::RepoOp;
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
+use crate::toast::Kind;
+
 #[derive(Debug)]
 pub struct BulkRun {
     bulk: Bulk<String>,
     applied: Vec<bool>,
     pub visible: bool,
+    /// Un solo repo: niente report all'avvio, l'esito arriva come notifica (il report si apre solo se fallisce).
+    single: bool,
+    /// Esito finale già consegnato (notifica o apertura del report).
+    notified: bool,
 }
 
 impl BulkRun {
@@ -39,8 +45,42 @@ impl BulkRun {
         Self {
             bulk,
             applied: vec![false; n],
-            visible: true,
+            visible: n != 1,
+            single: n == 1,
+            notified: false,
         }
+    }
+
+    /// Una volta sola, a operazione finita: la notifica da mostrare per un'operazione su un solo repo.
+    /// Se è fallita apre il report (l'errore completo sta lì) e non restituisce niente.
+    pub fn take_notice(&mut self) -> Option<(Kind, String, String)> {
+        if self.notified || !self.single || !self.bulk.is_finished() {
+            return None;
+        }
+        self.notified = true;
+        let (kind, label, detail) = self.bulk.with(|s| {
+            let detail = match s.items.first().map(|i| &i.state) {
+                Some(ItemState::Done(Outcome::Ok(text))) => (Kind::Success, text.clone()),
+                Some(ItemState::Done(Outcome::Skipped(why))) => (Kind::Warning, why.clone()),
+                _ => (Kind::Error, String::new()),
+            };
+            (detail.0, s.label.clone(), detail.1)
+        });
+        if kind == Kind::Error {
+            self.visible = true;
+            return None;
+        }
+        Some((kind, label, detail))
+    }
+
+    /// Il testo va nella status bar mentre l'operazione gira, e dopo solo se serve a riaprire un report
+    /// (operazioni di massa o fallite) che non è già aperto.
+    pub fn in_status_bar(&self) -> bool {
+        if self.is_running() {
+            return true;
+        }
+        let failed = self.bulk.with(|s| s.counts().failed) > 0;
+        !self.visible && (!self.single || failed)
     }
 
     /// Repo che hanno appena terminato (con qualsiasi esito): il loro stato va riletto.

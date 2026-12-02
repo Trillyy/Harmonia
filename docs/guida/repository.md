@@ -105,7 +105,9 @@ Dalla toolbar, con un repository aperto:
   imposta; con più remote scegli su quale. **Forza** usa `--force-with-lease`: sovrascrive il branch remoto, ma git rifiuta l'operazione se
   qualcun altro lo ha aggiornato dopo il tuo ultimo fetch.
 
-L'avanzamento compare nella barra di stato. Se l'autenticazione non riesce, Harmonia mostra il messaggio di git:
+L'avanzamento compare nella barra di stato; a operazione finita l'esito arriva come notifica in basso a destra,
+che sparisce da sola dopo qualche secondo (passaci sopra col mouse per trattenerla, cliccala per chiuderla). Se
+l'operazione fallisce si apre invece il report con l'errore completo. Se l'autenticazione non riesce, Harmonia mostra il messaggio di git:
 le credenziali si configurano come per il terminale (credential manager, agente SSH).
 
 ## Merge, rebase, cherry-pick e revert in corso

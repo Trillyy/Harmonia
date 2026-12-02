@@ -196,6 +196,8 @@ pub struct GeneralSettings {
     pub reopen_last_workspace: bool,
     /// Date sempre come data e ora invece di "3 min fa".
     pub absolute_dates: bool,
+    /// Tempi di caricamento e altri dati tecnici nella status bar.
+    pub show_metrics: bool,
 }
 
 impl Default for GeneralSettings {
@@ -203,6 +205,7 @@ impl Default for GeneralSettings {
         Self {
             reopen_last_workspace: true,
             absolute_dates: false,
+            show_metrics: false,
         }
     }
 }

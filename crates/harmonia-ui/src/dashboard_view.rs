@@ -376,7 +376,7 @@ impl DashboardView {
         let mut text = tr().dash_summary(self.rows.len(), dirty, behind);
         if loading > 0 {
             text.push_str(&tr().dash_summary_loading(loading));
-        } else if let Some(d) = self.full_load {
+        } else if let Some(d) = self.full_load.filter(|_| crate::prefs::get().show_metrics) {
             text.push_str(&tr().dash_summary_time(d.as_millis()));
         }
         text

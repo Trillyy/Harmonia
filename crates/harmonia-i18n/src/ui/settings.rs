@@ -72,6 +72,8 @@ strings! {
     set_open_config => "Configurazione", "Configuration";
     set_open_logs => "Log", "Logs";
     set_open_cache => "Cache", "Cache";
+    set_diagnostics => "Diagnostica", "Diagnostics";
+    set_show_metrics => "Mostra i tempi di caricamento nella status bar", "Show loading times in the status bar";
     set_reset => "Ripristina le impostazioni predefinite…", "Restore default settings…";
     set_reset_confirm => "Conferma: ripristina", "Confirm: restore";
     set_reset_note => "Tornano ai valori predefiniti tutte le impostazioni di questa finestra. Workspace, layout dei pannelli e temi personali restano.", "All settings in this window go back to their defaults. Workspaces, panel layouts and personal themes stay.";

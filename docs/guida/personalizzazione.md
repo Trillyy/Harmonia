@@ -88,6 +88,8 @@ L'elenco delle scorciatoie di ciascun preset è nel [Riferimento](riferimento.md
 ## Avanzate
 
 - Pulsanti per aprire le cartelle di configurazione, log e cache.
+- **Mostra i tempi di caricamento nella status bar**: aggiunge i tempi di lettura dello stato e della history e
+  altri dati tecnici (utile per segnalare un problema di lentezza). Disattivato di default.
 - **Ripristina le impostazioni predefinite…**: tutte le impostazioni di questa finestra tornano ai valori di
   partenza (chiede conferma). Workspace, layout dei pannelli e temi personali restano.
 

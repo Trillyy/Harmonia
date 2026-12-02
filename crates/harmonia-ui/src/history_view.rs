@@ -100,12 +100,15 @@ impl HistoryView {
     pub fn status(&self) -> String {
         let h = self.read();
         let n = thousands(h.len());
+        let metrics = crate::prefs::get().show_metrics;
         let first = h
             .first_page
+            .filter(|_| metrics)
             .map(|d| tr().hist_first_page(d.as_millis()))
             .unwrap_or_default();
         match &h.state {
             LoadState::Loading => tr().hist_loading(&n, &first),
+            LoadState::Done { .. } if !metrics => tr().hist_count(&n),
             LoadState::Done { elapsed } => tr().hist_loaded(
                 &n,
                 h.order.map_or("", order_label),
