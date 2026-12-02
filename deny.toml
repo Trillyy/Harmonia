@@ -5,17 +5,14 @@ all-features = true
 
 [advisories]
 yanked = "deny"
+# Crate non mantenuti: segnalati solo se dipendenze dirette del workspace (i transitivi non sono sotto il nostro controllo).
+unmaintained = "workspace"
 # Tutti transitivi via eframe -> accesskit_unix (accessibilità AT-SPI, solo Linux), senza versioni corrette
 # raggiungibili finché egui/accesskit non aggiornano. quick-xml lì legge l'introspezione D-Bus, non input utente.
 # Da rivalutare a ogni aggiornamento di eframe.
 ignore = [
     { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.38 via zbus_xml (accesskit Linux), upstream" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.38 via zbus_xml (accesskit Linux), upstream" },
-    { id = "RUSTSEC-2026-0370", reason = "crate zbus non mantenuto via accesskit Linux, upstream" },
-    { id = "RUSTSEC-2026-0371", reason = "crate zbus non mantenuto via accesskit Linux, upstream" },
-    { id = "RUSTSEC-2026-0372", reason = "crate zbus non mantenuto via accesskit Linux, upstream" },
-    # syntect usa bincode solo per leggere le definizioni di sintassi incorporate nel binario (non input esterno).
-    { id = "RUSTSEC-2025-0141", reason = "bincode non mantenuto via syntect, nessuna alternativa upstream" },
 ]
 
 [licenses]
