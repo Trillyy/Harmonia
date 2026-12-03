@@ -461,22 +461,25 @@ impl GitBackend for GixBackend {
         crate::advanced::stash_drop(handle, index)
     }
 
-    fn commits_since(
+    fn commits_between(
         &self,
         handle: &RepoHandle,
         since: i64,
+        until: i64,
         limit: usize,
     ) -> Result<Vec<CommitSummary>, GitError> {
-        log::commits_since(&Self::repo(handle)?, since, limit)
+        log::commits_between(&Self::repo(handle)?, since, until, limit)
     }
 
     fn grep_log(
         &self,
         handle: &RepoHandle,
-        text: &str,
+        words: &[String],
+        authors: &[String],
         limit: usize,
+        cancel: &Cancel,
     ) -> Result<Vec<CommitSummary>, GitError> {
-        crate::advanced::grep_log(handle, text, limit)
+        crate::advanced::grep_log(handle, words, authors, limit, cancel)
     }
 
     fn file_history(

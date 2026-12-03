@@ -9,6 +9,7 @@ mod bulk_dialog;
 mod bulk_view;
 mod command_palette;
 mod dashboard_view;
+mod date_picker;
 mod detail_view;
 mod file_menu;
 mod file_view;

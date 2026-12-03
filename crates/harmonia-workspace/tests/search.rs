@@ -126,7 +126,8 @@ fn index_and_search() {
     assert!(search::search(&indices, &Query::new("CHIAVE-SEGRETA").unwrap(), 100).is_empty());
     let grep = search::grep_op(
         Arc::new(GixBackend::without_index_refresh()),
-        "chiave-segreta".into(),
+        vec!["chiave-segreta".into()],
+        Vec::new(),
         50,
     );
     let found = grep(
@@ -144,7 +145,7 @@ fn index_and_search() {
 fn timeline_since() {
     let fx = setup();
     let backend: Arc<dyn GitBackend> = Arc::new(GixBackend::without_index_refresh());
-    let op = search::timeline_op(Arc::clone(&backend), 2_000, 100);
+    let op = search::timeline_op(Arc::clone(&backend), 2_000, 3_500, 100);
     let times = |repo: &str| -> Vec<i64> {
         match op(&RepoEntry::new(fx.path(repo)), &Cancel::default(), &mut |_| {}) {
             Outcome::Ok(c) => c.iter().map(|x: &CommitSummary| x.time).collect(),
@@ -152,7 +153,7 @@ fn timeline_since() {
         }
     };
     assert_eq!(times("orders"), [2_000], "solo i commit dalla data di inizio");
-    assert_eq!(times("payments"), [4_000, 3_000], "dal più recente");
+    assert_eq!(times("payments"), [3_000], "solo fino alla data di fine");
     assert!(times("vuoto").is_empty());
     assert!(matches!(
         op(&RepoEntry::new(fx.path("manca")), &Cancel::default(), &mut |_| {}),

@@ -35,14 +35,22 @@ strings! {
     // Ricerca e timeline
     search_index_label => "Indice", "Index";
     search_label => "Ricerca", "Search";
-    search_hint => "Oggetto, autore, SHA o ID ticket (es. JIRA-123)", "Subject, author, SHA or ticket ID (e.g. JIRA-123)";
+    search_hint => "Parole di oggetto, autore, SHA o ticket · \"frase\" · author: repo: sha:", "Words from subject, author, SHA or ticket · \"phrase\" · author: repo: sha:";
+    search_syntax_help => "Tutte le parole devono comparire, in qualsiasi ordine, nell'oggetto o nell'autore.
+\"più parole\" tra virgolette: frase esatta.
+author:ada · repo:ordini · sha:3f2a restringono a quel campo.
+Esempio: JIRA-123 author:ada repo:pagamenti", "Every word must appear, in any order, in the subject or the author.
+\"several words\" in quotes: exact phrase.
+author:ada · repo:orders · sha:3f2a narrow to that field.
+Example: JIRA-123 author:ada repo:payments";
     search_body => "Cerca anche nel corpo dei messaggi", "Also search message bodies";
-    search_body_hint => "git log --grep su ogni repo: più lento, cerca nel messaggio completo", "git log --grep on every repo: slower, searches the full message";
+    search_body_hint => "Cerca anche nel messaggio completo con git log --grep su ogni repo, a ogni pausa di digitazione: più lento", "Also searches the full message with git log --grep on every repo, at every typing pause: slower";
     search_indexing => " · indicizzazione in corso (la ricerca usa la parte pronta)", " · indexing (search uses the part that's ready)";
-    search_most_recent => " (mostrati i più recenti)", " (most recent shown)";
-    timeline_day => "Ultime 24 ore", "Last 24 hours";
-    timeline_week => "Ultimi 7 giorni", "Last 7 days";
-    timeline_month => "Ultimi 30 giorni", "Last 30 days";
+    timeline_from => "Da", "From";
+    timeline_to => "A", "To";
+    date_today => "Oggi", "Today";
+    date_prev_month => "Mese precedente", "Previous month";
+    date_next_month => "Mese successivo", "Next month";
     open_commit_hint => "Doppio clic per aprire il commit", "Double-click to open the commit";
 }
 
@@ -152,6 +160,14 @@ impl Tr {
             self,
             format!("{} per «{text}»{more}", self.n_results(n)),
             format!("{} for «{text}»{more}", self.n_results(n))
+        )
+    }
+
+    pub fn search_most_recent(self, shown: usize) -> String {
+        choose!(
+            self,
+            format!(" (mostrati i {shown} più recenti)"),
+            format!(" ({shown} most recent shown)")
         )
     }
 

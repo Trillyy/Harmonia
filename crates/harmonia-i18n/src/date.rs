@@ -14,6 +14,53 @@ const MONTHS_EN: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+const MONTHS_LONG_IT: [&str; 12] = [
+    "gennaio",
+    "febbraio",
+    "marzo",
+    "aprile",
+    "maggio",
+    "giugno",
+    "luglio",
+    "agosto",
+    "settembre",
+    "ottobre",
+    "novembre",
+    "dicembre",
+];
+const MONTHS_LONG_EN: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// Anno, mese (1-12) e giorno (1-31) di un giorno contato dal 1° gennaio 1970.
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let c = Civil::from_unix(days * 86_400);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    (c.year, c.month as u32, c.day as u32)
+}
+
+/// Giorno contato dal 1° gennaio 1970 di una data (mese 1-12). Algoritmo days_from_civil (Howard Hinnant).
+pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Componenti di data e ora (UTC) di un istante Unix.
 struct Civil {
     year: i64,
@@ -73,6 +120,23 @@ impl Tr {
                 };
                 format!("{date} {h12}:{:02} {suffix}", c.minute)
             }
+        }
+    }
+
+    /// Mese e anno per esteso: `dicembre 2026` / `December 2026`.
+    pub fn month_year(self, year: i64, month: u32) -> String {
+        let m = (month.clamp(1, 12) - 1) as usize;
+        match self.lang() {
+            Lang::It => format!("{} {year}", MONTHS_LONG_IT[m]),
+            Lang::En => format!("{} {year}", MONTHS_LONG_EN[m]),
+        }
+    }
+
+    /// Iniziali dei giorni della settimana, da lunedì.
+    pub fn weekdays_short(self) -> [&'static str; 7] {
+        match self.lang() {
+            Lang::It => ["Lu", "Ma", "Me", "Gi", "Ve", "Sa", "Do"],
+            Lang::En => ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
         }
     }
 

@@ -30,7 +30,8 @@ Altri tasti:
 | Dove | Tasto | Effetto |
 |---|---|---|
 | Command palette | ↑ ↓, Invio, Esc | Scegli, esegui, chiudi |
-| Dashboard | Ctrl+clic, Maiusc+clic | Selezione multipla dei repository |
+| Dashboard | Ctrl+clic, Maiusc+clic, Ctrl+A | Selezione multipla dei repository, tutti quelli visibili |
+| File nella working copy | Ctrl+clic, Maiusc+clic, ↑ ↓, Maiusc+↑ ↓, Ctrl+A, Esc | Scegli più file, spostati, estendi, tutti, uno solo |
 | Diff nella working copy | clic, Maiusc+clic | Scegli una riga, un intervallo di righe |
 | Ovunque | Ctrl++, Ctrl+− | Ingrandisci, riduci l'interfaccia (non rimappabili) |
 

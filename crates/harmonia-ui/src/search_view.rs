@@ -7,15 +7,15 @@ use harmonia_i18n::tr;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use egui::{Align2, FontId, Rect, RichText, Sense, pos2, vec2};
 use harmonia_core::Oid;
-use harmonia_core::repo::CommitSummary;
+use harmonia_core::repo::{Cancel, CommitSummary};
 use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
 use harmonia_workspace::model::same_path;
-use harmonia_workspace::search::{self, Hit, Query, RepoIndex};
+use harmonia_workspace::search::{self, Query, RepoIndex, Results};
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
 use crate::history_view::{Column, header, place};
@@ -27,6 +27,10 @@ const MAX_BODY_HITS_PER_REPO: usize = 200;
 const TIMELINE_PER_REPO: usize = 2000;
 /// Pausa di digitazione prima di cercare.
 const DEBOUNCE: Duration = Duration::from_millis(200);
+/// Pausa più lunga prima di cercare nel corpo: lancia git su ogni repo.
+const BODY_DEBOUNCE: Duration = Duration::from_millis(600);
+/// Giorni mostrati dalla timeline all'apertura (fino a oggi).
+const TIMELINE_DEFAULT_DAYS: i64 = 7;
 
 #[derive(Debug)]
 struct Pending<T> {
@@ -65,23 +69,6 @@ impl<T: Clone + Send + 'static> Pending<T> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Window {
-    Day,
-    Week,
-    Month,
-}
-
-impl Window {
-    fn seconds(self) -> i64 {
-        match self {
-            Self::Day => 86_400,
-            Self::Week => 7 * 86_400,
-            Self::Month => 30 * 86_400,
-        }
-    }
-}
-
 /// Riga di risultati (ricerca, corpo o timeline).
 #[derive(Debug, Clone)]
 struct Row {
@@ -103,11 +90,20 @@ pub struct SearchView {
     searched: Option<String>,
     /// La ricerca va ripetuta: l'indice è cresciuto.
     stale: bool,
-    search_task: Option<Task<Vec<Hit>>>,
+    /// Ricerca in corso e il suo annullamento (un nuovo testo la interrompe invece di aspettarla).
+    search_task: Option<(Task<Option<Results>>, Cancel)>,
     hits: Vec<Row>,
+    /// Risultati in tutto (`hits` tiene solo i più recenti).
+    hits_total: usize,
+    /// Check "Cerca anche nel corpo": la ricerca con git parte da sola dopo una pausa di digitazione.
+    body_enabled: bool,
+    /// Testo cambiato, da cercare nel corpo dopo [`BODY_DEBOUNCE`].
+    body_edited: Option<Instant>,
     body: Option<(String, Pending<Vec<CommitSummary>>)>,
     body_hits: Vec<Row>,
-    window: Window,
+    /// Intervallo della timeline: giorni dal 1970 (UTC), estremi inclusi.
+    timeline_from: i64,
+    timeline_to: i64,
     timeline: Option<Pending<Vec<CommitSummary>>>,
     timeline_rows: Vec<Row>,
     timeline_loaded: bool,
@@ -132,9 +128,13 @@ impl SearchView {
             stale: false,
             search_task: None,
             hits: Vec::new(),
+            hits_total: 0,
+            body_enabled: false,
+            body_edited: None,
             body: None,
             body_hits: Vec::new(),
-            window: Window::Day,
+            timeline_from: crate::date_picker::today() - TIMELINE_DEFAULT_DAYS,
+            timeline_to: crate::date_picker::today(),
             timeline: None,
             timeline_rows: Vec::new(),
             timeline_loaded: false,
@@ -216,38 +216,57 @@ impl SearchView {
             tracing::info!(repos = self.indices.len(), commits, mb, elapsed = ?started.elapsed(), "indice di ricerca pronto");
         }
 
-        // Ricerca dopo una pausa di digitazione, o di nuovo se l'indice è cresciuto.
+        // Ricerca dopo una pausa di digitazione (interrompendo quella in corso, ormai vecchia), o di nuovo se
+        // l'indice è cresciuto e non c'è già una ricerca in corso.
         let due = self.edited.is_some_and(|t| t.elapsed() >= DEBOUNCE);
-        if self.search_task.is_none() && (due || (self.stale && self.searched.is_some())) {
+        let grown = self.stale && self.searched.is_some() && self.search_task.is_none();
+        if due || grown {
             self.edited = None;
             self.stale = false;
+            if let Some((_, cancel)) = self.search_task.take() {
+                cancel.cancel();
+            }
             match Query::new(&self.query) {
                 None => {
                     self.hits.clear();
+                    self.hits_total = 0;
                     self.searched = None;
                 }
                 Some(q) => {
                     let indices: Vec<Arc<RepoIndex>> = self.indices.values().cloned().collect();
                     self.searched = Some(self.query.trim().to_owned());
-                    self.search_task = Some(Task::spawn("search", ctx, move || {
-                        search::search(&indices, &q, MAX_HITS)
-                    }));
+                    let cancel = Cancel::default();
+                    let flag = cancel.clone();
+                    let task = Task::spawn("search", ctx, move || {
+                        search::search_cancellable(&indices, &q, MAX_HITS, &flag)
+                    });
+                    self.search_task = Some((task, cancel));
                 }
             }
         } else if self.edited.is_some() {
             ctx.request_repaint_after(DEBOUNCE);
         }
-        if let Some(hits) = self.search_task.as_ref().and_then(Task::take) {
+        if let Some(results) = self.search_task.as_ref().and_then(|(t, _)| t.take()) {
             self.search_task = None;
-            self.hits = hits
-                .into_iter()
-                .map(|h| Row {
-                    repo: h.repo,
-                    commit: h.commit,
-                })
-                .collect();
+            if let Some(results) = results {
+                self.hits_total = results.total;
+                self.hits = results
+                    .hits
+                    .into_iter()
+                    .map(|h| Row {
+                        repo: h.repo,
+                        commit: h.commit,
+                    })
+                    .collect();
+            }
         }
 
+        if self.body_enabled && self.body_edited.is_some_and(|t| t.elapsed() >= BODY_DEBOUNCE) {
+            self.body_edited = None;
+            self.start_body_search(ctx);
+        } else if self.body_edited.is_some() {
+            ctx.request_repaint_after(BODY_DEBOUNCE);
+        }
         if let Some((_, pending)) = &mut self.body {
             for (repo, outcome) in pending.drain() {
                 if let Outcome::Ok(commits) = outcome {
@@ -276,35 +295,54 @@ impl SearchView {
         }
     }
 
-    fn start_body_search(&mut self, ctx: &egui::Context) {
-        let text = self.query.trim().to_owned();
-        if text.is_empty() {
-            return;
+    /// Ferma la ricerca nel corpo in corso (i processi git vengono chiusi) e ne toglie i risultati.
+    fn stop_body_search(&mut self) {
+        if let Some((_, pending)) = self.body.take() {
+            pending.bulk.cancel();
         }
         self.body_hits.clear();
+    }
+
+    /// Ricerca nel corpo dei messaggi con git, sui repo che passano `repo:`.
+    fn start_body_search(&mut self, ctx: &egui::Context) {
+        self.stop_body_search();
+        let Some(query) = Query::new(&self.query) else {
+            return;
+        };
+        // Solo filtri (author:, sha:...) senza parole: nel corpo non c'è niente da cercare.
+        let Some((words, authors)) = query.body_terms() else {
+            return;
+        };
+        let entries: Vec<RepoEntry> = self
+            .entries
+            .iter()
+            .filter(|e| query.matches_repo(e))
+            .cloned()
+            .collect();
         let ctx = ctx.clone();
-        let op = search::grep_op(Arc::clone(&self.backend), text.clone(), MAX_BODY_HITS_PER_REPO);
-        let n = self.entries.len();
+        let op = search::grep_op(Arc::clone(&self.backend), words, authors, MAX_BODY_HITS_PER_REPO);
+        let n = entries.len();
         let bulk = Bulk::start(
             &self.runner,
             tr().search_label(),
-            self.entries.clone(),
+            entries,
             false,
             op,
             Arc::new(move || ctx.request_repaint()),
         );
-        self.body = Some((text, Pending::new(bulk, n)));
+        self.body = Some((self.query.trim().to_owned(), Pending::new(bulk, n)));
     }
 
     fn start_timeline(&mut self, ctx: &egui::Context) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-        let since = now - self.window.seconds();
+        if let Some(old) = self.timeline.take() {
+            old.bulk.cancel();
+        }
+        let since = self.timeline_from * 86_400;
+        let until = self.timeline_to * 86_400 + 86_399;
         self.timeline_rows.clear();
         self.timeline_loaded = true;
         let ctx = ctx.clone();
-        let op = search::timeline_op(Arc::clone(&self.backend), since, TIMELINE_PER_REPO);
+        let op = search::timeline_op(Arc::clone(&self.backend), since, until, TIMELINE_PER_REPO);
         let n = self.entries.len();
         let bulk = Bulk::start(
             &self.runner,
@@ -335,20 +373,26 @@ impl SearchView {
                         .hint_text(tr().search_hint())
                         .desired_width(360.0),
                 )
-                .text_menu();
+                .text_menu()
+                .on_hover_text(tr().search_syntax_help());
             if edit.changed() {
                 self.edited = Some(Instant::now());
-                self.body = None;
-                self.body_hits.clear();
+                self.stop_body_search();
+                if self.body_enabled {
+                    self.body_edited = Some(Instant::now());
+                }
             }
-            let can_body = !self.query.trim().is_empty()
-                && self.body.as_ref().is_none_or(|(t, _)| t != self.query.trim());
             if ui
-                .add_enabled(can_body, egui::Button::new(tr().search_body()))
+                .checkbox(&mut self.body_enabled, tr().search_body())
                 .on_hover_text(tr().search_body_hint())
-                .clicked()
+                .changed()
             {
-                self.start_body_search(&ctx);
+                self.body_edited = None;
+                if self.body_enabled {
+                    self.start_body_search(&ctx);
+                } else {
+                    self.stop_body_search();
+                }
             }
         });
         let indexed = self.indices.len();
@@ -369,12 +413,12 @@ impl SearchView {
         if let Some(text) = &self.searched {
             ui.label(
                 RichText::new(tr().search_results_for(
-                    self.hits.len(),
+                    self.hits_total,
                     text,
-                    if self.hits.len() >= MAX_HITS {
-                        tr().search_most_recent()
+                    &if self.hits_total > self.hits.len() {
+                        tr().search_most_recent(self.hits.len())
                     } else {
-                        ""
+                        String::new()
                     },
                 ))
                 .strong(),
@@ -398,13 +442,17 @@ impl SearchView {
     /// Scheda "Timeline".
     pub fn show_timeline(&mut self, ui: &mut egui::Ui, theme: &Theme) -> Option<OpenCommit> {
         let ctx = ui.ctx().clone();
-        let before = self.window;
+        let mut changed = false;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.window, Window::Day, tr().timeline_day());
-            ui.selectable_value(&mut self.window, Window::Week, tr().timeline_week());
-            ui.selectable_value(&mut self.window, Window::Month, tr().timeline_month());
-            if ui.button(tr().refresh()).clicked() {
-                self.timeline_loaded = false;
+            ui.label(tr().timeline_from());
+            if crate::date_picker::date_picker(ui, theme, "timeline-from", &mut self.timeline_from) {
+                changed = true;
+                self.timeline_to = self.timeline_to.max(self.timeline_from);
+            }
+            ui.label(tr().timeline_to());
+            if crate::date_picker::date_picker(ui, theme, "timeline-to", &mut self.timeline_to) {
+                changed = true;
+                self.timeline_from = self.timeline_from.min(self.timeline_to);
             }
             if self.timeline.is_some() {
                 ui.spinner();
@@ -415,7 +463,7 @@ impl SearchView {
                     .color(theme.ui.text_muted),
             );
         });
-        if before != self.window || !self.timeline_loaded {
+        if changed || !self.timeline_loaded {
             self.start_timeline(&ctx);
         }
         results_table(ui, theme, "timeline", &self.timeline_rows)

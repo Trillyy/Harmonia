@@ -2568,9 +2568,11 @@ dependencies = [
 name = "harmonia-workspace"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "harmonia-core",
  "harmonia-git",
  "harmonia-i18n",
+ "memchr",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

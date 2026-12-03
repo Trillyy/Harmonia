@@ -6,7 +6,7 @@ use std::time::Instant;
 use harmonia_core::repo::Cancel;
 use harmonia_git::GixBackend;
 use harmonia_workspace::RepoEntry;
-use harmonia_workspace::search::{Query, RepoIndex, search};
+use harmonia_workspace::search::{Query, RepoIndex, search_cancellable};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -27,10 +27,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for text in args {
         let q = Query::new(&text).ok_or("testo vuoto")?;
         let started = Instant::now();
-        let hits = search(&indices, &q, 500);
+        let results = search_cancellable(&indices, &q, 500, &Cancel::default()).ok_or("annullata")?;
         println!(
-            "'{text}': {} risultati (max 500) in {:?}",
-            hits.len(),
+            "'{text}': {} risultati ({} mostrati, max 500) in {:?}",
+            results.total,
+            results.hits.len(),
             started.elapsed()
         );
     }

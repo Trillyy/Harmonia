@@ -108,6 +108,14 @@ pub struct WorkingCopyView {
     runner: Arc<JobRunner>,
     repo: RepoHandle,
     selected: Option<Selected>,
+    /// File scelti con Ctrl/Maiusc+clic o Maiusc+frecce, tutti nella stessa lista (`marked_staged`). Vuoto: solo
+    /// `selected`. Stage, unstage e scarta della lista agiscono su questi quando sono più di uno.
+    marked: Vec<GitPath>,
+    marked_staged: bool,
+    /// Inizio degli intervalli (Maiusc+clic, Maiusc+frecce).
+    file_anchor: Option<GitPath>,
+    /// Selezione spostata dalla tastiera: la riga va portata in vista.
+    scroll_to_selected: bool,
     patch: Option<Result<Arc<LoadedPatch>, String>>,
     patch_task: Option<(Selected, Task<Result<LoadedPatch, String>>)>,
     conflict: Option<ConflictState>,
@@ -136,6 +144,10 @@ impl WorkingCopyView {
             runner,
             repo,
             selected: None,
+            marked: Vec::new(),
+            marked_staged: false,
+            file_anchor: None,
+            scroll_to_selected: false,
             patch: None,
             patch_task: None,
             conflict: None,
@@ -437,6 +449,21 @@ impl WorkingCopyView {
             .iter()
             .filter(|f| f.unstaged.is_some() || f.conflicted)
             .collect();
+        // File scelti passati all'altra lista o spariti (dopo uno stage, un commit...).
+        let side = if self.marked_staged { &staged } else { &unstaged };
+        self.marked.retain(|p| side.iter().any(|f| &f.path == p));
+        // Nessuna scelta (apertura, file spostato da una scrittura): vale il file mostrato.
+        if self.marked.is_empty()
+            && let Some(sel) = &self.selected
+        {
+            self.marked = vec![sel.path.clone()];
+            self.marked_staged = sel.staged;
+            self.file_anchor = Some(sel.path.clone());
+        }
+        self.keyboard(ui, &staged, &unstaged, ctx);
+        let marked_staged = self.marked_files(true, &staged);
+        let marked_unstaged = self.marked_files(false, &unstaged);
+        let scroll = std::mem::take(&mut self.scroll_to_selected);
 
         egui::ScrollArea::vertical()
             .id_salt("wc_lists")
@@ -449,23 +476,28 @@ impl WorkingCopyView {
                             .strong()
                             .color(muted),
                     )
-                    .on_hover_text(tr().help_staged());
+                    .on_hover_text(format!(
+                        "{}\n\n{}",
+                        tr().help_staged(),
+                        tr().wc_files_help()
+                    ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (label, files) = match &marked_staged {
+                            Some(m) => (tr().wc_unstage_selected(m.len()), m.clone()),
+                            None => (tr().wc_unstage_all().to_owned(), staged.clone()),
+                        };
                         if ui
-                            .add_enabled(
-                                !busy && !staged.is_empty(),
-                                egui::Button::new(tr().wc_unstage_all()).small(),
-                            )
+                            .add_enabled(!busy && !files.is_empty(), egui::Button::new(label).small())
                             .clicked()
                         {
-                            let paths: Vec<GitPath> = staged.iter().map(|f| f.path.clone()).collect();
+                            let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
                             self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths));
                         }
                     });
                 });
                 for f in &staged {
-                    if let Some(action) = self.file_row(ui, theme, f, true, busy) {
-                        self.handle_row(action, f, ctx);
+                    if let Some(action) = self.file_row(ui, theme, f, true, busy, scroll) {
+                        self.handle_row(action, f, &staged, ctx);
                     }
                 }
                 ui.add_space(8.0);
@@ -476,32 +508,45 @@ impl WorkingCopyView {
                             .strong()
                             .color(muted),
                     )
-                    .on_hover_text(tr().help_unstaged());
+                    .on_hover_text(format!(
+                        "{}\n\n{}",
+                        tr().help_unstaged(),
+                        tr().wc_files_help()
+                    ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (stage_label, discard_label, files) = match &marked_unstaged {
+                            Some(m) => (
+                                tr().wc_stage_selected(m.len()),
+                                tr().wc_discard_selected(m.len()),
+                                m.clone(),
+                            ),
+                            None => (
+                                tr().wc_stage_all().to_owned(),
+                                tr().wc_discard_menu().to_owned(),
+                                unstaged.clone(),
+                            ),
+                        };
                         if ui
                             .add_enabled(
-                                !busy && !unstaged.is_empty(),
-                                egui::Button::new(tr().wc_discard_menu()).small(),
+                                !busy && !files.is_empty(),
+                                egui::Button::new(discard_label).small(),
                             )
                             .clicked()
                         {
-                            self.confirm = Some(discard_files(unstaged.iter().copied()));
+                            self.confirm = Some(discard_files(files.iter().copied()));
                         }
                         if ui
-                            .add_enabled(
-                                !busy && !unstaged.is_empty(),
-                                egui::Button::new(tr().wc_stage_all()).small(),
-                            )
+                            .add_enabled(!busy && !files.is_empty(), egui::Button::new(stage_label).small())
                             .clicked()
                         {
-                            let paths: Vec<GitPath> = unstaged.iter().map(|f| f.path.clone()).collect();
+                            let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
                             self.submit("Stage", false, ctx, move |b, r| b.stage(r, &paths));
                         }
                     });
                 });
                 for f in &unstaged {
-                    if let Some(action) = self.file_row(ui, theme, f, false, busy) {
-                        self.handle_row(action, f, ctx);
+                    if let Some(action) = self.file_row(ui, theme, f, false, busy, scroll) {
+                        self.handle_row(action, f, &unstaged, ctx);
                     }
                 }
                 if status.files.is_empty() {
@@ -510,24 +555,192 @@ impl WorkingCopyView {
             });
     }
 
-    fn handle_row(&mut self, action: RowAction, f: &FileStatus, ctx: &egui::Context) {
-        let path = f.path.clone();
-        match action {
-            RowAction::Select { staged } => {
-                let untracked = !staged && matches!(f.unstaged, Some(Change::Untracked));
-                self.select(
-                    Selected {
-                        path,
-                        staged,
-                        untracked,
-                        conflicted: !staged && f.conflicted,
-                    },
-                    ctx,
-                );
+    /// File scelti di una lista, se sono più di uno (altrimenti i bottoni della lista agiscono su tutti).
+    fn marked_files<'a>(&self, staged: bool, list: &[&'a FileStatus]) -> Option<Vec<&'a FileStatus>> {
+        (self.marked_staged == staged && self.marked.len() > 1).then(|| {
+            list.iter()
+                .filter(|f| self.marked.contains(&f.path))
+                .copied()
+                .collect()
+        })
+    }
+
+    fn is_marked(&self, path: &GitPath, staged: bool) -> bool {
+        self.marked_staged == staged && self.marked.contains(path)
+    }
+
+    /// Mostra il diff del file e ne fa la sola scelta (clic semplice, frecce).
+    fn select_file(&mut self, f: &FileStatus, staged: bool, ctx: &egui::Context) {
+        self.marked = vec![f.path.clone()];
+        self.marked_staged = staged;
+        self.file_anchor = Some(f.path.clone());
+        self.show_file(f, staged, ctx);
+    }
+
+    /// Mostra il diff del file senza cambiare i file scelti.
+    fn show_file(&mut self, f: &FileStatus, staged: bool, ctx: &egui::Context) {
+        let untracked = !staged && matches!(f.unstaged, Some(Change::Untracked));
+        self.select(
+            Selected {
+                path: f.path.clone(),
+                staged,
+                untracked,
+                conflicted: !staged && f.conflicted,
+            },
+            ctx,
+        );
+    }
+
+    /// Sceglie i file da `anchor` a `to` (posizioni in `list`) e mostra il diff di `to`.
+    fn select_range(
+        &mut self,
+        list: &[&FileStatus],
+        staged: bool,
+        anchor: usize,
+        to: usize,
+        ctx: &egui::Context,
+    ) {
+        let (a, b) = (anchor.min(to), anchor.max(to));
+        self.marked = list[a..=b].iter().map(|f| f.path.clone()).collect();
+        self.marked_staged = staged;
+        self.show_file(list[to], staged, ctx);
+    }
+
+    /// Clic su un file: semplice, Ctrl (aggiunge o toglie) o Maiusc (intervallo dall'ultimo clic).
+    fn click_file(
+        &mut self,
+        f: &FileStatus,
+        staged: bool,
+        modifiers: egui::Modifiers,
+        list: &[&FileStatus],
+        ctx: &egui::Context,
+    ) {
+        let same_side = self.marked_staged == staged && !self.marked.is_empty();
+        if modifiers.shift
+            && same_side
+            && let Some(anchor) = self
+                .file_anchor
+                .as_ref()
+                .and_then(|a| list.iter().position(|x| &x.path == a))
+            && let Some(to) = list.iter().position(|x| x.path == f.path)
+        {
+            self.select_range(list, staged, anchor, to, ctx);
+        } else if modifiers.command && same_side {
+            self.file_anchor = Some(f.path.clone());
+            if let Some(i) = self.marked.iter().position(|p| p == &f.path) {
+                if self.marked.len() == 1 {
+                    return;
+                }
+                self.marked.remove(i);
+                // Tolto il file mostrato: si mostra l'ultimo rimasto.
+                let showing = self.selected.as_ref().is_some_and(|s| s.path == f.path);
+                if showing
+                    && let Some(other) = self
+                        .marked
+                        .last()
+                        .and_then(|p| list.iter().find(|x| &x.path == p))
+                {
+                    self.show_file(other, staged, ctx);
+                }
+            } else {
+                self.marked.push(f.path.clone());
+                self.show_file(f, staged, ctx);
             }
-            RowAction::Stage => self.submit("Stage", false, ctx, move |b, r| b.stage(r, &[path])),
-            RowAction::Unstage => self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &[path])),
-            RowAction::Discard => self.confirm = Some(discard_files(std::iter::once(f))),
+        } else {
+            self.select_file(f, staged, ctx);
+        }
+    }
+
+    /// Tastiera sulla lista dei file (senza un campo di testo attivo): frecce, Maiusc+frecce, Ctrl+A, Esc.
+    fn keyboard(
+        &mut self,
+        ui: &egui::Ui,
+        staged: &[&FileStatus],
+        unstaged: &[&FileStatus],
+        ctx: &egui::Context,
+    ) {
+        use egui::{Key, Modifiers};
+        if ui.memory(|m| m.focused().is_some()) || self.confirm.is_some() {
+            return;
+        }
+        let Some(sel) = self.selected.clone() else { return };
+        let list = if sel.staged { staged } else { unstaged };
+        let Some(pos) = list.iter().position(|f| f.path == sel.path) else {
+            return;
+        };
+        let (up, down, ext_up, ext_down, all, esc) = ui.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(Modifiers::SHIFT, Key::ArrowUp),
+                i.consume_key(Modifiers::SHIFT, Key::ArrowDown),
+                i.consume_key(Modifiers::COMMAND, Key::A),
+                i.consume_key(Modifiers::NONE, Key::Escape),
+            )
+        });
+        if up || down {
+            // Le due liste si percorrono come una sola: prima i file in stage, poi gli altri.
+            let flat: Vec<(&FileStatus, bool)> = staged
+                .iter()
+                .map(|f| (*f, true))
+                .chain(unstaged.iter().map(|f| (*f, false)))
+                .collect();
+            let here = if sel.staged { pos } else { staged.len() + pos };
+            let next = if up {
+                here.checked_sub(1)
+            } else {
+                Some(here + 1).filter(|&n| n < flat.len())
+            };
+            if let Some((f, side)) = next.map(|n| flat[n]) {
+                self.select_file(f, side, ctx);
+                self.scroll_to_selected = true;
+            }
+        } else if ext_up || ext_down {
+            let to = if ext_up {
+                pos.saturating_sub(1)
+            } else {
+                (pos + 1).min(list.len() - 1)
+            };
+            let anchor = self
+                .file_anchor
+                .as_ref()
+                .filter(|_| self.marked_staged == sel.staged)
+                .and_then(|a| list.iter().position(|f| &f.path == a))
+                .unwrap_or(pos);
+            self.file_anchor = Some(list[anchor].path.clone());
+            self.select_range(list, sel.staged, anchor, to, ctx);
+            self.scroll_to_selected = true;
+        } else if all {
+            self.marked = list.iter().map(|f| f.path.clone()).collect();
+            self.marked_staged = sel.staged;
+        } else if esc {
+            self.marked = vec![sel.path.clone()];
+            self.marked_staged = sel.staged;
+            self.file_anchor = Some(sel.path);
+        }
+    }
+
+    fn handle_row(&mut self, action: RowAction, f: &FileStatus, list: &[&FileStatus], ctx: &egui::Context) {
+        let path = f.path.clone();
+        // Bottone o menu su un file tra quelli scelti: l'azione vale per tutti.
+        let side = matches!(action, RowAction::Unstage);
+        let group: Vec<&FileStatus> = match action {
+            RowAction::Stage | RowAction::Unstage | RowAction::Discard
+                if self.is_marked(&path, side) && self.marked.len() > 1 =>
+            {
+                list.iter()
+                    .filter(|x| self.marked.contains(&x.path))
+                    .copied()
+                    .collect()
+            }
+            _ => vec![f],
+        };
+        let paths: Vec<GitPath> = group.iter().map(|x| x.path.clone()).collect();
+        match action {
+            RowAction::Select { staged, modifiers } => self.click_file(f, staged, modifiers, list, ctx),
+            RowAction::Stage => self.submit("Stage", false, ctx, move |b, r| b.stage(r, &paths)),
+            RowAction::Unstage => self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths)),
+            RowAction::Discard => self.confirm = Some(discard_files(group.into_iter())),
             RowAction::History => self.file_request = Some((path, crate::file_view::FileTab::History)),
             RowAction::Blame => self.file_request = Some((path, crate::file_view::FileTab::Blame)),
         }
@@ -540,6 +753,7 @@ impl WorkingCopyView {
         f: &FileStatus,
         staged: bool,
         busy: bool,
+        scroll: bool,
     ) -> Option<RowAction> {
         let change = if staged {
             f.staged.as_ref()
@@ -558,10 +772,11 @@ impl WorkingCopyView {
             };
             (c.letter().to_string(), color)
         };
-        let is_selected = self
+        let showing = self
             .selected
             .as_ref()
             .is_some_and(|s| s.path == f.path && s.staged == staged);
+        let is_selected = showing || self.is_marked(&f.path, staged);
         let mut action = None;
         ui.horizontal(|ui| {
             let (button, hint) = if staged {
@@ -604,8 +819,12 @@ impl WorkingCopyView {
             let response = ui
                 .add(egui::Button::selectable(is_selected, job).truncate())
                 .on_hover_text(f.path.display());
+            if scroll && showing {
+                response.scroll_to_me(None);
+            }
             if response.clicked() {
-                action = Some(RowAction::Select { staged });
+                let modifiers = ui.input(|i| i.modifiers);
+                action = Some(RowAction::Select { staged, modifiers });
             }
             response.context_menu(|ui| {
                 if ui
@@ -1138,7 +1357,10 @@ impl WorkingCopyView {
 
 #[derive(Debug, Clone, Copy)]
 enum RowAction {
-    Select { staged: bool },
+    Select {
+        staged: bool,
+        modifiers: egui::Modifiers,
+    },
     Stage,
     Unstage,
     Discard,

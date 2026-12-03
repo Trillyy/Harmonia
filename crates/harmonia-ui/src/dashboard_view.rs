@@ -31,6 +31,31 @@ struct Row {
     entry: RepoEntry,
     result: Option<Outcome<RepoSnapshot>>,
     loading: bool,
+    /// Nome, branch e tag in minuscolo: il testo su cui lavora il filtro.
+    key: String,
+    /// Nome in minuscolo, per l'ordinamento.
+    name_lower: String,
+}
+
+impl Row {
+    fn new(entry: RepoEntry) -> Self {
+        let mut row = Self {
+            entry,
+            result: None,
+            loading: true,
+            key: String::new(),
+            name_lower: String::new(),
+        };
+        row.update_keys();
+        row
+    }
+
+    /// Ricalcola i testi per filtro e ordinamento (dopo un cambio di entry o di stato).
+    fn update_keys(&mut self) {
+        let branch = snapshot(self).map(RepoSnapshot::branch).unwrap_or_default();
+        self.name_lower = self.entry.name().to_lowercase();
+        self.key = format!("{} {} {}", self.name_lower, branch, self.entry.tags.join(" ")).to_lowercase();
+    }
 }
 
 #[derive(Debug)]
@@ -57,13 +82,9 @@ enum SortKey {
     LastFetch,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Filter {
     text: String,
-    dirty: bool,
-    behind: bool,
-    ahead: bool,
-    problems: bool,
 }
 
 /// Azione richiesta dalla dashboard all'app.
@@ -85,6 +106,10 @@ pub struct DashboardView {
     pending: Vec<PendingLoad>,
     filter: Filter,
     sort: (SortKey, bool),
+    /// Righe visibili nell'ordine scelto, ricalcolate solo quando cambiano dati, filtro o ordinamento.
+    order: Vec<usize>,
+    /// Filtro e ordinamento con cui è stato calcolato `order`; `None`: da ricalcolare.
+    order_for: Option<(Filter, (SortKey, bool))>,
     /// Repo selezionati (Ctrl/Maiusc+clic): le operazioni di massa agiscono su questi, o su tutti se vuota.
     selection: Vec<PathBuf>,
     /// Ultima riga cliccata senza Maiusc (inizio degli intervalli).
@@ -114,6 +139,8 @@ impl DashboardView {
             pending: Vec::new(),
             filter: Filter::default(),
             sort: (SortKey::Name, true),
+            order: Vec::new(),
+            order_for: None,
             selection: Vec::new(),
             anchor: None,
             watch_starting: Vec::new(),
@@ -139,18 +166,18 @@ impl DashboardView {
             .cloned()
             .collect();
         for entry in &new {
-            self.rows.push(Row {
-                entry: entry.clone(),
-                result: None,
-                loading: true,
-            });
+            self.rows.push(Row::new(entry.clone()));
         }
         // Alias, tag e URL possono essere cambiati.
         for row in &mut self.rows {
-            if let Some(e) = ws.repos.iter().find(|e| same_path(&e.path, &row.entry.path)) {
+            if let Some(e) = ws.repos.iter().find(|e| same_path(&e.path, &row.entry.path))
+                && *e != row.entry
+            {
                 row.entry = e.clone();
+                row.update_keys();
             }
         }
+        self.order_for = None;
         if !new.is_empty() {
             self.load(new, ctx);
         }
@@ -325,6 +352,8 @@ impl DashboardView {
                 self.watch_starting.push((path.clone(), task));
             }
             row.result = Some(outcome);
+            row.update_keys();
+            self.order_for = None;
         }
         if self.full_load.is_none() && !self.rows.is_empty() && self.rows.iter().all(|r| !r.loading) {
             let elapsed = self.load_started.elapsed();
@@ -382,39 +411,46 @@ impl DashboardView {
         text
     }
 
-    fn passes(&self, row: &Row) -> bool {
-        let f = &self.filter;
-        let text = f.text.trim().to_lowercase();
-        if !text.is_empty() {
-            let branch = snapshot(row).map(RepoSnapshot::branch).unwrap_or_default();
-            let haystack =
-                format!("{} {} {}", row.entry.name(), branch, row.entry.tags.join(" ")).to_lowercase();
-            if !haystack.contains(&text) {
-                return false;
-            }
+    /// La riga passa il filtro? `words`: parole del filtro in minuscolo, tutte richieste.
+    fn passes(row: &Row, words: &[&str]) -> bool {
+        words.iter().all(|w| row.key.contains(w))
+    }
+
+    /// Seleziona tutti i repo visibili (filtro applicato).
+    fn select_all(&mut self) {
+        self.refresh_order();
+        self.selection = self
+            .order
+            .iter()
+            .map(|&i| self.rows[i].entry.path.clone())
+            .collect();
+    }
+
+    /// Ricalcola `order` se dati, filtro o ordinamento sono cambiati dall'ultima volta.
+    fn refresh_order(&mut self) {
+        if self
+            .order_for
+            .as_ref()
+            .is_some_and(|(f, s)| *f == self.filter && *s == self.sort)
+        {
+            return;
         }
-        let snap = snapshot(row);
-        let d = snap.and_then(divergence).unwrap_or_default();
-        (!f.dirty || snap.is_some_and(|s| s.status.is_dirty()))
-            && (!f.behind || d.behind > 0)
-            && (!f.ahead || d.ahead > 0)
-            && (!f.problems || has_problem(row))
+        self.order = self.ordered();
+        self.order_for = Some((self.filter.clone(), self.sort));
     }
 
     fn ordered(&self) -> Vec<usize> {
+        let text = self.filter.text.to_lowercase();
+        let words: Vec<&str> = text.split_whitespace().collect();
         let mut idx: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| self.passes(&self.rows[i]))
+            .filter(|&i| Self::passes(&self.rows[i], &words))
             .collect();
         let (key, asc) = self.sort;
         idx.sort_by(|&a, &b| {
             let (ra, rb) = (&self.rows[a], &self.rows[b]);
             let (sa, sb) = (snapshot(ra), snapshot(rb));
             let ord = match key {
-                SortKey::Name => ra
-                    .entry
-                    .name()
-                    .to_lowercase()
-                    .cmp(&rb.entry.name().to_lowercase()),
+                SortKey::Name => ra.name_lower.cmp(&rb.name_lower),
                 SortKey::Branch => sa.map(RepoSnapshot::branch).cmp(&sb.map(RepoSnapshot::branch)),
                 SortKey::Sync => {
                     let k = |s: Option<&RepoSnapshot>| s.and_then(divergence).map(|d| (d.behind, d.ahead));
@@ -476,35 +512,33 @@ impl DashboardView {
                     .map(|(e, id)| DashboardAction::OpenCommit(e, id));
             }
         }
-        ui.horizontal(|ui| {
+        // Una sola riga: filtri a sinistra, selezione a destra (a capo solo se la finestra è stretta).
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter.text)
                     .hint_text(tr().dash_filter_hint())
-                    .desired_width(220.0),
+                    .desired_width(200.0),
             )
-            .text_menu();
-            ui.checkbox(&mut self.filter.dirty, tr().dash_filter_dirty());
-            ui.checkbox(&mut self.filter.behind, tr().dash_filter_behind());
-            ui.checkbox(&mut self.filter.ahead, tr().dash_filter_ahead());
-            ui.checkbox(&mut self.filter.problems, tr().dash_filter_problems());
+            .text_menu()
+            .on_hover_text(tr().dash_filter_help());
             ui.separator();
-            columns_menu(ui);
-        });
-        ui.horizontal(|ui| {
             let n = self.selection.len();
-            let text = if n == 0 {
-                tr().dash_no_selection().to_owned()
+            let (text, help) = if n == 0 {
+                (
+                    tr().dash_no_selection_short().to_owned(),
+                    format!("{}\n{}", tr().dash_no_selection(), tr().dash_selection_help()),
+                )
             } else {
-                tr().n_selected_repos(n)
+                (tr().n_selected_repos(n), tr().dash_selection_help().to_owned())
             };
-            ui.label(RichText::new(text).small().color(muted));
+            ui.label(RichText::new(text).small().color(muted))
+                .on_hover_text(help);
             if ui
                 .small_button(tr().dash_select_all())
                 .on_hover_text(tr().dash_select_all_hint())
                 .clicked()
             {
-                let order = self.ordered();
-                self.selection = order.iter().map(|&i| self.rows[i].entry.path.clone()).collect();
+                self.select_all();
             }
             if n > 0 && ui.small_button(tr().dash_select_none()).clicked() {
                 self.selection.clear();
@@ -513,21 +547,46 @@ impl DashboardView {
             if missing > 0 && ui.small_button(tr().dash_clone_missing(missing)).clicked() {
                 action = Some(DashboardAction::CloneMissing);
             }
-            ui.label(RichText::new(tr().dash_selection_help()).small().color(muted));
         });
         ui.add_space(4.0);
+        // Ctrl+A (Cmd+A su macOS): tutti i repo visibili. Solo senza un campo di testo attivo, dove Ctrl+A
+        // seleziona il testo.
+        if ui.memory(|m| m.focused().is_none())
+            && ui
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
+        {
+            self.select_all();
+        }
 
         if self.rows.is_empty() {
             ui.label(RichText::new(tr().dash_empty()).color(muted));
             return None;
         }
-        let order = self.ordered();
+        self.refresh_order();
+        if self.order.is_empty() {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr().dash_no_match()).color(muted));
+                if ui.small_button(tr().dash_clear_filters()).clicked() {
+                    self.filter = Filter::default();
+                }
+            });
+            return action;
+        }
+        let order = std::mem::take(&mut self.order);
+        let sort = self.sort;
         let (clicked, open) = self.list(ui, theme, &order);
         if let Some(entry) = open {
             action = Some(DashboardAction::OpenRepo(entry));
         }
         if let Some((position, modifiers)) = clicked {
             self.click(&order, position, modifiers);
+        }
+        self.order = order;
+        if self.sort != sort {
+            // Ordinamento cambiato dall'intestazione: la lista si rifà al prossimo frame.
+            ui.ctx().request_repaint();
         }
         action
     }
@@ -778,7 +837,7 @@ impl Col {
         }
     }
 
-    /// Nome nel menu "Colonne".
+    /// Nome nel menu delle colonne.
     fn label(self) -> &'static str {
         match self {
             Self::Repo => "Repo",
@@ -857,12 +916,7 @@ fn cell(ui: &mut egui::Ui, theme: &Theme, col: Col, row: &Row, snap: Option<&Rep
     }
 }
 
-/// Menu per mostrare o nascondere le colonne (ricordato per workspace).
-fn columns_menu(ui: &mut egui::Ui) {
-    ui.menu_button(tr().dash_columns(), columns_menu_items);
-}
-
-/// Voci per mostrare o nascondere le colonne: nel menu "Colonne" e col tasto destro sull'intestazione.
+/// Voci per mostrare o nascondere le colonne (tasto destro sull'intestazione; ricordate per workspace).
 fn columns_menu_items(ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     for c in Col::ALL.iter().copied().filter(|c| *c != Col::Repo) {
@@ -882,14 +936,6 @@ fn snapshot(row: &Row) -> Option<&RepoSnapshot> {
 
 fn divergence(s: &RepoSnapshot) -> Option<harmonia_core::repo::Divergence> {
     s.status.upstream.as_ref().and_then(|u| u.divergence)
-}
-
-fn has_problem(row: &Row) -> bool {
-    match &row.result {
-        Some(Outcome::Failed(_) | Outcome::Skipped(_)) => true,
-        Some(Outcome::Ok(s)) => s.status.conflicts() > 0 || s.status.in_progress.is_some(),
-        None => false,
-    }
 }
 
 fn count(n: u32) -> String {

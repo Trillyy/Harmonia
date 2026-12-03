@@ -10,6 +10,7 @@ strings! {
     wc_unstage_all => "Unstage tutto", "Unstage all";
     wc_discard_menu => "Scarta…", "Discard…";
     wc_stage_all => "Stage tutto", "Stage all";
+    wc_files_help => "Ctrl+clic e Maiusc+clic per scegliere più file; ↑ ↓ per spostarsi, Maiusc+↑ ↓ per estendere, Ctrl+A per tutti quelli della lista, Esc per tornare a uno", "Ctrl+click and Shift+click to choose several files; ↑ ↓ to move, Shift+↑ ↓ to extend, Ctrl+A for the whole list, Esc to go back to one";
     wc_no_changes => "Nessuna modifica nella working copy", "No changes in the working copy";
     wc_discard_changes => "Scarta modifiche…", "Discard changes…";
     wc_subject_hint => "Oggetto (riga di riepilogo)", "Subject (summary line)";
@@ -59,6 +60,30 @@ strings! {
 }
 
 impl Tr {
+    pub fn wc_stage_selected(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Stage selezionati ({n})"),
+            format!("Stage selected ({n})")
+        )
+    }
+
+    pub fn wc_unstage_selected(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Unstage selezionati ({n})"),
+            format!("Unstage selected ({n})")
+        )
+    }
+
+    pub fn wc_discard_selected(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Scarta selezionati ({n})…"),
+            format!("Discard selected ({n})…")
+        )
+    }
+
     pub fn wc_staged_header(self, n: usize) -> String {
         choose!(self, format!("IN STAGE  {n}"), format!("STAGED  {n}"))
     }

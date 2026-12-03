@@ -14,6 +14,9 @@ use harmonia_core::repo::{
 use crate::GitError;
 use crate::cli::{run, run_local};
 
+/// Limite di sicurezza per una ricerca nel corpo dei messaggi.
+const GREP_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// `git mergetool` apre un programma esterno e aspetta che l'utente lo chiuda.
 const MERGETOOL_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
 const BLAME_TIMEOUT: Duration = Duration::from_secs(300);
@@ -306,26 +309,28 @@ pub(crate) fn blame(
     Ok(lines)
 }
 
-/// Commit (di tutti i ref) il cui messaggio completo contiene `text`, senza distinzione di maiuscole.
-pub(crate) fn grep_log(repo: &RepoHandle, text: &str, limit: usize) -> Result<Vec<CommitSummary>, GitError> {
+/// Commit (di tutti i ref) il cui messaggio completo contiene tutte le `words`, senza distinzione di maiuscole;
+/// con `authors`, solo di un autore che ne contiene uno. Annullabile: il processo git viene chiuso.
+pub(crate) fn grep_log(
+    repo: &RepoHandle,
+    words: &[String],
+    authors: &[String],
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Vec<CommitSummary>, GitError> {
     let max = format!("--max-count={limit}");
     // `--` prima dell'eventuale testo che inizia con `-` non serve: `--grep=` lo racchiude.
-    let pattern = format!("--grep={text}");
+    let patterns: Vec<String> = words
+        .iter()
+        .map(|w| format!("--grep={w}"))
+        .chain(authors.iter().map(|a| format!("--author={a}")))
+        .collect();
     let dir = repo.work_dir.clone().unwrap_or_else(|| repo.git_dir.clone());
-    let out = run_local(
-        &dir,
-        &[
-            "log",
-            "--all",
-            "-i",
-            "-F",
-            &pattern,
-            &max,
-            "--format=%H%x00%an%x00%ct%x00%s",
-        ],
-        None,
-    )?;
-    Ok(String::from_utf8_lossy(&out)
+    let mut args = vec!["log", "--all", "-i", "-F", "--all-match"];
+    args.extend(patterns.iter().map(String::as_str));
+    args.extend([max.as_str(), "--format=%H%x00%an%x00%ct%x00%s"]);
+    let out = run(&dir, &args, GREP_TIMEOUT, cancel, &mut |_| {})?;
+    Ok(out
         .lines()
         .filter_map(|line| {
             let mut f = line.split('\0');

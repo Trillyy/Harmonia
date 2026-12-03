@@ -13,6 +13,12 @@ Un clic su un file mostra il diff a destra. Per spostare i file:
 - il pulsante **+** accanto a un file lo mette in stage, **−** lo toglie;
 - **Stage tutto** / **Unstage tutto** in cima alle liste agiscono su tutti i file.
 
+**Più file insieme**: Ctrl+clic aggiunge o toglie un file dalla scelta, Maiusc+clic sceglie un intervallo (sempre
+nella stessa lista). Con la tastiera: ↑ ↓ per spostarsi tra i file, Maiusc+↑ ↓ per estendere la scelta, Ctrl+A
+per tutti i file della lista, Esc per tornare a un solo file. Con più file scelti i pulsanti in cima alla lista
+diventano **Stage selezionati**, **Unstage selezionati** e **Scarta selezionati…**; anche **+**, **−** e
+*Scarta modifiche…* su uno dei file scelti agiscono su tutti. Il diff mostra l'ultimo file cliccato.
+
 Tasto destro su un file per **History del file**, **Blame** e, per i file non in stage, **Scarta modifiche…**.
 **Scarta…** in cima alla lista *Non in stage* scarta tutte le modifiche non in stage.
 

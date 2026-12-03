@@ -263,16 +263,26 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     // --- Ricerca e timeline ---
 
-    /// Commit con data dal momento `since` (secondi Unix) in poi, di tutti i ref, dal più recente.
-    fn commits_since(
+    /// Commit con data tra `since` e `until` (secondi Unix, inclusi), di tutti i ref, dal più recente, al
+    /// massimo `limit`.
+    fn commits_between(
         &self,
         repo: &RepoHandle,
         since: i64,
+        until: i64,
         limit: usize,
     ) -> Result<Vec<CommitSummary>, GitError>;
 
-    /// Commit il cui messaggio **completo** (anche il corpo) contiene `text`, senza distinzione di maiuscole.
-    fn grep_log(&self, repo: &RepoHandle, text: &str, limit: usize) -> Result<Vec<CommitSummary>, GitError>;
+    /// Commit il cui messaggio **completo** (anche il corpo) contiene tutte le `words`, senza distinzione di
+    /// maiuscole; con `authors`, solo di un autore che ne contiene uno. Annullabile (il processo git viene chiuso).
+    fn grep_log(
+        &self,
+        repo: &RepoHandle,
+        words: &[String],
+        authors: &[String],
+        limit: usize,
+        cancel: &Cancel,
+    ) -> Result<Vec<CommitSummary>, GitError>;
 
     // --- File ---
 

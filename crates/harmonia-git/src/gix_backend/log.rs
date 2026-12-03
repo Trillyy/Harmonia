@@ -249,12 +249,14 @@ impl Emitter {
     }
 }
 
-/// Commit di tutti i ref con data di commit dal momento `since` (secondi Unix) in poi, dal più recente,
-/// al massimo `limit`. La visita si ferma da sola appena non restano commit più recenti del limite: costa
-/// in proporzione ai commit recenti, non a tutta la history.
-pub(super) fn commits_since(
+/// Commit di tutti i ref con data di commit tra `since` e `until` (secondi Unix, inclusi), dal più recente,
+/// al massimo `limit`. La visita si ferma da sola appena non restano commit più recenti di `since`: costa in
+/// proporzione ai commit da `since` a oggi, non a tutta la history. Quelli dopo `until` si scartano senza
+/// leggerne il messaggio.
+pub(super) fn commits_between(
     repo: &gix::Repository,
     since: i64,
+    until: i64,
     limit: usize,
 ) -> Result<Vec<harmonia_core::repo::CommitSummary>, GitError> {
     let tips = tips(repo)?;
@@ -270,8 +272,14 @@ pub(super) fn commits_since(
         .all()
         .map_err(|e| GitError::Walk(e.to_string()))?;
     let mut out = Vec::new();
-    for info in walk.take(limit) {
+    for info in walk {
+        if out.len() >= limit {
+            break;
+        }
         let info = info.map_err(|e| GitError::Walk(e.to_string()))?;
+        if info.commit_time.unwrap_or_default() > until {
+            continue;
+        }
         let commit = info.object().map_err(|e| GitError::Walk(e.to_string()))?;
         let decoded = commit.decode().map_err(|e| GitError::Walk(e.to_string()))?;
         out.push(harmonia_core::repo::CommitSummary {
