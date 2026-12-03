@@ -583,23 +583,38 @@ impl RepoView {
                 .id_salt("branches")
                 .default_open(true)
                 .show(ui, |ui| {
-                    // Righe alte quanto il testo, come i branch remoti: `horizontal` userebbe l'altezza minima dei
-                    // widget interattivi.
-                    ui.spacing_mut().interact_size.y = 0.0;
                     for b in &refs.local {
-                        let row = ui.horizontal(|ui| {
-                            let text = RichText::new(&b.name);
-                            let text = if b.is_head {
-                                text.strong().color(theme.refs.head)
-                            } else {
-                                text.color(theme.ui.text)
-                            };
-                            // Non selezionabile: una label selezionabile cattura i clic e la riga non li riceve.
-                            ui.add(egui::Label::new(text).selectable(false));
-                            if let Some(d) = b.upstream.as_ref().and_then(|u| u.divergence) {
-                                divergence_labels(ui, theme, d, false);
+                        let name = RichText::new(&b.name);
+                        let name = if b.is_head {
+                            name.strong().color(theme.refs.head)
+                        } else {
+                            name.color(theme.ui.text)
+                        };
+                        let mut job = egui::text::LayoutJob::default();
+                        let style = ui.style().clone();
+                        let append = |job: &mut egui::text::LayoutJob, text: RichText| {
+                            text.append_to(
+                                job,
+                                &style,
+                                egui::FontSelection::Default,
+                                egui::Align::Center,
+                            );
+                        };
+                        append(&mut job, name);
+                        if let Some(d) = b.upstream.as_ref().and_then(|u| u.divergence) {
+                            for (text, color) in divergence_parts(d, theme) {
+                                append(&mut job, RichText::new(" "));
+                                append(
+                                    &mut job,
+                                    RichText::new(text).family(egui::FontFamily::Monospace).color(color),
+                                );
                             }
-                        });
+                        }
+                        let row = ui.add(
+                            egui::Label::new(job)
+                                .selectable(false)
+                                .sense(egui::Sense::click()),
+                        );
                         let can_switch = !b.is_head && !busy;
                         let mut tip = b.upstream.as_ref().map_or_else(
                             || format!("{}\n\n{}", tr().repo_no_upstream(), tr().help_no_upstream()),
@@ -612,7 +627,7 @@ impl RepoView {
                         {
                             tip = format!("{tip}\n\n{}", tr().help_divergence());
                         }
-                        let mut response = row.response.interact(egui::Sense::click()).on_hover_text(tip);
+                        let mut response = row.on_hover_text(tip);
                         if can_switch {
                             response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                         }
@@ -1491,8 +1506,25 @@ fn count_text(n: u32) -> String {
     }
 }
 
+/// Testi e colori degli indicatori ↑ avanti / ↓ indietro (solo quelli diversi da zero).
+fn divergence_parts(d: Divergence, theme: &Theme) -> impl Iterator<Item = (String, egui::Color32)> {
+    let ahead = (d.ahead > 0).then(|| {
+        (
+            format!("{}{}", crate::icons::Icon::Ahead.text(), count_text(d.ahead)),
+            theme.status.ahead,
+        )
+    });
+    let behind = (d.behind > 0).then(|| {
+        (
+            format!("{}{}", crate::icons::Icon::Behind.text(), count_text(d.behind)),
+            theme.status.behind,
+        )
+    });
+    ahead.into_iter().chain(behind)
+}
+
 fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: bool) {
-    let mut put = |text: String, color| {
+    for (text, color) in divergence_parts(d, theme) {
         // Monospace: i font integrati hanno le frecce solo nella famiglia monospace (icone SVG in M5b).
         let t = RichText::new(text)
             .family(egui::FontFamily::Monospace)
@@ -1504,18 +1536,6 @@ fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: boo
             t
         })
         .on_hover_text(tr().help_divergence());
-    };
-    if d.ahead > 0 {
-        put(
-            format!("{}{}", crate::icons::Icon::Ahead.text(), count_text(d.ahead)),
-            theme.status.ahead,
-        );
-    }
-    if d.behind > 0 {
-        put(
-            format!("{}{}", crate::icons::Icon::Behind.text(), count_text(d.behind)),
-            theme.status.behind,
-        );
     }
 }
 
