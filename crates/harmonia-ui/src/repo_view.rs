@@ -583,6 +583,9 @@ impl RepoView {
                 .id_salt("branches")
                 .default_open(true)
                 .show(ui, |ui| {
+                    // Righe alte quanto il testo, come i branch remoti: `horizontal` userebbe l'altezza minima dei
+                    // widget interattivi.
+                    ui.spacing_mut().interact_size.y = 0.0;
                     for b in &refs.local {
                         let row = ui.horizontal(|ui| {
                             let text = RichText::new(&b.name);
