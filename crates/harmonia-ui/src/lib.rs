@@ -1517,20 +1517,44 @@ impl eframe::App for HarmoniaApp {
                 } else {
                     None
                 };
-                let actions = self.panel.show(
-                    ui,
-                    &theme,
-                    &self.theme_names,
-                    &mut self.workspaces,
-                    self.active_ws.as_ref(),
-                    active_repo.as_deref(),
-                );
+                let split = self.center == Center::Repo && self.repo.is_some();
+                let actions = if split {
+                    let max = (ui.available_height() - 80.0).max(60.0);
+                    let top = crate::layout::top(ui.ctx(), "sidebar_ws", 220.0)
+                        .frame(Frame::new())
+                        .resizable(true)
+                        .size_range(60.0..=max)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("sidebar-ws")
+                                .auto_shrink(false)
+                                .show(ui, |ui| {
+                                    self.panel.show(
+                                        ui,
+                                        &theme,
+                                        &self.theme_names,
+                                        &mut self.workspaces,
+                                        self.active_ws.as_ref(),
+                                        active_repo.as_deref(),
+                                    )
+                                })
+                                .inner
+                        });
+                    crate::layout::remember_height(ui.ctx(), "sidebar_ws", &top);
+                    top.inner
+                } else {
+                    self.panel.show(
+                        ui,
+                        &theme,
+                        &self.theme_names,
+                        &mut self.workspaces,
+                        self.active_ws.as_ref(),
+                        active_repo.as_deref(),
+                    )
+                };
                 self.handle_panel(actions, ui.ctx());
-                if self.center == Center::Repo
-                    && let Some(repo) = &mut self.repo
-                {
-                    ui.add_space(8.0);
-                    ui.separator();
+                if split && let Some(repo) = &mut self.repo {
+                    ui.add_space(4.0);
                     repo.sidebar(ui, &theme);
                 }
             });

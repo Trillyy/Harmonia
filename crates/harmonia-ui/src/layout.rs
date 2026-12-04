@@ -91,6 +91,11 @@ pub fn left(ctx: &Context, name: &str, default: f32) -> Panel {
     Panel::left(salt(ctx, name)).default_size(size(ctx, name).unwrap_or(default))
 }
 
+/// Pannello superiore con altezza ricordata (registrarla con [`remember_height`] sulla risposta).
+pub fn top(ctx: &Context, name: &str, default: f32) -> Panel {
+    Panel::top(salt(ctx, name)).default_size(size(ctx, name).unwrap_or(default))
+}
+
 /// Pannello inferiore con altezza ricordata (registrarla con [`remember_height`] sulla risposta).
 pub fn bottom(ctx: &Context, name: &str, default: f32) -> Panel {
     Panel::bottom(salt(ctx, name)).default_size(size(ctx, name).unwrap_or(default))
