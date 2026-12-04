@@ -956,7 +956,7 @@ impl RepoView {
                 .id_salt("tags")
                 .default_open(refs.tags.len() <= 30)
                 .show(ui, |ui| {
-                    for t in &refs.tags {
+                    let mut leaf = |ui: &mut egui::Ui, t: &harmonia_core::repo::Tag, short: &str| {
                         let kind = if t.annotated {
                             tr().tag_annotated()
                         } else {
@@ -964,7 +964,7 @@ impl RepoView {
                         };
                         let response = ui
                             .add(
-                                egui::Label::new(RichText::new(&t.name).color(theme.refs.tag))
+                                egui::Label::new(RichText::new(short).color(theme.refs.tag))
                                     .selectable(false)
                                     .sense(egui::Sense::click()),
                             )
@@ -1022,7 +1022,17 @@ impl RepoView {
                                 ui.close();
                             }
                         });
-                    }
+                    };
+                    ref_tree(
+                        ui,
+                        &refs.tags,
+                        &|t| t.name.as_str(),
+                        0,
+                        egui::Id::unique("tag-tree"),
+                        muted,
+                        &|_| false,
+                        &mut leaf,
+                    );
                 });
             if dialog.is_some() {
                 open.branch_dialog = dialog;
