@@ -664,8 +664,8 @@ impl RepoView {
                 .id_salt("branches")
                 .default_open(true)
                 .show(ui, |ui| {
-                    for b in &refs.local {
-                        let name = RichText::new(&b.name);
+                    let mut leaf = |ui: &mut egui::Ui, b: &harmonia_core::repo::LocalBranch, short: &str| {
+                        let name = RichText::new(short);
                         let name = if b.is_head {
                             name.strong().color(theme.refs.head)
                         } else {
@@ -781,7 +781,17 @@ impl RepoView {
                                 ui.close();
                             }
                         });
-                    }
+                    };
+                    ref_tree(
+                        ui,
+                        &refs.local,
+                        &|b| b.name.as_str(),
+                        0,
+                        egui::Id::unique("branch-tree"),
+                        muted,
+                        &|group| group.iter().any(|b| b.is_head),
+                        &mut leaf,
+                    );
                 });
             if let Some(name) = checkout {
                 submit_checkout(&mut open.working, &open.checkout_slot, name, ui.ctx());
@@ -818,10 +828,12 @@ impl RepoView {
                         .id_salt(("remote", &remote.name))
                         .default_open(branches.len() <= 30)
                         .show(ui, |ui| {
-                            for b in branches {
+                            let mut leaf = |ui: &mut egui::Ui,
+                                            b: &&harmonia_core::repo::RemoteBranch,
+                                            short: &str| {
                                 let response = ui
                                     .add(
-                                        egui::Label::new(RichText::new(&b.name).color(theme.ui.text))
+                                        egui::Label::new(RichText::new(short).color(theme.ui.text))
                                             .sense(egui::Sense::click()),
                                     )
                                     .on_hover_text(tr().remote_checkout());
@@ -857,7 +869,17 @@ impl RepoView {
                                         ui.close();
                                     }
                                 });
-                            }
+                            };
+                            ref_tree(
+                                ui,
+                                &branches,
+                                &|b| b.name.as_str(),
+                                0,
+                                egui::Id::unique(("remote-tree", &remote.name)),
+                                muted,
+                                &|_| false,
+                                &mut leaf,
+                            );
                         });
                 let mut response = header.header_response;
                 if let Some(url) = &remote.fetch_url {
@@ -1576,6 +1598,45 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     }
                 });
         }
+    }
+}
+
+/// Mostra `items` come albero diviso sugli `/` del nome (`feature/deploy` → `feature` › `deploy`). `items` deve
+/// essere ordinato per nome: i nomi con lo stesso prefisso sono così contigui e i gruppi si trovano senza allocare.
+#[allow(clippy::too_many_arguments)]
+fn ref_tree<T>(
+    ui: &mut egui::Ui,
+    items: &[T],
+    name: &impl Fn(&T) -> &str,
+    prefix: usize,
+    salt: egui::Id,
+    color: egui::Color32,
+    open: &impl Fn(&[T]) -> bool,
+    leaf: &mut impl FnMut(&mut egui::Ui, &T, &str),
+) {
+    let mut i = 0;
+    while i < items.len() {
+        let rest = &name(&items[i])[prefix..];
+        let Some((folder, _)) = rest.split_once('/') else {
+            leaf(ui, &items[i], rest);
+            i += 1;
+            continue;
+        };
+        let inner = prefix + folder.len() + 1;
+        let end = i + items[i..]
+            .iter()
+            .take_while(|t| {
+                let n = name(t);
+                n.len() > inner && n[prefix..].starts_with(folder) && n.as_bytes()[inner - 1] == b'/'
+            })
+            .count();
+        let group = &items[i..end];
+        let path = &name(&items[i])[..inner];
+        CollapsingHeader::new(RichText::new(folder).color(color))
+            .id_salt((salt, path))
+            .default_open(open(group))
+            .show(ui, |ui| ref_tree(ui, group, name, inner, salt, color, open, leaf));
+        i = end;
     }
 }
 
