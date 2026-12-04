@@ -8,7 +8,7 @@ strings! {
     wc_binary_or_not_utf8 => "file binario o non UTF-8", "binary or non-UTF-8 file";
     wc_done => "fatto", "done";
     wc_unstage_all => "Unstage tutto", "Unstage all";
-    wc_discard_menu => "Scarta…", "Discard…";
+    wc_discard_menu => "Scarta tutto…", "Discard all…";
     wc_stage_all => "Stage tutto", "Stage all";
     wc_files_help => "Ctrl+clic e Maiusc+clic per scegliere più file; ↑ ↓ per spostarsi, Maiusc+↑ ↓ per estendere, Ctrl+A per tutti quelli della lista, Esc per tornare a uno", "Ctrl+click and Shift+click to choose several files; ↑ ↓ to move, Shift+↑ ↓ to extend, Ctrl+A for the whole list, Esc to go back to one";
     wc_no_changes => "Nessuna modifica nella working copy", "No changes in the working copy";
