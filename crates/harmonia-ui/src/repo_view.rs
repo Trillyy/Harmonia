@@ -278,7 +278,14 @@ impl RepoView {
                 if open.history.selected_commit().is_some() {
                     open.stash_shown = None;
                 }
-                if let Some(id) = open.stash_shown.or_else(|| open.history.selected_commit()) {
+                if let (Some(id), Some(info)) = (open.stash_shown, &open.info)
+                    && !info.refs.stashes.iter().any(|s| s.target == id)
+                {
+                    open.stash_shown = None;
+                }
+                if let Some(id) = open.stash_shown {
+                    open.detail.select(crate::detail_view::Subject::Stash(id), ctx);
+                } else if let Some(id) = open.history.selected_commit() {
                     open.detail.select_commit(id, ctx);
                 }
                 open.detail.poll(ctx);
@@ -428,6 +435,32 @@ impl RepoView {
         }
     }
 
+    /// Dettaglio del commit o dello stash scelto, a filo dei bordi dell'area centrale: va mostrato prima del
+    /// contenuto con i margini ([`Self::show_center`]).
+    pub fn show_bottom(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let State::Open(open) = &mut self.state else {
+            return;
+        };
+        if open.mode != Mode::History
+            || (open.history.selected_commit().is_none() && open.stash_shown.is_none())
+        {
+            return;
+        }
+        let height = ui.available_height();
+        let commit_detail_panel = crate::layout::bottom(ui.ctx(), "commit_detail", height * 0.5)
+            .resizable(true)
+            .size_range(120.0..=height * 0.85)
+            .frame(egui::Frame::new().fill(theme.ui.window_bg))
+            .show(ui, |ui| {
+                // Il contenuto (pannelli annidati) non chiede altezza: senza questo il pannello si
+                // restringe al minimo invece di mantenere la dimensione scelta.
+                ui.set_min_height(ui.available_height());
+                open.stash_bar(ui, theme);
+                open.detail.show(ui, theme);
+            });
+        crate::layout::remember_height(ui.ctx(), "commit_detail", &commit_detail_panel);
+    }
+
     pub fn show_center(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         match &mut self.state {
             State::Opening(_) => {
@@ -519,20 +552,6 @@ impl RepoView {
                 {
                     file.show(ui, theme);
                     return;
-                }
-                if open.history.selected_commit().is_some() || open.stash_shown.is_some() {
-                    let height = ui.available_height();
-                    let commit_detail_panel = crate::layout::bottom(ui.ctx(), "commit_detail", height * 0.5)
-                        .resizable(true)
-                        .size_range(120.0..=height * 0.85)
-                        .frame(egui::Frame::new().fill(theme.ui.window_bg))
-                        .show(ui, |ui| {
-                            // Il contenuto (pannelli annidati) non chiede altezza: senza questo il pannello si
-                            // restringe al minimo invece di mantenere la dimensione scelta.
-                            ui.set_min_height(ui.available_height());
-                            open.detail.show(ui, theme);
-                        });
-                    crate::layout::remember_height(ui.ctx(), "commit_detail", &commit_detail_panel);
                 }
                 open.history.show(ui, theme);
             }
@@ -1056,59 +1075,71 @@ impl RepoView {
                     stash_action = Some((0, StashAction::New));
                 }
             });
-            CollapsingHeader::new(RichText::new(tr().repo_saved()).small().color(muted))
-                .id_salt("stash")
-                .default_open(true)
-                .show(ui, |ui| {
-                    for s in &refs.stashes {
-                        let shown = open.stash_shown == Some(s.target);
-                        let row = ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!("{{{}}}", s.index))
-                                    .monospace()
-                                    .color(theme.refs.stash),
-                            );
-                            ui.add(
-                                egui::Label::new(RichText::new(&s.message).color(if shown {
-                                    theme.ui.accent
-                                } else {
-                                    theme.ui.text
-                                }))
-                                .truncate(),
-                            );
-                        });
-                        let response = row
-                            .response
-                            .interact(egui::Sense::click())
-                            .on_hover_text(tr().stash_tooltip(s.index, &s.message));
-                        if response.clicked() {
-                            stash_action = Some((s.index, StashAction::Show(s.target)));
-                        }
-                        response.context_menu(|ui| {
-                            for (text, help, action) in [
-                                (tr().stash_show(), None, StashAction::Show(s.target)),
-                                (
-                                    tr().stash_apply(),
-                                    Some(tr().help_stash_apply()),
-                                    StashAction::Apply,
-                                ),
-                                (tr().stash_pop(), Some(tr().help_stash_pop()), StashAction::Pop),
-                                (tr().repo_delete(), None, StashAction::Drop(s.message.clone())),
-                            ] {
-                                let enabled = !busy || matches!(action, StashAction::Show(_));
-                                let button = ui.add_enabled(enabled, egui::Button::new(text));
-                                let button = match help {
-                                    Some(h) => button.on_hover_text(h),
-                                    None => button,
-                                };
-                                if button.clicked() {
-                                    stash_action = Some((s.index, action));
-                                    ui.close();
-                                }
-                            }
-                        });
+            ui.indent("stash", |ui| {
+                for s in &refs.stashes {
+                    let shown = open.stash_shown == Some(s.target);
+                    let (text, branch) = stash_parts(&s.message);
+                    let color = if shown {
+                        theme.ui.accent
+                    } else if text.is_none() {
+                        muted
+                    } else {
+                        theme.ui.text
+                    };
+                    let label = RichText::new(text.unwrap_or(tr().stash_untitled())).color(color);
+                    let label = if text.is_none() { label.italics() } else { label };
+                    let mut job = egui::text::LayoutJob::default();
+                    label.append_to(
+                        &mut job,
+                        ui.style(),
+                        egui::FontSelection::Default,
+                        egui::Align::Center,
+                    );
+                    if let Some(b) = branch {
+                        RichText::new(format!("  {b}")).small().color(muted).append_to(
+                            &mut job,
+                            ui.style(),
+                            egui::FontSelection::Default,
+                            egui::Align::Center,
+                        );
                     }
-                });
+                    let response = ui
+                        .add(
+                            egui::Label::new(job)
+                                .selectable(false)
+                                .truncate()
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(tr().stash_tooltip());
+                    if response.clicked() {
+                        stash_action = Some((s.index, StashAction::Show(s.target)));
+                    }
+                    response.context_menu(|ui| {
+                        for (text, help, action) in [
+                            (tr().stash_show(), None, StashAction::Show(s.target)),
+                            (
+                                tr().stash_apply(),
+                                Some(tr().help_stash_apply()),
+                                StashAction::Apply,
+                            ),
+                            (tr().stash_pop(), Some(tr().help_stash_pop()), StashAction::Pop),
+                            (tr().repo_delete(), None, StashAction::Drop(s.message.clone())),
+                        ] {
+                            let enabled = !busy || matches!(action, StashAction::Show(_));
+                            let button = ui.add_enabled(enabled, egui::Button::new(text));
+                            let button = match help {
+                                Some(h) => button.on_hover_text(h),
+                                None => button,
+                            };
+                            if button.clicked() {
+                                stash_action = Some((s.index, action));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            });
         });
         if remote_dialog.is_some() {
             open.remote_dialog = remote_dialog;
@@ -1153,27 +1184,7 @@ impl RepoView {
             }
         }
         if let Some((index, action)) = stash_action {
-            let ctx = ui.ctx().clone();
-            match action {
-                StashAction::New => open.open_stash_dialog(),
-                StashAction::Show(id) => {
-                    open.stash_shown = Some(id);
-                    open.history.clear_selection();
-                    open.mode = Mode::History;
-                }
-                StashAction::Apply | StashAction::Pop => {
-                    let pop = action == StashAction::Pop;
-                    let label = if pop {
-                        tr().stash_pop_label()
-                    } else {
-                        tr().stash_apply_label()
-                    };
-                    open.working.submit_msg(label, true, &ctx, move |b, r| {
-                        b.stash_apply(r, index, pop).map(integration_text)
-                    });
-                }
-                StashAction::Drop(message) => open.confirm = Some(RepoConfirm::DropStash { index, message }),
-            }
+            open.stash_action(index, action, &ui.ctx().clone());
         }
         branch_dialog(open, ui.ctx());
         remote_dialog_ui(open, ui.ctx());
@@ -1952,8 +1963,8 @@ impl OpenRepo {
                     ui.label(tr().rebase_confirm(target));
                     ui.label(RichText::new(tr().rebase_warning()).strong());
                 }
-                RepoConfirm::DropStash { index, message } => {
-                    ui.label(tr().stash_drop_confirm(*index, message));
+                RepoConfirm::DropStash { message, .. } => {
+                    ui.label(tr().stash_drop_confirm(&stash_title(message)));
                     ui.label(RichText::new(tr().stash_drop_warning()).strong());
                 }
                 RepoConfirm::RemoveRemote(name) => {
@@ -1996,12 +2007,14 @@ impl OpenRepo {
                     b.rebase(r, &target).map(integration_text)
                 });
             }
-            RepoConfirm::DropStash { index, .. } => {
+            RepoConfirm::DropStash { index, message } => {
                 self.stash_shown = None;
-                self.working
-                    .submit(tr().stash_drop_label(index), true, ctx, move |b, r| {
-                        b.stash_drop(r, index)
-                    });
+                self.working.submit(
+                    tr().stash_drop_label(&stash_title(&message)),
+                    true,
+                    ctx,
+                    move |b, r| b.stash_drop(r, index),
+                );
             }
             RepoConfirm::RemoveRemote(name) => {
                 self.working
@@ -2101,6 +2114,111 @@ enum StashAction {
     Apply,
     Pop,
     Drop(String),
+}
+
+/// Divide il messaggio che git dà agli stash (`On main: testo`, `WIP on main: abc1234 oggetto`) in descrizione e
+/// branch. Gli stash creati senza descrizione (`WIP on …`) non hanno testo: l'oggetto che git riporta è quello del
+/// commit di partenza, non dello stash.
+fn stash_parts(message: &str) -> (Option<&str>, Option<&str>) {
+    if let Some(rest) = message.strip_prefix("WIP on ")
+        && let Some((branch, _)) = rest.split_once(": ")
+    {
+        return (None, Some(branch));
+    }
+    match message.strip_prefix("On ").and_then(|rest| rest.split_once(": ")) {
+        Some((branch, text)) => (Some(text), Some(branch)),
+        None => (Some(message), None),
+    }
+}
+
+fn stash_title(message: &str) -> String {
+    stash_parts(message).0.unwrap_or(tr().stash_untitled()).to_owned()
+}
+
+impl OpenRepo {
+    fn stash_action(&mut self, index: usize, action: StashAction, ctx: &egui::Context) {
+        match action {
+            StashAction::New => self.open_stash_dialog(),
+            StashAction::Show(id) => {
+                self.stash_shown = Some(id);
+                self.history.clear_selection();
+                self.mode = Mode::History;
+            }
+            StashAction::Apply | StashAction::Pop => {
+                let pop = action == StashAction::Pop;
+                let label = if pop {
+                    tr().stash_pop_label()
+                } else {
+                    tr().stash_apply_label()
+                };
+                self.working.submit_msg(label, true, ctx, move |b, r| {
+                    b.stash_apply(r, index, pop).map(integration_text)
+                });
+            }
+            StashAction::Drop(message) => self.confirm = Some(RepoConfirm::DropStash { index, message }),
+        }
+    }
+
+    /// Barra sopra il contenuto dello stash aperto: cosa è e cosa farne.
+    fn stash_bar(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let Some(id) = self.stash_shown else { return };
+        let Some(stash) = self
+            .info
+            .as_ref()
+            .and_then(|i| i.refs.stashes.iter().find(|s| s.target == id))
+            .cloned()
+        else {
+            return;
+        };
+        let busy = self.working.is_busy();
+        let (text, branch) = stash_parts(&stash.message);
+        let mut action = None;
+        egui::Frame::new()
+            .fill(theme.ui.panel_bg)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(crate::icons::Icon::Stash.rich().color(theme.refs.stash));
+                    ui.label(match text {
+                        Some(t) => RichText::new(t).strong().color(theme.ui.text_strong),
+                        None => RichText::new(tr().stash_untitled())
+                            .italics()
+                            .color(theme.ui.text_muted),
+                    });
+                    if let Some(b) = branch {
+                        ui.label(RichText::new(tr().stash_on_branch(b)).color(theme.ui.text_muted));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").on_hover_text(tr().stash_close()).clicked() {
+                            self.stash_shown = None;
+                        }
+                        if ui
+                            .add_enabled(!busy, egui::Button::new(tr().repo_delete()))
+                            .clicked()
+                        {
+                            action = Some(StashAction::Drop(stash.message.clone()));
+                        }
+                        if ui
+                            .add_enabled(!busy, egui::Button::new(tr().stash_pop()))
+                            .on_hover_text(tr().help_stash_pop())
+                            .clicked()
+                        {
+                            action = Some(StashAction::Pop);
+                        }
+                        if ui
+                            .add_enabled(!busy, egui::Button::new(tr().stash_apply()))
+                            .on_hover_text(tr().help_stash_apply())
+                            .clicked()
+                        {
+                            action = Some(StashAction::Apply);
+                        }
+                    });
+                });
+            });
+        if let Some(action) = action {
+            self.stash_action(stash.index, action, &ui.ctx().clone());
+        }
+    }
 }
 
 impl RepoView {

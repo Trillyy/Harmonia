@@ -1564,7 +1564,7 @@ impl eframe::App for HarmoniaApp {
         self.sidebar_visible = sidebar_visible;
 
         let central = egui::CentralPanel::default()
-            .frame(Frame::new().fill(tokens.window_bg).inner_margin(Margin::same(16)))
+            .frame(Frame::new().fill(tokens.window_bg))
             .show(ui, |ui| {
                 if let Some(run) = &mut self.fetch
                     && run.visible
@@ -1578,51 +1578,58 @@ impl eframe::App for HarmoniaApp {
                         });
                     crate::layout::remember_height(ui.ctx(), "bulk_report", &bulk_report_panel);
                 }
-                match self.center {
-                    Center::Repo => {
-                        if let Some(repo) = &mut self.repo {
-                            repo.show_center(ui, &theme);
-                            return;
-                        }
-                    }
-                    Center::Dashboard => {
-                        let name = self
-                            .active_ws
-                            .as_ref()
-                            .and_then(|id| self.workspaces.get(id))
-                            .map(|w| w.name.clone());
-                        if let (Some(d), Some(name)) = (&mut self.dashboard, name) {
-                            match d.show(ui, &theme, &name) {
-                                Some(DashboardAction::OpenRepo(entry)) => {
-                                    self.open_repo(&entry.path, ui.ctx())
-                                }
-                                Some(DashboardAction::CloneMissing) => {
-                                    self.open_bulk(bulk_dialog::BulkKind::Clone)
-                                }
-                                Some(DashboardAction::OpenCommit(entry, id)) => {
-                                    self.open_repo(&entry.path, ui.ctx());
-                                    if let Some(repo) = &mut self.repo {
-                                        repo.reveal(id);
-                                    }
-                                }
-                                None => {}
+                if self.center == Center::Repo
+                    && let Some(repo) = &mut self.repo
+                {
+                    repo.show_bottom(ui, &theme);
+                }
+                Frame::new().inner_margin(Margin::same(16)).show(ui, |ui| {
+                    match self.center {
+                        Center::Repo => {
+                            if let Some(repo) = &mut self.repo {
+                                repo.show_center(ui, &theme);
+                                return;
                             }
-                            return;
                         }
+                        Center::Dashboard => {
+                            let name = self
+                                .active_ws
+                                .as_ref()
+                                .and_then(|id| self.workspaces.get(id))
+                                .map(|w| w.name.clone());
+                            if let (Some(d), Some(name)) = (&mut self.dashboard, name) {
+                                match d.show(ui, &theme, &name) {
+                                    Some(DashboardAction::OpenRepo(entry)) => {
+                                        self.open_repo(&entry.path, ui.ctx())
+                                    }
+                                    Some(DashboardAction::CloneMissing) => {
+                                        self.open_bulk(bulk_dialog::BulkKind::Clone)
+                                    }
+                                    Some(DashboardAction::OpenCommit(entry, id)) => {
+                                        self.open_repo(&entry.path, ui.ctx());
+                                        if let Some(repo) = &mut self.repo {
+                                            repo.reveal(id);
+                                        }
+                                    }
+                                    None => {}
+                                }
+                                return;
+                            }
+                        }
+                        Center::Welcome => {}
                     }
-                    Center::Welcome => {}
-                }
-                let open_hint = self.keymap.hint(ui.ctx(), shortcuts::Action::OpenRepo);
-                if let Some(action) = self.welcome.show(
-                    ui,
-                    &theme,
-                    &self.settings.recent_repos,
-                    &self.workspaces,
-                    self.active_ws.as_ref(),
-                    &open_hint,
-                ) {
-                    self.handle_welcome(action, ui.ctx());
-                }
+                    let open_hint = self.keymap.hint(ui.ctx(), shortcuts::Action::OpenRepo);
+                    if let Some(action) = self.welcome.show(
+                        ui,
+                        &theme,
+                        &self.settings.recent_repos,
+                        &self.workspaces,
+                        self.active_ws.as_ref(),
+                        &open_hint,
+                    ) {
+                        self.handle_welcome(action, ui.ctx());
+                    }
+                });
             });
         self.toasts.show(ui.ctx(), &theme, central.response.rect);
 

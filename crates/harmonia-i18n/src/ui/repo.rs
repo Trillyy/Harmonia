@@ -21,8 +21,10 @@ strings! {
     repo_rename => "Rinomina…", "Rename…";
     repo_delete => "Elimina…", "Delete…";
     repo_stash_hint => "Metti da parte le modifiche", "Set changes aside";
-    repo_saved => "salvati", "saved";
     stash_show => "Mostra", "Show";
+    stash_untitled => "senza descrizione", "no description";
+    stash_tooltip => "Clic per vedere il contenuto e applicarlo", "Click to see its contents and apply it";
+    stash_close => "Chiudi lo stash", "Close the stash";
     stash_apply => "Applica", "Apply";
     stash_pop => "Applica ed elimina", "Apply and delete";
     stash_apply_label => "Applica stash", "Apply stash";
@@ -119,12 +121,8 @@ impl Tr {
         )
     }
 
-    pub fn stash_tooltip(self, index: usize, message: &str) -> String {
-        choose!(
-            self,
-            format!("stash@{{{index}}}: {message}\nclic per vederne il contenuto"),
-            format!("stash@{{{index}}}: {message}\nclick to see its contents")
-        )
+    pub fn stash_on_branch(self, branch: &str) -> String {
+        choose!(self, format!("su {branch}"), format!("on {branch}"))
     }
 
     pub fn branch_from(self, start: &str) -> String {
@@ -209,19 +207,19 @@ impl Tr {
         )
     }
 
-    pub fn stash_drop_confirm(self, index: usize, message: &str) -> String {
+    pub fn stash_drop_confirm(self, name: &str) -> String {
         choose!(
             self,
-            format!("Eliminare stash@{{{index}}} «{message}»?"),
-            format!("Delete stash@{{{index}}} «{message}»?")
+            format!("Eliminare lo stash «{name}»?"),
+            format!("Delete the stash «{name}»?")
         )
     }
 
-    pub fn stash_drop_label(self, index: usize) -> String {
+    pub fn stash_drop_label(self, name: &str) -> String {
         choose!(
             self,
-            format!("Elimina stash@{{{index}}}"),
-            format!("Delete stash@{{{index}}}")
+            format!("Elimina stash «{name}»"),
+            format!("Delete stash «{name}»")
         )
     }
 }

@@ -40,7 +40,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme) {
                     ("main", r.local_branch),
                     ("origin/main", r.remote_branch),
                     ("v1.0.0", r.tag),
-                    ("stash@{0}", r.stash),
+                    ("stash", r.stash),
                 ] {
                     Frame::new()
                         .stroke(Stroke::new(1.0, color))

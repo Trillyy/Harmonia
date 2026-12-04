@@ -45,6 +45,8 @@ struct Pending<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Subject {
     Commit(Oid),
+    /// Uno stash: le modifiche ai file tracciati più gli eventuali file non tracciati (terzo genitore).
+    Stash(Oid),
     /// Confronto tra due revisioni (branch, tag, SHA), vedi [`GitBackend::compare`].
     Compare {
         base: String,
@@ -148,6 +150,9 @@ impl DetailView {
         self.commit_task = Some(Task::spawn("commit-detail", ctx, move || {
             let loaded = match subject {
                 Subject::Commit(id) => backend.commit(&repo, &id).map(|c| Loaded::Commit(Arc::new(c))),
+                Subject::Stash(id) => {
+                    stash(backend.as_ref(), &repo, &id).map(|c| Loaded::Commit(Arc::new(c)))
+                }
                 Subject::Compare {
                     base,
                     target,
@@ -373,6 +378,23 @@ impl DetailView {
                 Some(Ok(diff)) => diff_view(ui, theme, diff, &self.highlights),
             });
     }
+}
+
+/// I file non tracciati salvati con `stash -u` stanno nel terzo genitore, un commit senza genitori: tutti i suoi file
+/// risultano aggiunti.
+fn stash(
+    backend: &dyn GitBackend,
+    repo: &RepoHandle,
+    id: &Oid,
+) -> Result<CommitDetail, harmonia_git::GitError> {
+    let mut detail = backend.commit(repo, id)?;
+    if let Some(untracked) = detail.parents.get(2) {
+        let mut extra = backend.commit(repo, untracked)?.files;
+        extra.retain(|f| !detail.files.iter().any(|d| d.path == f.path));
+        detail.files.append(&mut extra);
+        detail.files.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+    Ok(detail)
 }
 
 fn format_signature(s: &Signature) -> String {
