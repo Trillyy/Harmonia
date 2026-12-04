@@ -102,7 +102,7 @@ impl CompareView {
             ui.label(RichText::new(tr().compare_base()).color(theme.ui.text_muted));
             go |= rev_field(ui, theme, &mut self.base, refs);
             if ui
-                .small_button(crate::icons::Icon::Swap.text())
+                .small_button(crate::icons::Icon::Swap.rich())
                 .on_hover_text(tr().compare_swap())
                 .clicked()
             {
@@ -158,7 +158,7 @@ fn rev_field(ui: &mut egui::Ui, theme: &Theme, value: &mut String, refs: Option<
     if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
         submit = true;
     }
-    ui.menu_button(crate::icons::Icon::Dropdown.text(), |ui| {
+    ui.menu_button(crate::icons::Icon::Dropdown.rich(), |ui| {
         egui::ScrollArea::vertical()
             .max_height(PICKER_HEIGHT)
             .show(ui, |ui| {

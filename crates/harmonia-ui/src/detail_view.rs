@@ -476,7 +476,7 @@ fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, 
         });
     };
     rev(ui, base, &c.base);
-    ui.label(RichText::new(crate::icons::Icon::Behind.text()).color(muted));
+    ui.label(crate::icons::Icon::Behind.rich().color(muted));
     rev(ui, target, &c.target);
     ui.add_space(4.0);
     let origin = match (c.from_merge_base, &c.merge_base) {

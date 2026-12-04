@@ -34,7 +34,14 @@ pub enum AppDialog {
 }
 
 /// Voce di menu: esegue `command` se cliccata.
-fn item(ui: &mut egui::Ui, chosen: &mut Option<C>, label: &str, hint: &str, enabled: bool, command: C) {
+fn item<'a>(
+    ui: &mut egui::Ui,
+    chosen: &mut Option<C>,
+    label: impl egui::IntoAtoms<'a>,
+    hint: &str,
+    enabled: bool,
+    command: C,
+) {
     if ui
         .add_enabled(enabled, egui::Button::new(label).shortcut_text(hint))
         .clicked()
@@ -96,7 +103,7 @@ impl HarmoniaApp {
                 item(
                     ui,
                     c,
-                    &crate::icons::label(crate::icons::Icon::Open, tr().menu_open_repo()),
+                    crate::icons::label(crate::icons::Icon::Open, tr().menu_open_repo()),
                     &hint(Action::OpenRepo),
                     true,
                     C::OpenRepoDialog,
@@ -153,7 +160,7 @@ impl HarmoniaApp {
                 item(
                     ui,
                     c,
-                    &crate::icons::label(crate::icons::Icon::Appearance, tr().menu_settings()),
+                    crate::icons::label(crate::icons::Icon::Appearance, tr().menu_settings()),
                     &hint(Action::Settings),
                     true,
                     C::Settings,

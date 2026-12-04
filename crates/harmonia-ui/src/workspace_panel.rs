@@ -261,18 +261,13 @@ impl WorkspacePanel {
         let muted = theme.ui.text_muted;
         let mut actions = Vec::new();
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(crate::icons::label(crate::icons::Icon::Workspace, "WORKSPACES"))
-                    .color(muted)
-                    .small()
-                    .strong(),
-            );
+            ui.label(crate::icons::text(
+                ui.style(),
+                crate::icons::Icon::Workspace,
+                RichText::new("WORKSPACES").color(muted).small().strong(),
+            ));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let add = match crate::icons::Icon::Add.text() {
-                    "" => "+",
-                    i => i,
-                };
-                ui.menu_button(add, |ui| {
+                ui.menu_button(crate::icons::Icon::Add.rich(), |ui| {
                     if ui.button(format!("{}…", tr().ws_new())).clicked() {
                         self.dialog = Some(Dialog::New {
                             name: String::new(),
@@ -421,15 +416,11 @@ impl WorkspacePanel {
 
         if !list.singles.is_empty() {
             ui.add_space(8.0);
-            ui.label(
-                RichText::new(crate::icons::label(
-                    crate::icons::Icon::Branch,
-                    tr().single_section(),
-                ))
-                .color(muted)
-                .small()
-                .strong(),
-            );
+            ui.label(crate::icons::text(
+                ui.style(),
+                crate::icons::Icon::Branch,
+                RichText::new(tr().single_section()).color(muted).small().strong(),
+            ));
         }
         let mut edit: Option<SingleEdit> = None;
         for single in &list.singles {

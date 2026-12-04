@@ -101,16 +101,6 @@ pub fn build(dir: &Path, choice: &FontChoice) -> (FontDefinitions, Vec<String>) 
         IconSet::PhosphorFill => Some(PHOSPHOR_FILL),
         IconSet::Symbols => None,
     };
-    if let Some(bytes) = icons {
-        defs.font_data
-            .insert("icons".into(), FontData::from_static(bytes).into());
-        // Secondo: dopo il font del testo (le lettere restano sue), prima delle riserve di egui.
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            let keys = defs.families.entry(family).or_default();
-            let at = keys.len().min(1);
-            keys.insert(at, "icons".into());
-        }
-    }
     // Ultima riserva del testo normale: il monospace integrato (Hack), che ha le frecce (← ↑ → ↓ ⇄) e i triangoli
     // (▾) assenti in Ubuntu e nei font emoji. Senza, quei caratteri nei testi compaiono come quadrati. Hack è già
     // caricato per la famiglia monospace: nessun costo in più.
@@ -120,6 +110,19 @@ pub fn build(dir: &Path, choice: &FontChoice) -> (FontDefinitions, Vec<String>) 
             keys.push(FALLBACK.into());
         }
     }
+    // Famiglia delle icone: il font di icone in testa, poi la catena del testo normale (con "Simboli" le icone sono
+    // caratteri Unicode). Va sempre definita: egui va in panico su una famiglia sconosciuta.
+    let mut icon_keys = defs
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(bytes) = icons {
+        defs.font_data
+            .insert(crate::icons::FAMILY.into(), FontData::from_static(bytes).into());
+        icon_keys.insert(0, crate::icons::FAMILY.into());
+    }
+    defs.families.insert(crate::icons::family(), icon_keys);
     (defs, problems)
 }
 

@@ -741,24 +741,33 @@ fn list_header(ui: &mut egui::Ui, theme: &Theme, cols: &[Col], sort: &mut (SortK
             Sense::click(),
         );
         let active = sort.0 == col.sort();
-        let mut text = col.title().to_owned();
-        if active {
-            let arrow = if sort.1 {
-                crate::icons::Icon::Ahead
-            } else {
-                crate::icons::Icon::Behind
-            };
-            text.push(' ');
-            text.push_str(arrow.text());
-        }
+        let arrow = active.then_some(if sort.1 {
+            crate::icons::Icon::Ahead
+        } else {
+            crate::icons::Icon::Behind
+        });
         let color = if title.hovered() || active {
             theme.ui.text
         } else {
             muted
         };
-        painter
-            .with_clip_rect(title_rect)
-            .text(pos2(x, cy), Align2::LEFT_CENTER, text, font.clone(), color);
+        let clipped = painter.with_clip_rect(title_rect);
+        let title_text = clipped.text(pos2(x, cy), Align2::LEFT_CENTER, col.title(), font.clone(), color);
+        if let Some(arrow) = arrow {
+            let icon_font = FontId::new(font.size, crate::icons::family());
+            let space = clipped
+                .layout_no_wrap(" ".to_owned(), font.clone(), color)
+                .size()
+                .x;
+            let glyph = arrow.rich().text().to_owned();
+            clipped.text(
+                pos2(title_text.right() + space, cy),
+                Align2::LEFT_CENTER,
+                glyph,
+                icon_font,
+                color,
+            );
+        }
         if title.clicked() {
             *sort = if active {
                 (sort.0, !sort.1)
@@ -983,16 +992,18 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
             }
             Some(d) => {
                 if d.ahead > 0 {
-                    ui.label(mono(
-                        format!("{}{}", crate::icons::Icon::Ahead.text(), count(d.ahead)),
-                        theme.status.ahead,
+                    ui.label(crate::icons::text(
+                        ui.style(),
+                        crate::icons::Icon::Ahead,
+                        mono(count(d.ahead), theme.status.ahead),
                     ))
                     .on_hover_text(tr().help_divergence());
                 }
                 if d.behind > 0 {
-                    ui.label(mono(
-                        format!("{}{}", crate::icons::Icon::Behind.text(), count(d.behind)),
-                        theme.status.behind,
+                    ui.label(crate::icons::text(
+                        ui.style(),
+                        crate::icons::Icon::Behind,
+                        mono(count(d.behind), theme.status.behind),
                     ))
                     .on_hover_text(tr().help_divergence());
                 }

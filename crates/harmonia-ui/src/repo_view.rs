@@ -463,7 +463,7 @@ impl RepoView {
                     ui.selectable_value(
                         &mut open.mode,
                         Mode::WorkingCopy,
-                        crate::icons::label(crate::icons::Icon::Changes, &format!("Working copy  {changes}")),
+                        crate::icons::label(crate::icons::Icon::Changes, format!("Working copy  {changes}")),
                     );
                     if let Some(file) = &open.file {
                         ui.selectable_value(&mut open.mode, Mode::File, format!("File: {}", file.title()));
@@ -638,6 +638,7 @@ impl RepoView {
             let mut checkout: Option<String> = None;
             ui.horizontal(|ui| {
                 ui.label(section_title(
+                    ui.style(),
                     crate::icons::Icon::Branch,
                     "BRANCHES",
                     refs.local.len(),
@@ -677,10 +678,12 @@ impl RepoView {
                         };
                         append(&mut job, name);
                         if let Some(d) = b.upstream.as_ref().and_then(|u| u.divergence) {
-                            for (text, color) in divergence_parts(d, theme) {
+                            for (icon, text, color) in divergence_parts(d, theme) {
                                 append(&mut job, RichText::new(" "));
-                                append(
+                                crate::icons::append(
                                     &mut job,
+                                    &style,
+                                    icon,
                                     RichText::new(text)
                                         .family(egui::FontFamily::Monospace)
                                         .color(color),
@@ -786,6 +789,7 @@ impl RepoView {
 
             ui.horizontal(|ui| {
                 ui.label(section_title(
+                    ui.style(),
                     crate::icons::Icon::Remote,
                     "REMOTES",
                     refs.remotes.len(),
@@ -906,6 +910,7 @@ impl RepoView {
             let remote = preferred_remote(Some(info));
             ui.horizontal(|ui| {
                 ui.label(section_title(
+                    ui.style(),
                     crate::icons::Icon::Tag,
                     "TAGS",
                     refs.tags.len(),
@@ -1003,6 +1008,7 @@ impl RepoView {
 
             ui.horizontal(|ui| {
                 ui.label(section_title(
+                    ui.style(),
                     crate::icons::Icon::Stash,
                     "STASH",
                     refs.stashes.len(),
@@ -1573,11 +1579,21 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
     }
 }
 
-fn section_title(icon: crate::icons::Icon, name: &str, count: usize, theme: &Theme) -> RichText {
-    RichText::new(format!("{}  {count}", crate::icons::label(icon, name)))
-        .small()
-        .strong()
-        .color(theme.ui.text_muted)
+fn section_title(
+    style: &egui::Style,
+    icon: crate::icons::Icon,
+    name: &str,
+    count: usize,
+    theme: &Theme,
+) -> egui::text::LayoutJob {
+    crate::icons::text(
+        style,
+        icon,
+        RichText::new(format!("{name}  {count}"))
+            .small()
+            .strong()
+            .color(theme.ui.text_muted),
+    )
 }
 
 fn count_text(n: u32) -> String {
@@ -1589,16 +1605,15 @@ fn count_text(n: u32) -> String {
 }
 
 /// Testi e colori degli indicatori ↑ avanti / ↓ indietro (solo quelli diversi da zero).
-fn divergence_parts(d: Divergence, theme: &Theme) -> impl Iterator<Item = (String, egui::Color32)> {
-    let ahead = (d.ahead > 0).then(|| {
-        (
-            format!("{}{}", crate::icons::Icon::Ahead.text(), count_text(d.ahead)),
-            theme.status.ahead,
-        )
-    });
+fn divergence_parts(
+    d: Divergence,
+    theme: &Theme,
+) -> impl Iterator<Item = (crate::icons::Icon, String, egui::Color32)> {
+    let ahead = (d.ahead > 0).then(|| (crate::icons::Icon::Ahead, count_text(d.ahead), theme.status.ahead));
     let behind = (d.behind > 0).then(|| {
         (
-            format!("{}{}", crate::icons::Icon::Behind.text(), count_text(d.behind)),
+            crate::icons::Icon::Behind,
+            count_text(d.behind),
             theme.status.behind,
         )
     });
@@ -1606,18 +1621,18 @@ fn divergence_parts(d: Divergence, theme: &Theme) -> impl Iterator<Item = (Strin
 }
 
 fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: bool) {
-    for (text, color) in divergence_parts(d, theme) {
-        // Monospace: i font integrati hanno le frecce solo nella famiglia monospace (icone SVG in M5b).
+    for (icon, text, color) in divergence_parts(d, theme) {
         let t = RichText::new(text)
             .family(egui::FontFamily::Monospace)
             .color(color);
         // `.small()` riporterebbe il testo al font proporzionale: si riduce solo la dimensione.
-        ui.label(if small {
+        let t = if small {
             t.size(theme.typography.size * 0.8)
         } else {
             t
-        })
-        .on_hover_text(tr().help_divergence());
+        };
+        ui.label(crate::icons::text(ui.style(), icon, t))
+            .on_hover_text(tr().help_divergence());
     }
 }
 
@@ -1729,21 +1744,18 @@ impl OpenRepo {
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(crate::icons::label(
-                            crate::icons::Icon::Merge,
-                            &tr().repo_in_progress(in_progress_label(op)),
-                        ))
-                        .strong(),
-                    );
+                    ui.label(crate::icons::text(
+                        ui.style(),
+                        crate::icons::Icon::Merge,
+                        RichText::new(tr().repo_in_progress(in_progress_label(op))).strong(),
+                    ));
                     if conflicts > 0 {
-                        ui.label(
-                            RichText::new(crate::icons::label(
-                                crate::icons::Icon::Conflict,
-                                &tr().n_conflicts_to_resolve(conflicts),
-                            ))
-                            .color(theme.status.conflict),
-                        );
+                        ui.label(crate::icons::text(
+                            ui.style(),
+                            crate::icons::Icon::Conflict,
+                            RichText::new(tr().n_conflicts_to_resolve(conflicts))
+                                .color(theme.status.conflict),
+                        ));
                         if ui.button(tr().op_open_working_copy()).clicked() {
                             self.mode = Mode::WorkingCopy;
                         }

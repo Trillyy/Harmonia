@@ -776,7 +776,7 @@ impl HarmoniaApp {
                         )
                         .on_hover_text(tip(hover, shortcuts::Action::Fetch));
                     ui.add_enabled_ui(can_fetch, |ui| {
-                        let arrow = egui::Button::new(icons::Icon::Dropdown.text()).corner_radius(right);
+                        let arrow = egui::Button::new(icons::Icon::Dropdown.rich()).corner_radius(right);
                         egui::containers::menu::MenuButton::from_button(arrow)
                             .ui(ui, |ui| {
                                 ui.label(RichText::new(tr().fetch_from_menu()).small());

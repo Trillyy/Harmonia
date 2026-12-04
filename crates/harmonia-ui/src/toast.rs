@@ -95,13 +95,8 @@ impl Toasts {
                         .show(ui, |ui| {
                             ui.set_width(Self::WIDTH);
                             ui.horizontal_top(|ui| {
-                                let glyph = icon.text();
-                                if !glyph.is_empty() {
-                                    ui.label(
-                                        RichText::new(glyph)
-                                            .color(color)
-                                            .size(theme.typography.size * 1.25),
-                                    );
+                                if icon.is_shown() {
+                                    ui.label(icon.rich().color(color).size(theme.typography.size * 1.25));
                                 }
                                 ui.vertical(|ui| {
                                     ui.add(

@@ -239,7 +239,7 @@ impl NetDialog {
                     .cloned()
                     .unwrap_or_default();
                 ui.add_enabled_ui(!known.is_empty(), |ui| {
-                    ui.menu_button(crate::icons::Icon::Dropdown.text(), |ui| {
+                    ui.menu_button(crate::icons::Icon::Dropdown.rich(), |ui| {
                         egui::ScrollArea::vertical()
                             .max_height(PICKER_HEIGHT)
                             .show(ui, |ui| {

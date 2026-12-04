@@ -33,7 +33,7 @@ pub fn date_picker(ui: &mut egui::Ui, theme: &Theme, id_salt: &str, day: &mut i6
                     });
             ui.horizontal(|ui| {
                 if ui
-                    .small_button(crate::icons::Icon::Previous.text())
+                    .small_button(crate::icons::Icon::Previous.rich())
                     .on_hover_text(tr().date_prev_month())
                     .clicked()
                 {
@@ -45,7 +45,7 @@ pub fn date_picker(ui: &mut egui::Ui, theme: &Theme, id_salt: &str, day: &mut i6
                 }
                 ui.label(RichText::new(tr().month_year(year, month)).strong());
                 if ui
-                    .small_button(crate::icons::Icon::Next.text())
+                    .small_button(crate::icons::Icon::Next.rich())
                     .on_hover_text(tr().date_next_month())
                     .clicked()
                 {

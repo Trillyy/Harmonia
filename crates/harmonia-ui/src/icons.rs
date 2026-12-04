@@ -2,10 +2,23 @@
 //!
 //! Il set scelto è globale; i widget scrivono `icons::label(Icon::Fetch, "Fetch")` e ottengono icona + testo, o
 //! solo il testo (con le frecce Unicode dove servono) se il set è "Simboli".
+//!
+//! Le icone hanno una famiglia di font propria ([`FAMILY`]): i loro codepoint stanno nell'area Unicode privata,
+//! dove anche molti font di testo hanno glifi (Inter, Nerd Fonts); nella stessa famiglia vincerebbe il font del
+//! testo.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use egui::text::LayoutJob;
+use egui::{Atoms, FontFamily, RichText, Style};
 use harmonia_store::IconSet;
+
+/// Nome della famiglia di font delle icone (definita in `fonts::build`).
+pub const FAMILY: &str = "icons";
+
+pub fn family() -> FontFamily {
+    FontFamily::Name(FAMILY.into())
+}
 
 static SET: AtomicU8 = AtomicU8::new(0);
 
@@ -103,15 +116,59 @@ impl Icon {
     }
 
     /// L'icona da sola (stringa vuota se il set è "Simboli" e non c'è alternativa).
-    pub fn text(self) -> &'static str {
+    fn text(self) -> &'static str {
         if phosphor() { self.glyph() } else { self.symbol() }
+    }
+
+    /// `false` se il set è "Simboli" e l'icona non ha un'alternativa testuale.
+    pub fn is_shown(self) -> bool {
+        !self.text().is_empty()
+    }
+
+    /// L'icona da sola, nella famiglia delle icone (dimensione e colore come gli altri `RichText`).
+    pub fn rich(self) -> RichText {
+        RichText::new(self.text()).family(family())
     }
 }
 
-/// Icona seguita dal testo, o solo il testo.
-pub fn label(icon: Icon, text: &str) -> String {
-    match icon.text() {
-        "" => text.to_owned(),
-        i => format!("{i} {text}"),
+/// Icona seguita dal testo, per bottoni, menu e schede; solo il testo se l'icona non c'è.
+pub fn label<'a>(icon: Icon, text: impl Into<egui::Atom<'a>>) -> Atoms<'a> {
+    let mut atoms = Atoms::new(());
+    if icon.is_shown() {
+        atoms.push_right(icon.rich());
+    }
+    atoms.push_right(text);
+    atoms
+}
+
+/// Icona seguita dal testo in un solo testo (etichette, titoli): l'icona prende dimensione e colore del testo.
+pub fn text(style: &Style, icon: Icon, text: impl Into<RichText>) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    append(&mut job, style, icon, text);
+    job
+}
+
+/// Come [`text`], aggiunto in coda a `job`.
+pub fn append(job: &mut LayoutJob, style: &Style, icon: Icon, text: impl Into<RichText>) {
+    let mut rest = LayoutJob::default();
+    text.into().append_to(
+        &mut rest,
+        style,
+        egui::FontSelection::Default,
+        egui::Align::Center,
+    );
+    if icon.is_shown()
+        && let Some(first) = rest.sections.first()
+    {
+        let mut format = first.format.clone();
+        format.font_id.family = family();
+        job.append(icon.text(), 0.0, format);
+        job.append(" ", 0.0, first.format.clone());
+    }
+    let offset = job.text.len();
+    job.text.push_str(&rest.text);
+    for mut section in rest.sections {
+        section.byte_range = section.byte_range.start + offset..section.byte_range.end + offset;
+        job.sections.push(section);
     }
 }
