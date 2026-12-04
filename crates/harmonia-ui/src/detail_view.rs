@@ -134,7 +134,9 @@ impl DetailView {
     }
 
     fn reload(&mut self, ctx: &egui::Context) {
-        let Some(subject) = self.subject.clone() else { return };
+        let Some(subject) = self.subject.clone() else {
+            return;
+        };
         self.generation += 1;
         self.commit = None;
         self.file = None;
@@ -462,7 +464,10 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
 /// Restituisce il commit cliccato in una delle liste (da mostrare nella history).
 fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, &str)) -> Option<Oid> {
     let muted = theme.ui.text_muted;
-    let (base, target) = (crate::compare_view::short(names.0), crate::compare_view::short(names.1));
+    let (base, target) = (
+        crate::compare_view::short(names.0),
+        crate::compare_view::short(names.1),
+    );
     let rev = |ui: &mut egui::Ui, name: &str, id: &Oid| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(name).strong().color(theme.ui.text_strong));
@@ -482,11 +487,18 @@ fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, 
     ui.label(RichText::new(origin).small().color(muted))
         .on_hover_text(tr().help_compare_merge_base());
     if c.truncated {
-        ui.label(RichText::new(tr().compare_truncated(COMPARE_COMMITS)).small().color(theme.ui.warning));
+        ui.label(
+            RichText::new(tr().compare_truncated(COMPARE_COMMITS))
+                .small()
+                .color(theme.ui.warning),
+        );
     }
     let mut reveal = None;
     let max_height = (ui.ctx().content_rect().height() * 0.2).max(100.0);
-    for (side, commits, name) in [("only_target", &c.only_target, target), ("only_base", &c.only_base, base)] {
+    for (side, commits, name) in [
+        ("only_target", &c.only_target, target),
+        ("only_base", &c.only_base, base),
+    ] {
         CollapsingHeader::new(
             RichText::new(tr().compare_only_in(name, commits.len()))
                 .small()
@@ -549,7 +561,11 @@ fn file_list(
             .color(theme.ui.text_muted),
     );
     if files.is_empty() {
-        ui.label(RichText::new(tr().compare_no_files()).small().color(theme.ui.text_muted));
+        ui.label(
+            RichText::new(tr().compare_no_files())
+                .small()
+                .color(theme.ui.text_muted),
+        );
     }
     let row_h = ui.spacing().interact_size.y;
     let mut clicked = None;

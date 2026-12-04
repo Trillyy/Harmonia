@@ -87,7 +87,9 @@ impl GitignoreEditor {
     }
 
     fn load(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.file.path(&self.repo) else { return };
+        let Some(path) = self.file.path(&self.repo) else {
+            return;
+        };
         self.error = None;
         self.loading = Some(Task::spawn("gitignore-read", ctx, move || {
             match std::fs::read(&path) {
@@ -99,7 +101,9 @@ impl GitignoreEditor {
     }
 
     fn save(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.file.path(&self.repo) else { return };
+        let Some(path) = self.file.path(&self.repo) else {
+            return;
+        };
         let text = self.text.clone();
         self.error = None;
         self.saving = Some(Task::spawn("gitignore-write", ctx, move || {
@@ -148,7 +152,11 @@ impl GitignoreEditor {
                 let has_work_dir = self.repo.work_dir.is_some();
                 for (file, label, help) in [
                     (IgnoreFile::Shared, ".gitignore", tr().gitignore_shared_help()),
-                    (IgnoreFile::Local, ".git/info/exclude", tr().gitignore_local_help()),
+                    (
+                        IgnoreFile::Local,
+                        ".git/info/exclude",
+                        tr().gitignore_local_help(),
+                    ),
                 ] {
                     let enabled = !busy && !dirty && (file == IgnoreFile::Local || has_work_dir);
                     let response = ui
@@ -157,11 +165,7 @@ impl GitignoreEditor {
                             egui::Button::selectable(self.file == file, RichText::new(label).monospace()),
                         )
                         .on_hover_text(help)
-                        .on_disabled_hover_text(if dirty {
-                            tr().gitignore_save_first()
-                        } else {
-                            help
-                        });
+                        .on_disabled_hover_text(if dirty { tr().gitignore_save_first() } else { help });
                     if response.clicked() && self.file != file {
                         self.file = file;
                         self.load(ui.ctx());
@@ -280,7 +284,9 @@ pub fn suggestions(path: &GitPath) -> Vec<(String, String)> {
         && let Some((stem, ext)) = name.rsplit_once('.')
         && !stem.is_empty()
         && !ext.is_empty()
-        && ext.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && ext
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
         out.push((tr().gitignore_extension(ext), format!("*.{ext}")));
     }

@@ -680,12 +680,7 @@ impl RepoView {
                         let mut job = egui::text::LayoutJob::default();
                         let style = ui.style().clone();
                         let append = |job: &mut egui::text::LayoutJob, text: RichText| {
-                            text.append_to(
-                                job,
-                                &style,
-                                egui::FontSelection::Default,
-                                egui::Align::Center,
-                            );
+                            text.append_to(job, &style, egui::FontSelection::Default, egui::Align::Center);
                         };
                         append(&mut job, name);
                         if let Some(d) = b.upstream.as_ref().and_then(|u| u.divergence) {
@@ -693,7 +688,9 @@ impl RepoView {
                                 append(&mut job, RichText::new(" "));
                                 append(
                                     &mut job,
-                                    RichText::new(text).family(egui::FontFamily::Monospace).color(color),
+                                    RichText::new(text)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(color),
                                 );
                             }
                         }

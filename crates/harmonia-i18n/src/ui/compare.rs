@@ -64,7 +64,11 @@ impl Tr {
     }
 
     pub fn compare_only_in(self, name: &str, n: usize) -> String {
-        choose!(self, format!("Solo in {name}  {n}"), format!("Only in {name}  {n}"))
+        choose!(
+            self,
+            format!("Solo in {name}  {n}"),
+            format!("Only in {name}  {n}")
+        )
     }
 
     pub fn compare_tab(self, base: &str, target: &str) -> String {
@@ -76,7 +80,11 @@ impl Tr {
     }
 
     pub fn compare_with(self, name: &str) -> String {
-        choose!(self, format!("Confronta con {name}"), format!("Compare with {name}"))
+        choose!(
+            self,
+            format!("Confronta con {name}"),
+            format!("Compare with {name}")
+        )
     }
 
     pub fn compare_with_selected(self, short: &str) -> String {
@@ -88,7 +96,11 @@ impl Tr {
     }
 
     pub fn gitignore_save_failed(self, e: impl Display) -> String {
-        choose!(self, format!("Salvataggio non riuscito: {e}"), format!("Saving failed: {e}"))
+        choose!(
+            self,
+            format!("Salvataggio non riuscito: {e}"),
+            format!("Saving failed: {e}")
+        )
     }
 
     pub fn gitignore_exact(self, name: &str) -> String {
@@ -96,11 +108,7 @@ impl Tr {
     }
 
     pub fn gitignore_extension(self, ext: &str) -> String {
-        choose!(
-            self,
-            format!("Tutti i file .{ext}"),
-            format!("All .{ext} files"),
-        )
+        choose!(self, format!("Tutti i file .{ext}"), format!("All .{ext} files"),)
     }
 
     pub fn gitignore_folder(self, dir: &str) -> String {

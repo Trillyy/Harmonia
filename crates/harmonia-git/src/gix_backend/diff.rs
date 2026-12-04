@@ -99,7 +99,9 @@ fn only_in(
     let walk = repo
         .rev_walk([tip])
         .with_hidden([hidden])
-        .sorting(gix::revision::walk::Sorting::ByCommitTime(CommitTimeOrder::NewestFirst))
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(
+            CommitTimeOrder::NewestFirst,
+        ))
         .all()
         .map_err(|e| err(&e))?;
     let mut out = Vec::new();
