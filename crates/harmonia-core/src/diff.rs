@@ -27,6 +27,27 @@ pub struct FileChange {
     pub submodule: bool,
 }
 
+/// Confronto tra due revisioni (branch, tag, SHA): file che cambiano passando da `base` a `target` e commit di
+/// ciascun lato rispetto al punto di divergenza.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comparison {
+    pub base: Oid,
+    pub target: Oid,
+    /// Ultimo commit comune, se le due storie si incontrano.
+    pub merge_base: Option<Oid>,
+    /// Con `true` i file sono confrontati a partire da `merge_base` (solo le modifiche di `target`, come
+    /// `git diff base...target`); altrimenti direttamente tra le due revisioni (`git diff base target`).
+    pub from_merge_base: bool,
+    /// Commit raggiungibili da `target` ma non da `base`, dal più recente, al massimo il limite richiesto.
+    pub only_target: Vec<crate::repo::CommitSummary>,
+    /// Commit raggiungibili da `base` ma non da `target`.
+    pub only_base: Vec<crate::repo::CommitSummary>,
+    /// Le liste dei commit sono state tagliate al limite.
+    pub truncated: bool,
+    /// Ordinati per path.
+    pub files: Vec<FileChange>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitDetail {
     pub id: Oid,

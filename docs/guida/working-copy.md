@@ -22,6 +22,27 @@ diventano **Stage selezionati**, **Unstage selezionati** e **Scarta selezionati�
 Tasto destro su un file per **History del file**, **Blame** e, per i file non in stage, **Scarta modifiche…**.
 **Scarta…** in cima alla lista *Non in stage* scarta tutte le modifiche non in stage.
 
+## Ignorare file
+
+Tasto destro su un file **non tracciato** → **Ignora**:
+
+- **Solo** *nome del file*: ignora quel file (o quella cartella);
+- **Tutti i file .*estensione***: per esempio tutti i `.log`;
+- **Tutta la cartella** *cartella*`/`.
+
+La regola viene aggiunta al **`.gitignore`** in un editor dove puoi controllarla e correggerla prima di
+**Salva**. L'editor si apre anche da **Repository → Modifica .gitignore…** o dalla command palette. In alto
+scegli quale file modificare:
+
+- **`.gitignore`** alla radice del repository: entra nei commit e vale per chiunque cloni il repository (ricorda
+  di fare stage e commit del file);
+- **`.git/info/exclude`**: vale solo per la tua copia del repository e non entra nei commit, utile per file
+  personali (configurazioni locali, appunti).
+
+Una regola per riga: `*.log` per estensione, `build/` per una cartella, `/config.local` solo alla radice,
+`!tieni.log` per un'eccezione, `#` per i commenti. I file già tracciati non vengono ignorati: per smettere di
+tracciarli vanno prima rimossi dall'index.
+
 ## Staging di blocchi e righe
 
 Nel diff di un file puoi mettere in stage solo una parte delle modifiche:

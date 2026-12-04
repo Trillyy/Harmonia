@@ -3,6 +3,7 @@
 mod app;
 mod bulk;
 mod common;
+mod compare;
 mod dashboard;
 mod help;
 mod history;

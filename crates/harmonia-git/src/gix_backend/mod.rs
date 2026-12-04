@@ -271,6 +271,17 @@ impl GitBackend for GixBackend {
         diff::commit(&Self::repo(handle)?, id)
     }
 
+    fn compare(
+        &self,
+        handle: &RepoHandle,
+        base: &str,
+        target: &str,
+        from_merge_base: bool,
+        limit: usize,
+    ) -> Result<harmonia_core::diff::Comparison, GitError> {
+        diff::compare(&Self::repo(handle)?, base, target, from_merge_base, limit)
+    }
+
     fn file_diff_with(
         &self,
         handle: &RepoHandle,

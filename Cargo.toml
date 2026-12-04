@@ -22,7 +22,7 @@ harmonia-i18n = { path = "crates/harmonia-i18n" }
 
 # Esterni
 anyhow = "1"
-gix = { version = "0.91", default-features = false, features = ["max-performance", "sha1", "sha256", "status"] }
+gix = { version = "0.91", default-features = false, features = ["max-performance", "sha1", "sha256", "status", "revision"] }
 directories = "6"
 eframe = { version = "0.37", default-features = false, features = [
     "accesskit",

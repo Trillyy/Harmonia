@@ -1,4 +1,5 @@
-//! Dettaglio di un commit (file cambiati rispetto al primo genitore) e diff testuale di un file.
+//! Dettaglio di un commit (file cambiati rispetto al primo genitore), confronto tra due revisioni e diff
+//! testuale di un file.
 //!
 //! Il diff usa il contenuto dei blob così come sono salvati (come `git show`), senza filtri di checkout
 //! (`core.autocrlf`, smudge): mostra cosa contiene davvero il commit.
@@ -7,9 +8,11 @@ use std::sync::Arc;
 
 use gix::bstr::ByteSlice;
 use gix::diff::blob::{Algorithm, Diff, InternedInput};
+use gix::traverse::commit::simple::CommitTimeOrder;
 use harmonia_core::Oid;
 use harmonia_core::diff::{
-    CommitDetail, DiffContent, DiffOptions, Edit, FileChange, FileDiff, Signature, unified_rows_with,
+    CommitDetail, Comparison, DiffContent, DiffOptions, Edit, FileChange, FileDiff, Signature,
+    unified_rows_with,
 };
 use harmonia_core::repo::{Change, GitPath};
 
@@ -57,10 +60,120 @@ pub(super) fn commit(repo: &gix::Repository, id: &Oid) -> Result<CommitDetail, G
         ),
         None => None,
     };
+    let files = tree_changes(repo, old_tree.as_ref(), &new_tree)?;
+
+    Ok(CommitDetail {
+        id: *id,
+        parents,
+        author,
+        committer,
+        message,
+        files,
+    })
+}
+
+/// Commit a cui porta `spec` (branch, tag anche annotato, SHA anche abbreviato, `HEAD~2`...).
+fn resolve(repo: &gix::Repository, spec: &str) -> Result<gix::ObjectId, GitError> {
+    let fail = |e: &dyn std::fmt::Display| {
+        GitError::Command(harmonia_i18n::tr().err_unknown_revision(spec, &e.to_string()))
+    };
+    let id = repo.rev_parse_single(spec.trim()).map_err(|e| fail(&e))?;
+    let commit = id
+        .object()
+        .map_err(|e| fail(&e))?
+        .peel_to_commit()
+        .map_err(|e| fail(&e))?;
+    Ok(commit.id)
+}
+
+/// Commit raggiungibili da `tip` ma non da `hidden`, dal più recente, al massimo `limit` (`true` se ce n'erano altri).
+fn only_in(
+    repo: &gix::Repository,
+    tip: gix::ObjectId,
+    hidden: gix::ObjectId,
+    limit: usize,
+) -> Result<(Vec<harmonia_core::repo::CommitSummary>, bool), GitError> {
+    if tip == hidden {
+        return Ok((Vec::new(), false));
+    }
+    let walk = repo
+        .rev_walk([tip])
+        .with_hidden([hidden])
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(CommitTimeOrder::NewestFirst))
+        .all()
+        .map_err(|e| err(&e))?;
+    let mut out = Vec::new();
+    for info in walk {
+        if out.len() >= limit {
+            return Ok((out, true));
+        }
+        let info = info.map_err(|e| err(&e))?;
+        let commit = info.object().map_err(|e| err(&e))?;
+        let decoded = commit.decode().map_err(|e| err(&e))?;
+        out.push(harmonia_core::repo::CommitSummary {
+            id: oid(&info.id),
+            summary: decoded.message_summary().to_string(),
+            author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
+            time: info.commit_time.unwrap_or_default(),
+        });
+    }
+    Ok((out, false))
+}
+
+pub(super) fn compare(
+    repo: &gix::Repository,
+    base: &str,
+    target: &str,
+    from_merge_base: bool,
+    limit: usize,
+) -> Result<Comparison, GitError> {
+    let (base_id, target_id) = (resolve(repo, base)?, resolve(repo, target)?);
+    let merge_base = repo
+        .merge_base(base_id, target_id)
+        .map_err(|e| err(&e))?
+        .map(gix::Id::detach);
+    let start = if from_merge_base {
+        merge_base.unwrap_or(base_id)
+    } else {
+        base_id
+    };
+    let tree_of = |id: gix::ObjectId| -> Result<gix::Tree<'_>, GitError> {
+        repo.find_commit(id)
+            .map_err(|e| err(&e))?
+            .tree()
+            .map_err(|e| err(&e))
+    };
+    // Senza un antenato comune, "dal punto di divergenza" vuol dire dall'albero vuoto: tutto è aggiunto.
+    let old_tree = if from_merge_base && merge_base.is_none() {
+        None
+    } else {
+        Some(tree_of(start)?)
+    };
+    let files = tree_changes(repo, old_tree.as_ref(), &tree_of(target_id)?)?;
+    let (only_target, more_target) = only_in(repo, target_id, base_id, limit)?;
+    let (only_base, more_base) = only_in(repo, base_id, target_id, limit)?;
+    Ok(Comparison {
+        base: oid(&base_id),
+        target: oid(&target_id),
+        merge_base: merge_base.as_ref().map(|i| oid(i)),
+        from_merge_base,
+        only_target,
+        only_base,
+        truncated: more_target || more_base,
+        files,
+    })
+}
+
+/// File cambiati tra due alberi (`old` assente: albero vuoto), con i rename riconosciuti, ordinati per path.
+fn tree_changes(
+    repo: &gix::Repository,
+    old_tree: Option<&gix::Tree<'_>>,
+    new_tree: &gix::Tree<'_>,
+) -> Result<Vec<FileChange>, GitError> {
     let mut options = gix::diff::Options::default();
     options.track_rewrites(Some(gix::diff::Rewrites::default()));
     let changes = repo
-        .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), options)
+        .diff_tree_to_tree(old_tree, Some(new_tree), options)
         .map_err(|e| err(&e))?;
 
     use gix::object::tree::diff::ChangeDetached as C;
@@ -126,15 +239,7 @@ pub(super) fn commit(repo: &gix::Repository, id: &Oid) -> Result<CommitDetail, G
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-
-    Ok(CommitDetail {
-        id: *id,
-        parents,
-        author,
-        committer,
-        message,
-        files,
-    })
+    Ok(files)
 }
 
 /// Contenuto di un blob, o `None` per il lato mancante di un'aggiunta/cancellazione.

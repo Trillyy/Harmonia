@@ -13,7 +13,7 @@ mod write;
 use std::path::{Path, PathBuf};
 
 use harmonia_core::Oid;
-use harmonia_core::diff::{CommitDetail, DiffOptions, FileChange, FileDiff};
+use harmonia_core::diff::{CommitDetail, Comparison, DiffOptions, FileChange, FileDiff};
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
@@ -372,7 +372,19 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Metadati di un commit e file cambiati rispetto al primo genitore (rename riconosciuti).
     fn commit(&self, repo: &RepoHandle, id: &Oid) -> Result<CommitDetail, GitError>;
 
-    /// Diff di un file di un commit (vedi [`GitBackend::commit`]).
+    /// Confronta due revisioni qualsiasi (branch, tag, SHA, `HEAD~2`...): file cambiati da `base` a `target`
+    /// (dal loro punto di divergenza con `from_merge_base`) e commit presenti su un solo lato, al massimo `limit`
+    /// per lato. I diff dei singoli file si leggono con [`Self::file_diff`].
+    fn compare(
+        &self,
+        repo: &RepoHandle,
+        base: &str,
+        target: &str,
+        from_merge_base: bool,
+        limit: usize,
+    ) -> Result<Comparison, GitError>;
+
+    /// Diff di un file di un commit o di un confronto (vedi [`GitBackend::commit`], [`GitBackend::compare`]).
     fn file_diff(&self, repo: &RepoHandle, change: &FileChange) -> Result<FileDiff, GitError> {
         self.file_diff_with(repo, change, &DiffOptions::default())
     }

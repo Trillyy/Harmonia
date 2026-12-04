@@ -122,6 +122,8 @@ pub struct WorkingCopyView {
     conflict_task: Option<(Selected, Task<Result<String, String>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
     pub file_request: Option<(GitPath, crate::file_view::FileTab)>,
+    /// Richiesta di aprire l'editor del `.gitignore` con queste regole da aggiungere (la gestisce la vista del repo).
+    pub ignore_request: Option<Vec<String>>,
     /// Righe scelte: (blocco, riga) in `FilePatch::hunks`.
     lines: BTreeSet<(usize, usize)>,
     anchor: Option<(usize, usize)>,
@@ -153,6 +155,7 @@ impl WorkingCopyView {
             conflict: None,
             conflict_task: None,
             file_request: None,
+            ignore_request: None,
             lines: BTreeSet::new(),
             anchor: None,
             subject: String::new(),
@@ -743,6 +746,7 @@ impl WorkingCopyView {
             RowAction::Discard => self.confirm = Some(discard_files(group.into_iter())),
             RowAction::History => self.file_request = Some((path, crate::file_view::FileTab::History)),
             RowAction::Blame => self.file_request = Some((path, crate::file_view::FileTab::Blame)),
+            RowAction::Ignore(rules) => self.ignore_request = Some(rules),
         }
     }
 
@@ -846,6 +850,22 @@ impl WorkingCopyView {
                 }
                 ui.separator();
                 crate::file_menu::items(ui, self.repo.work_dir.as_deref(), &f.path);
+                if !staged && matches!(f.unstaged, Some(Change::Untracked)) {
+                    ui.separator();
+                    ui.menu_button(tr().wc_ignore_menu(), |ui| {
+                        for (label, rule) in crate::gitignore::suggestions(&f.path) {
+                            if ui.button(label).on_hover_text(&rule).clicked() {
+                                action = Some(RowAction::Ignore(vec![rule]));
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(tr().menu_edit_gitignore()).clicked() {
+                            action = Some(RowAction::Ignore(Vec::new()));
+                            ui.close();
+                        }
+                    });
+                }
                 if !staged {
                     ui.separator();
                     if ui.button(tr().wc_discard_changes()).clicked() {
@@ -1355,7 +1375,7 @@ impl WorkingCopyView {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum RowAction {
     Select {
         staged: bool,
@@ -1366,6 +1386,8 @@ enum RowAction {
     Discard,
     History,
     Blame,
+    /// Apre l'editor del `.gitignore` con queste regole da aggiungere (anche nessuna).
+    Ignore(Vec<String>),
 }
 
 /// Separa i file da riportare allo stato dell'index da quelli non tracciati da cancellare.

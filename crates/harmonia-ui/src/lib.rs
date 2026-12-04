@@ -8,12 +8,14 @@ mod browse;
 mod bulk_dialog;
 mod bulk_view;
 mod command_palette;
+mod compare_view;
 mod dashboard_view;
 mod date_picker;
 mod detail_view;
 mod file_menu;
 mod file_view;
 mod fonts;
+mod gitignore;
 mod history_view;
 mod icons;
 mod layout;
@@ -1104,6 +1106,8 @@ impl HarmoniaApp {
             items.push(Item::new(C::NewBranch, tr().menu_new_branch(), ""));
             items.push(Item::new(C::NewTag, tr().menu_new_tag(), ""));
             items.push(Item::new(C::AddRemote, tr().remote_add(), ""));
+            items.push(Item::new(C::Compare, tr().menu_compare(), ""));
+            items.push(Item::new(C::EditGitignore, tr().menu_edit_gitignore(), ""));
         }
         items.push(Item::new(C::CloneDialog, tr().menu_clone_repo(), ""));
         items.push(Item::new(
@@ -1216,6 +1220,16 @@ impl HarmoniaApp {
             C::AddRemote => {
                 if let Some(repo) = &mut self.repo {
                     repo.open_add_remote();
+                }
+            }
+            C::Compare => {
+                if let Some(repo) = &mut self.repo {
+                    repo.open_compare();
+                }
+            }
+            C::EditGitignore => {
+                if let Some(repo) = &mut self.repo {
+                    repo.open_gitignore();
                 }
             }
             C::OpenRepoFolder => {

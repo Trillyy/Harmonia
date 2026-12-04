@@ -2,7 +2,8 @@
 
 Un repository si apre con un clic nella barra laterale, con un doppio clic nella dashboard o dalla command
 palette. La vista ha due schede: **History** (Ctrl+1) e **Working copy** (Ctrl+2, vedi
-[Working copy](working-copy.md)). Accanto compare una scheda **File** quando apri la history di un file.
+[Working copy](working-copy.md)). Accanto compare una scheda **File** quando apri la history di un file e una
+scheda **Confronto** quando confronti due branch o commit.
 
 Sulla sinistra della vista ci sono i branch locali, i remote con i loro branch, i tag e gli stash.
 
@@ -25,7 +26,28 @@ Tasto destro su un commit:
 - **Cherry-pick nel branch corrente**: riapplica le modifiche del commit sul branch corrente.
 - **Revert**: crea un nuovo commit che annulla le modifiche di quello scelto.
 - **Rebase del branch corrente su questo…**
+- **Confronta con HEAD** e, se un altro commit è selezionato, **Confronta con il commit selezionato** (vedi
+  [Confronto](#confronto)).
 - **Copia SHA**
+
+## Confronto
+
+La scheda **Confronto** mostra le differenze tra due branch, tag o commit qualsiasi. Si apre:
+
+- dal menu **Repository → Confronta branch o commit…** o dalla command palette;
+- col tasto destro su un branch locale, un branch remoto o un tag: **Confronta con** *branch corrente*;
+- col tasto destro su un commit della history: **Confronta con HEAD**, oppure selezioni un commit, fai tasto destro
+  su un altro e scegli **Confronta con il commit selezionato**.
+
+In cima alla scheda scegli i due lati, **Da** e **A**: scrivi un branch, un tag, uno SHA (anche abbreviato) o
+un'espressione come `HEAD~3`, oppure sceglilo dal menu ▾. **⇄** scambia i lati. Invio o **Confronta** aggiornano
+il confronto (anche quando i branch nel frattempo sono andati avanti).
+
+- **Dal punto di divergenza** (attivo all'inizio): mostra solo le modifiche fatte sul lato *A* dopo che le due
+  storie si sono separate, come in una pull request (`git diff Da...A`). Spento: tutte le differenze tra i due
+  stati, comprese quelle arrivate nel frattempo sul lato *Da* (`git diff Da A`).
+- A sinistra: i commit presenti **solo in A** e **solo in Da** (al massimo 500 per lato); un clic su un commit lo
+  mostra nella history. Sotto, i file che cambiano: scegline uno per vederne il diff.
 
 ## History di un file e blame
 
@@ -44,6 +66,7 @@ Dal dettaglio di un commit o dalla working copy, con un file selezionato:
   tracciati) e cambia branch. Lo stash resta nell'elenco STASH, da riapplicare quando serve.
 - Tasto destro su un branch:
   - **Checkout**
+  - **Confronta con** *branch corrente* (vedi [Confronto](#confronto))
   - **Nuovo branch da qui…**
   - **Merge nel branch corrente**
   - **Rebase del corrente su questo…**

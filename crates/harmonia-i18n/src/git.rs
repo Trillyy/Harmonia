@@ -93,6 +93,14 @@ impl Tr {
         )
     }
 
+    pub fn err_unknown_revision(self, spec: &str, detail: &str) -> String {
+        choose!(
+            self,
+            format!("«{spec}» non è un branch, un tag o un commit di questo repository ({detail})"),
+            format!("“{spec}” is not a branch, tag or commit of this repository ({detail})"),
+        )
+    }
+
     pub fn err_head_without_branch(self) -> &'static str {
         choose!(
             self,

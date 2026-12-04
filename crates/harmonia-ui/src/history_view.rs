@@ -45,6 +45,11 @@ pub enum HistoryAction {
     /// Nome del tag da eliminare.
     DeleteTag(String),
     CopySha(harmonia_core::Oid),
+    /// Confronto tra due revisioni (branch, tag o SHA): da `base` a `target`.
+    Compare {
+        base: String,
+        target: String,
+    },
 }
 
 impl HistoryView {
@@ -216,6 +221,7 @@ impl HistoryView {
                         .unwrap_or_default();
                     (row.id, branch, row.summary.to_string(), tags)
                 });
+                let selected_id = self.selected.and_then(|i| h.rows.get(i)).map(|r| r.id);
                 let mut chosen = None;
                 response.context_menu(|ui| {
                     let Some((id, branch, summary, tags)) = &menu_target else {
@@ -262,6 +268,28 @@ impl HistoryView {
                         Some(tr().help_rebase()),
                         HistoryAction::Rebase(target.clone()),
                     );
+                    ui.separator();
+                    item(
+                        ui,
+                        tr().compare_with_head(),
+                        Some(tr().help_compare_merge_base()),
+                        HistoryAction::Compare {
+                            base: "HEAD".to_owned(),
+                            target: target.clone(),
+                        },
+                    );
+                    // Due commit qualsiasi: si seleziona il primo e si apre il menu sul secondo.
+                    if let Some(selected) = selected_id.filter(|s| s != id) {
+                        item(
+                            ui,
+                            &tr().compare_with_selected(&selected.short(8)),
+                            Some(tr().help_compare_merge_base()),
+                            HistoryAction::Compare {
+                                base: selected.to_string(),
+                                target: target.clone(),
+                            },
+                        );
+                    }
                     ui.separator();
                     item(
                         ui,

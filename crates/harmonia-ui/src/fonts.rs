@@ -87,8 +87,20 @@ pub fn build(dir: &Path, choice: &FontChoice) -> (FontDefinitions, Vec<String>) 
             keys.insert(at, "icons".into());
         }
     }
+    // Ultima riserva del testo normale: il monospace integrato (Hack), che ha le frecce (← ↑ → ↓ ⇄) e i triangoli
+    // (▾) assenti in Ubuntu e nei font emoji. Senza, quei caratteri nei testi compaiono come quadrati. Hack è già
+    // caricato per la famiglia monospace: nessun costo in più.
+    if defs.font_data.contains_key(FALLBACK) {
+        let keys = defs.families.entry(FontFamily::Proportional).or_default();
+        if !keys.iter().any(|k| k == FALLBACK) {
+            keys.push(FALLBACK.into());
+        }
+    }
     (defs, problems)
 }
+
+/// Font monospace integrato di egui, usato come riserva anche per il testo normale.
+const FALLBACK: &str = "Hack";
 
 /// Firma del file: un file che non è un font viene segnalato subito. (egui scarta comunque, con un avviso nel log,
 /// un font che non riesce a leggere.)

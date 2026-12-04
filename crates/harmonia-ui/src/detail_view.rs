@@ -9,10 +9,10 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, FontId, RichText, Sense, Stroke, vec2};
+use egui::{CollapsingHeader, Color32, FontId, RichText, Sense, Stroke, vec2};
 use harmonia_core::Oid;
 use harmonia_core::diff::{
-    CommitDetail, DiffContent, DiffLine, DiffRow, FileChange, FileDiff, LineKind, Signature,
+    CommitDetail, Comparison, DiffContent, DiffLine, DiffRow, FileChange, FileDiff, LineKind, Signature,
 };
 use harmonia_core::repo::{Change, RepoHandle};
 use harmonia_git::GitBackend;
@@ -31,20 +31,56 @@ pub(crate) type Highlights = (Option<Arc<Highlighted>>, Option<Arc<Highlighted>>
 /// Esito di un lavoro di highlighting: un risultato per lato (vecchio/nuovo) mancante in cache.
 type HighlightResults = Vec<(HighlightKey, Option<Highlighted>)>;
 
+/// Commit mostrati per lato in un confronto.
+const COMPARE_COMMITS: usize = 500;
+
 #[derive(Debug)]
 struct Pending<T> {
-    /// Richiesta a cui risponde: se non è più quella corrente, il risultato si scarta.
-    key: (Oid, usize),
+    /// Richiesta a cui risponde (generazione, file): se non è più quella corrente, il risultato si scarta.
+    key: (u64, usize),
     task: Task<T>,
 }
+
+/// Cosa mostra il pannello.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    Commit(Oid),
+    /// Confronto tra due revisioni (branch, tag, SHA), vedi [`GitBackend::compare`].
+    Compare {
+        base: String,
+        target: String,
+        from_merge_base: bool,
+    },
+}
+
+#[derive(Debug)]
+enum Loaded {
+    Commit(Arc<CommitDetail>),
+    Compare(Arc<Comparison>),
+}
+
+impl Loaded {
+    fn files(&self) -> &[FileChange] {
+        match self {
+            Self::Commit(c) => &c.files,
+            Self::Compare(c) => &c.files,
+        }
+    }
+}
+
+type LoadResult = (u64, Result<Loaded, String>);
 
 #[derive(Debug)]
 pub struct DetailView {
     backend: Arc<dyn GitBackend>,
     repo: RepoHandle,
-    commit_id: Option<Oid>,
-    commit: Option<Result<Arc<CommitDetail>, String>>,
-    commit_task: Option<Task<(Oid, Result<CommitDetail, String>)>>,
+    subject: Option<Subject>,
+    /// Cresce a ogni nuova richiesta: distingue le risposte arrivate in ritardo.
+    generation: u64,
+    commit: Option<Result<Loaded, String>>,
+    commit_task: Option<Task<LoadResult>>,
+    /// Commit scelto da una lista del confronto, da mostrare nella history (lo gestisce la vista del repo).
+    pub reveal_request: Option<Oid>,
     file: Option<usize>,
     diff: Option<Result<Arc<FileDiff>, String>>,
     diff_task: Option<Pending<Result<FileDiff, String>>>,
@@ -61,9 +97,11 @@ impl DetailView {
         Self {
             backend,
             repo,
-            commit_id: None,
+            subject: None,
+            generation: 0,
             commit: None,
             commit_task: None,
+            reveal_request: None,
             file: None,
             diff: None,
             diff_task: None,
@@ -77,29 +115,61 @@ impl DetailView {
 
     /// Mostra il commit `id` (nessun lavoro se è già quello mostrato).
     pub fn select_commit(&mut self, id: Oid, ctx: &egui::Context) {
-        if self.commit_id == Some(id) {
-            return;
+        self.select(Subject::Commit(id), ctx);
+    }
+
+    /// Mostra `subject` (nessun lavoro se è già quello mostrato; per rileggerlo: [`Self::reload`]).
+    pub fn select(&mut self, subject: Subject, ctx: &egui::Context) {
+        if self.subject.as_ref() != Some(&subject) {
+            self.subject = Some(subject);
+            self.reload(ctx);
         }
-        self.commit_id = Some(id);
+    }
+
+    /// Mostra `subject` rileggendolo anche se è già quello mostrato (es. un confronto tra branch che nel frattempo
+    /// si sono spostati).
+    pub fn load(&mut self, subject: Subject, ctx: &egui::Context) {
+        self.subject = Some(subject);
+        self.reload(ctx);
+    }
+
+    fn reload(&mut self, ctx: &egui::Context) {
+        let Some(subject) = self.subject.clone() else { return };
+        self.generation += 1;
         self.commit = None;
         self.file = None;
         self.diff = None;
         self.diff_task = None;
         self.highlights = (None, None);
         self.highlight_task = None;
-        let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+        let (backend, repo, generation) = (Arc::clone(&self.backend), self.repo.clone(), self.generation);
         self.commit_task = Some(Task::spawn("commit-detail", ctx, move || {
-            (id, backend.commit(&repo, &id).map_err(|e| e.to_string()))
+            let loaded = match subject {
+                Subject::Commit(id) => backend.commit(&repo, &id).map(|c| Loaded::Commit(Arc::new(c))),
+                Subject::Compare {
+                    base,
+                    target,
+                    from_merge_base,
+                } => backend
+                    .compare(&repo, &base, &target, from_merge_base, COMPARE_COMMITS)
+                    .map(|c| Loaded::Compare(Arc::new(c))),
+            };
+            (generation, loaded.map_err(|e| e.to_string()))
         }));
     }
 
+    pub fn is_loading(&self) -> bool {
+        self.commit_task.is_some()
+    }
+
     fn select_file(&mut self, index: usize, ctx: &egui::Context) {
-        let (Some(id), Some(Ok(commit))) = (self.commit_id, &self.commit) else {
+        let Some(Ok(loaded)) = &self.commit else {
             return;
         };
-        let Some(change) = commit.files.get(index).cloned() else {
+        let Some(change) = loaded.files().get(index).cloned() else {
             return;
         };
+        let id = self.generation;
         self.file = Some(index);
         self.diff = None;
         self.highlights = (None, None);
@@ -117,8 +187,8 @@ impl DetailView {
         });
     }
 
-    fn current_key(&self) -> Option<(Oid, usize)> {
-        Some((self.commit_id?, self.file?))
+    fn current_key(&self) -> Option<(u64, usize)> {
+        Some((self.generation, self.file?))
     }
 
     fn cached(&self, key: &HighlightKey) -> Option<Option<Arc<Highlighted>>> {
@@ -176,11 +246,11 @@ impl DetailView {
                 self.select_file(index, ctx);
             }
         }
-        if let Some((id, result)) = self.commit_task.as_ref().and_then(Task::take) {
+        if let Some((generation, result)) = self.commit_task.as_ref().and_then(Task::take) {
             self.commit_task = None;
-            if Some(id) == self.commit_id {
-                let has_files = result.as_ref().is_ok_and(|c| !c.files.is_empty());
-                self.commit = Some(result.map(Arc::new));
+            if generation == self.generation {
+                let has_files = result.as_ref().is_ok_and(|c| !c.files().is_empty());
+                self.commit = Some(result);
                 if has_files {
                     self.select_file(0, ctx);
                 }
@@ -193,8 +263,8 @@ impl DetailView {
             self.diff_task = None;
             if Some(key) == self.current_key() {
                 let diff = result.map(Arc::new);
-                if let (Ok(d), Some(Ok(commit))) = (&diff, &self.commit) {
-                    let (d, change) = (Arc::clone(d), commit.files[key.1].clone());
+                if let (Ok(d), Some(Ok(loaded))) = (&diff, &self.commit) {
+                    let (d, change) = (Arc::clone(d), loaded.files()[key.1].clone());
                     let syntax_theme = harmonia_theme::current(ctx).diff.syntax_theme.clone();
                     self.start_highlight(&d, &change, &syntax_theme, ctx);
                 }
@@ -208,8 +278,8 @@ impl DetailView {
             self.highlight_task = None;
             for (key, h) in results {
                 let h = h.map(Arc::new);
-                if current && let (Some(Ok(commit)), Some(i)) = (&self.commit, self.file) {
-                    let change = &commit.files[i];
+                if current && let (Some(Ok(loaded)), Some(i)) = (&self.commit, self.file) {
+                    let change = &loaded.files()[i];
                     if change.old == Some(key.0) {
                         self.highlights.0.clone_from(&h);
                     }
@@ -227,19 +297,25 @@ impl DetailView {
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let muted = theme.ui.text_muted;
-        let commit = match &self.commit {
+        let loaded = match &self.commit {
             None => {
-                ui.label(RichText::new(tr().detail_loading()).color(muted));
+                pane_note(ui, RichText::new(tr().detail_loading()).color(muted));
                 return;
             }
             Some(Err(e)) => {
-                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
+                pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
                 return;
             }
-            Some(Ok(c)) => Arc::clone(c),
+            Some(Ok(Loaded::Commit(c))) => Loaded::Commit(Arc::clone(c)),
+            Some(Ok(Loaded::Compare(c))) => Loaded::Compare(Arc::clone(c)),
+        };
+        let names = match &self.subject {
+            Some(Subject::Compare { base, target, .. }) => (base.as_str(), target.as_str()),
+            _ => ("", ""),
         };
 
         let mut clicked_file = None;
+        let mut reveal = None;
         let detail_meta_panel = crate::layout::left(ui.ctx(), "detail_meta", 340.0)
             .resizable(true)
             .size_range(220.0..=700.0)
@@ -249,16 +325,27 @@ impl DetailView {
                     .inner_margin(egui::Margin::same(8)),
             )
             .show(ui, |ui| {
-                commit_meta(ui, theme, &commit);
+                match &loaded {
+                    Loaded::Commit(c) => commit_meta(ui, theme, c),
+                    Loaded::Compare(c) => reveal = compare_meta(ui, theme, c, names),
+                }
                 ui.separator();
-                let (clicked, request) =
-                    file_list(ui, theme, &commit, self.file, self.repo.work_dir.as_deref());
+                let (clicked, request) = file_list(
+                    ui,
+                    theme,
+                    loaded.files(),
+                    self.file,
+                    self.repo.work_dir.as_deref(),
+                );
                 clicked_file = clicked;
                 if request.is_some() {
                     self.file_request = request;
                 }
             });
         crate::layout::remember_width(ui.ctx(), "detail_meta", &detail_meta_panel);
+        if reveal.is_some() {
+            self.reveal_request = reveal;
+        }
         if let Some(i) = clicked_file
             && Some(i) != self.file
         {
@@ -371,11 +458,84 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
     }
 }
 
+/// Intestazione di un confronto: le due revisioni, il punto di divergenza e i commit di ciascun lato.
+/// Restituisce il commit cliccato in una delle liste (da mostrare nella history).
+fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, &str)) -> Option<Oid> {
+    let muted = theme.ui.text_muted;
+    let (base, target) = (crate::compare_view::short(names.0), crate::compare_view::short(names.1));
+    let rev = |ui: &mut egui::Ui, name: &str, id: &Oid| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(name).strong().color(theme.ui.text_strong));
+            ui.label(RichText::new(id.short(8)).monospace().color(muted))
+                .on_hover_text(id.to_string());
+        });
+    };
+    rev(ui, base, &c.base);
+    ui.label(RichText::new(crate::icons::Icon::Behind.text()).color(muted));
+    rev(ui, target, &c.target);
+    ui.add_space(4.0);
+    let origin = match (c.from_merge_base, &c.merge_base) {
+        (_, None) => tr().compare_no_merge_base().to_owned(),
+        (true, Some(m)) => tr().compare_from_merge_base(&m.short(8)),
+        (false, Some(m)) => tr().compare_direct(&m.short(8)),
+    };
+    ui.label(RichText::new(origin).small().color(muted))
+        .on_hover_text(tr().help_compare_merge_base());
+    if c.truncated {
+        ui.label(RichText::new(tr().compare_truncated(COMPARE_COMMITS)).small().color(theme.ui.warning));
+    }
+    let mut reveal = None;
+    let max_height = (ui.ctx().content_rect().height() * 0.2).max(100.0);
+    for (side, commits, name) in [("only_target", &c.only_target, target), ("only_base", &c.only_base, base)] {
+        CollapsingHeader::new(
+            RichText::new(tr().compare_only_in(name, commits.len()))
+                .small()
+                .color(theme.ui.text),
+        )
+        .id_salt(side)
+        .default_open(!commits.is_empty() && commits.len() <= 50)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt((side, "commits"))
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for commit in commits {
+                        let mut job = LayoutJob::default();
+                        job.append(
+                            &format!("{} ", commit.id.short(8)),
+                            0.0,
+                            TextFormat::simple(FontId::monospace(theme.typography.size), muted),
+                        );
+                        job.append(
+                            &commit.summary,
+                            0.0,
+                            TextFormat::simple(FontId::proportional(theme.typography.size), theme.ui.text),
+                        );
+                        let response = ui
+                            .add(egui::Button::selectable(false, job).truncate())
+                            .on_hover_text(format!(
+                                "{}\n{} · {}\n\n{}",
+                                commit.summary,
+                                commit.author,
+                                tr().format_date_time(commit.time),
+                                tr().compare_show_in_history()
+                            ));
+                        if response.clicked() {
+                            reveal = Some(commit.id);
+                        }
+                    }
+                });
+        });
+    }
+    reveal
+}
+
 /// Lista virtualizzata dei file; restituisce l'indice cliccato e un'eventuale richiesta di history/blame.
 fn file_list(
     ui: &mut egui::Ui,
     theme: &Theme,
-    c: &CommitDetail,
+    files: &[FileChange],
     selected: Option<usize>,
     work_dir: Option<&std::path::Path>,
 ) -> (
@@ -383,20 +543,23 @@ fn file_list(
     Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
 ) {
     ui.label(
-        RichText::new(format!("FILE  {}", c.files.len()))
+        RichText::new(format!("FILE  {}", files.len()))
             .small()
             .strong()
             .color(theme.ui.text_muted),
     );
+    if files.is_empty() {
+        ui.label(RichText::new(tr().compare_no_files()).small().color(theme.ui.text_muted));
+    }
     let row_h = ui.spacing().interact_size.y;
     let mut clicked = None;
     let mut request = None;
     egui::ScrollArea::vertical()
         .id_salt("detail_files")
         .auto_shrink(false)
-        .show_rows(ui, row_h, c.files.len(), |ui, range| {
+        .show_rows(ui, row_h, files.len(), |ui, range| {
             for i in range {
-                let f = &c.files[i];
+                let f = &files[i];
                 let color = match f.change {
                     Change::Added | Change::Renamed { .. } | Change::Copied { .. } => theme.status.ok,
                     Change::Deleted => theme.diff.colors.removed_fg,

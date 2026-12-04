@@ -252,6 +252,9 @@ impl HarmoniaApp {
                 item(ui, c, tr().menu_new_tag(), "", ok, C::NewTag);
                 item(ui, c, tr().remote_add(), "", ok, C::AddRemote);
                 ui.separator();
+                item(ui, c, tr().menu_compare(), "", in_repo, C::Compare);
+                item(ui, c, tr().menu_edit_gitignore(), "", in_repo, C::EditGitignore);
+                ui.separator();
                 item(
                     ui,
                     c,

@@ -16,7 +16,9 @@ use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
 use harmonia_workspace::JobRunner;
 
+use crate::compare_view::CompareView;
 use crate::detail_view::DetailView;
+use crate::gitignore::GitignoreEditor;
 use crate::history_view::{HistoryAction, HistoryView};
 use crate::repo_watch::{self, RepoWatch};
 use crate::task::Task;
@@ -39,6 +41,8 @@ enum Mode {
     WorkingCopy,
     /// History o blame di un file.
     File,
+    /// Confronto tra due revisioni.
+    Compare,
 }
 
 /// Finestre per le operazioni sui branch.
@@ -140,6 +144,10 @@ struct OpenRepo {
     /// Stash mostrato nel pannello di dettaglio.
     stash_shown: Option<harmonia_core::Oid>,
     file: Option<crate::file_view::FileView>,
+    compare: Option<CompareView>,
+    /// Confronto chiesto da un menu (base, target), aperto al prossimo `poll`.
+    compare_request: Option<(String, String)>,
+    gitignore: Option<GitignoreEditor>,
     info: Option<RepoInfo>,
     info_error: Option<String>,
     refreshing: Option<Task<InfoResult>>,
@@ -247,6 +255,9 @@ impl RepoView {
                         stash_dialog: None,
                         stash_shown: None,
                         file: None,
+                        compare: None,
+                        compare_request: None,
+                        gitignore: None,
                         info: None,
                         info_error: None,
                         refreshing: None,
@@ -290,11 +301,40 @@ impl RepoView {
                 if let Some(action) = open.history.take_action() {
                     open.handle_history_action(action, ctx);
                 }
+                if let Some((base, target)) = open.compare_request.take() {
+                    match &mut open.compare {
+                        Some(compare) => compare.set(base, target, ctx),
+                        None => {
+                            open.compare = Some(CompareView::new(
+                                Arc::clone(&self.backend),
+                                open.handle.clone(),
+                                base,
+                                target,
+                                ctx,
+                            ));
+                        }
+                    }
+                    open.mode = Mode::Compare;
+                }
+                if let Some(compare) = &mut open.compare {
+                    compare.poll(ctx);
+                    if let Some(id) = compare.take_reveal() {
+                        open.history.reveal(id);
+                        open.mode = Mode::History;
+                    }
+                }
+                if let Some(rules) = open.working.ignore_request.take() {
+                    match &mut open.gitignore {
+                        Some(editor) => editor.add_rules(rules),
+                        None => open.gitignore = Some(GitignoreEditor::open(open.handle.clone(), rules, ctx)),
+                    }
+                }
                 let request = open
                     .working
                     .file_request
                     .take()
-                    .or_else(|| open.detail.file_request.take());
+                    .or_else(|| open.detail.file_request.take())
+                    .or_else(|| open.compare.as_mut().and_then(CompareView::take_file_request));
                 if let Some((path, tab)) = request {
                     open.file = Some(crate::file_view::FileView::new(
                         Arc::clone(&self.backend),
@@ -408,9 +448,19 @@ impl RepoView {
                 open.confirm_dialog(&ctx);
                 open.checkout_failed_dialog(&ctx, theme);
                 open.stash_dialog_ui(&ctx);
+                if let Some(editor) = &mut open.gitignore {
+                    let outcome = editor.show(&ctx, theme);
+                    if outcome.saved {
+                        open.refresh_again = true;
+                    }
+                    if outcome.close {
+                        open.gitignore = None;
+                    }
+                }
                 open.in_progress_banner(ui, theme);
                 let changes = open.info.as_ref().map_or(0, |i| i.status.files.len());
                 let mut close_file = false;
+                let mut close_compare = false;
                 ui.horizontal(|ui| {
                     ui.selectable_value(
                         &mut open.mode,
@@ -432,6 +482,16 @@ impl RepoView {
                             close_file = true;
                         }
                     }
+                    if let Some(compare) = &open.compare {
+                        ui.selectable_value(&mut open.mode, Mode::Compare, compare.title());
+                        if ui
+                            .small_button("×")
+                            .on_hover_text(tr().compare_close_tab())
+                            .clicked()
+                        {
+                            close_compare = true;
+                        }
+                    }
                 });
                 if close_file {
                     open.file = None;
@@ -439,7 +499,19 @@ impl RepoView {
                         open.mode = Mode::History;
                     }
                 }
+                if close_compare {
+                    open.compare = None;
+                    if open.mode == Mode::Compare {
+                        open.mode = Mode::History;
+                    }
+                }
                 ui.add_space(4.0);
+                if open.mode == Mode::Compare
+                    && let Some(compare) = &mut open.compare
+                {
+                    compare.show(ui, theme, open.info.as_ref().map(|i| &i.refs));
+                    return;
+                }
                 if open.mode == Mode::WorkingCopy {
                     match &open.info {
                         Some(info) => open.working.show(ui, theme, &info.status),
@@ -551,6 +623,21 @@ impl RepoView {
         let mut remote_dialog: Option<RemoteDialog> = None;
         let mut remote_action: Option<RemoteAction> = None;
         let mut tag_action: Option<TagAction> = None;
+        // Lato "da" dei confronti chiesti dai menu: il branch corrente.
+        let head_name = current_branch(Some(info));
+        let compare_item = |ui: &mut egui::Ui, target: String, action: &mut Option<HistoryAction>| {
+            if ui
+                .button(tr().compare_with(&head_name))
+                .on_hover_text(tr().help_compare_merge_base())
+                .clicked()
+            {
+                *action = Some(HistoryAction::Compare {
+                    base: head_name.clone(),
+                    target,
+                });
+                ui.close();
+            }
+        };
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let refs = &info.refs;
             let busy = open.working.is_busy();
@@ -642,6 +729,9 @@ impl RepoView {
                             {
                                 checkout = Some(b.name.clone());
                                 ui.close();
+                            }
+                            if !b.is_head {
+                                compare_item(ui, b.name.clone(), &mut history_action);
                             }
                             if ui
                                 .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
@@ -752,6 +842,7 @@ impl RepoView {
                                         remote_action = Some(RemoteAction::Checkout(b.full_name()));
                                         ui.close();
                                     }
+                                    compare_item(ui, b.full_name(), &mut history_action);
                                     if ui
                                         .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
                                         .clicked()
@@ -878,6 +969,7 @@ impl RepoView {
                                 tag_action = Some(TagAction::Checkout(t.name.clone()));
                                 ui.close();
                             }
+                            compare_item(ui, t.name.clone(), &mut history_action);
                             if ui
                                 .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
                                 .clicked()
@@ -1618,6 +1710,10 @@ impl OpenRepo {
                 self.branch_dialog = Some(BranchDialog::DeleteTag { name, remote: false });
             }
             HistoryAction::CopySha(id) => ctx.copy_text(id.to_string()),
+            HistoryAction::Compare { base, target } => {
+                self.compare_request = Some((base, target));
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -2020,4 +2116,30 @@ impl RepoView {
             });
         }
     }
+
+    /// Scheda di confronto (menu Repository): se è già aperta ci si torna, altrimenti parte dal branch corrente
+    /// con l'altro lato da scegliere.
+    pub fn open_compare(&mut self) {
+        if let State::Open(open) = &mut self.state {
+            if open.compare.is_some() {
+                open.mode = Mode::Compare;
+            } else {
+                open.compare_request = Some((current_branch(open.info.as_ref()), String::new()));
+            }
+        }
+    }
+
+    /// Editor del `.gitignore` (menu Repository).
+    pub fn open_gitignore(&mut self) {
+        if let State::Open(open) = &mut self.state {
+            open.working.ignore_request = Some(Vec::new());
+        }
+    }
+}
+
+/// Nome con cui indicare HEAD in un confronto: il branch corrente se c'è (più leggibile), altrimenti `HEAD`.
+fn current_branch(info: Option<&RepoInfo>) -> String {
+    info.and_then(|i| i.status.head.branch_name())
+        .unwrap_or("HEAD")
+        .to_owned()
 }
