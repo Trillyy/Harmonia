@@ -1,7 +1,9 @@
-//! Font dell'interfaccia: integrati di egui, file dell'utente nella cartella `fonts/` e font di icone.
+//! Font dell'interfaccia: integrati di egui, inclusi in Harmonia (Inter, JetBrains Mono), file dell'utente nella
+//! cartella `fonts/` e font di icone.
 //!
 //! Costo (PLAN.md §4.5): all'avvio si legge solo il file del font scelto; l'elenco della cartella si legge
-//! quando si apre il menu. Il font di icone è incluso nell'eseguibile; egui rasterizza i glifi solo quando servono.
+//! quando si apre il menu. I font inclusi stanno nell'eseguibile (circa 670 KB) e si registrano solo se scelti,
+//! senza copie; egui rasterizza i glifi solo quando servono.
 
 use harmonia_i18n::tr;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,16 @@ use harmonia_store::IconSet;
 
 static PHOSPHOR: &[u8] = include_bytes!("../assets/fonts/Phosphor.ttf");
 static PHOSPHOR_FILL: &[u8] = include_bytes!("../assets/fonts/Phosphor-Fill.ttf");
+
+/// Font di testo inclusi nell'eseguibile, scelti per nome come quelli della cartella. Un file dell'utente con lo
+/// stesso nome ha la precedenza.
+const BUNDLED: &[(&str, &[u8])] = &[
+    ("Inter", include_bytes!("../assets/fonts/Inter.ttf")),
+    (
+        "JetBrains Mono",
+        include_bytes!("../assets/fonts/JetBrainsMono.ttf"),
+    ),
+];
 
 const EXTENSIONS: &[&str] = &["ttf", "otf", "ttc"];
 
@@ -22,7 +34,7 @@ pub struct FontChoice {
     pub icons: IconSet,
 }
 
-/// Font disponibili nella cartella (nomi = file senza estensione), ordinati.
+/// Font disponibili: quelli inclusi più quelli nella cartella (nomi = file senza estensione), ordinati.
 pub fn list(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .into_iter()
@@ -35,6 +47,7 @@ pub fn list(dir: &Path) -> Vec<String> {
                 .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
         })
         .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
+        .chain(BUNDLED.iter().map(|(n, _)| (*n).to_owned()))
         .collect();
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
@@ -61,14 +74,25 @@ pub fn build(dir: &Path, choice: &FontChoice) -> (FontDefinitions, Vec<String>) 
         let Some(name) = name.as_deref().filter(|n| *n != "default") else {
             continue;
         };
-        let bytes = find(dir, name).ok_or_else(|| tr().font_not_found(name, dir.display()));
-        match bytes.and_then(|p| std::fs::read(&p).map_err(|e| tr().font_error(name, e))) {
-            Ok(bytes) if ttf_parser_ok(&bytes) => {
-                defs.font_data
-                    .insert(key.into(), FontData::from_owned(bytes).into());
+        let data = match find(dir, name) {
+            Some(p) => std::fs::read(&p)
+                .map_err(|e| tr().font_error(name, e))
+                .and_then(|b| {
+                    ttf_parser_ok(&b)
+                        .then(|| FontData::from_owned(b))
+                        .ok_or_else(|| tr().font_not_truetype(name))
+                }),
+            None => BUNDLED
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, b)| FontData::from_static(b))
+                .ok_or_else(|| tr().font_not_found(name, dir.display())),
+        };
+        match data {
+            Ok(data) => {
+                defs.font_data.insert(key.into(), data.into());
                 defs.families.entry(family).or_default().insert(0, key.into());
             }
-            Ok(_) => problems.push(tr().font_not_truetype(name)),
             Err(e) => problems.push(e),
         }
     }
