@@ -17,8 +17,9 @@ use harmonia_core::diff::{CommitDetail, Comparison, DiffOptions, FileChange, Fil
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
-    BlameLine, Cancel, CommitOptions, CommitSummary, FetchSummary, FileCommit, GitPath, Head, InProgress,
-    Integration, PatchTarget, Progress, PullMode, PushOptions, Refs, RepoHandle, RepoStatus, Sequence,
+    BlameLine, Cancel, CommitOptions, CommitSummary, Divergence, FetchSummary, FileCommit, GitPath, Head,
+    InProgress, Integration, PatchTarget, Progress, PullOptions, PushOptions, Refs, RepoHandle, RepoStatus,
+    Sequence,
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
@@ -314,6 +315,8 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         progress: &mut dyn FnMut(Progress),
     ) -> Result<FetchSummary, GitError>;
 
+    fn divergence_between(&self, repo: &RepoHandle, local: &str, other: &str) -> Option<Divergence>;
+
     /// Pubblica un tag sul remote indicato.
     fn push_tag(
         &self,
@@ -350,7 +353,7 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn pull(
         &self,
         repo: &RepoHandle,
-        mode: PullMode,
+        options: &PullOptions,
         timeout: std::time::Duration,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
@@ -436,11 +439,7 @@ impl BranchNames {
 
     /// Remote preferito: `origin` se esiste, altrimenti il primo.
     pub fn preferred_remote(&self) -> Option<&str> {
-        self.remotes
-            .iter()
-            .find(|r| *r == "origin")
-            .or_else(|| self.remotes.first())
-            .map(String::as_str)
+        harmonia_core::repo::preferred_remote(self.remotes.iter().map(String::as_str))
     }
 }
 

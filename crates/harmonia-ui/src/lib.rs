@@ -20,6 +20,7 @@ mod history_view;
 mod icons;
 mod layout;
 mod menu_bar;
+mod net_dialog;
 mod prefs;
 mod repo_view;
 mod repo_watch;
@@ -54,17 +55,6 @@ use harmonia_workspace::{JobRunner, RepoEntry, WorkspaceId, WorkspaceList};
 use crate::bulk_view::BulkRun;
 use crate::dashboard_view::{DashboardAction, DashboardView};
 use crate::workspace_panel::{PanelAction, WorkspacePanel};
-
-/// Opzioni di pull/push chieste prima di avviare l'operazione.
-#[derive(Debug, Clone)]
-enum NetDialog {
-    Pull(harmonia_core::repo::PullMode),
-    Push {
-        info: repo_view::PushInfo,
-        force: bool,
-        set_upstream: bool,
-    },
-}
 
 /// Cosa mostra l'area centrale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +120,7 @@ pub struct HarmoniaApp {
     center: Center,
     /// Ultima operazione di rete o di massa (fetch, pull, push): una alla volta.
     fetch: Option<BulkRun>,
-    net_dialog: Option<NetDialog>,
+    net_dialog: Option<net_dialog::NetDialog>,
     bulk_dialog: Option<bulk_dialog::BulkDialog>,
     toasts: toast::Toasts,
     welcome: welcome::Welcome,
@@ -461,7 +451,7 @@ impl HarmoniaApp {
         }
     }
 
-    fn net_dialog(&mut self, ctx: &egui::Context) {
+    fn net_dialog(&mut self, ctx: &egui::Context, theme: &harmonia_theme::Theme) {
         let Some(dialog) = &mut self.net_dialog else {
             return;
         };
@@ -470,119 +460,25 @@ impl HarmoniaApp {
             return;
         };
         let entry = RepoEntry::new(repo.path().to_path_buf());
-        let mut start: Option<(String, Arc<harmonia_workspace::bulk::RepoOp<String>>)> = None;
-        let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("net-dialog")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            match dialog {
-                NetDialog::Pull(mode) => {
-                    use harmonia_core::repo::PullMode;
-                    ui.heading(tr().pull_of(&entry.name()));
-                    ui.radio_value(mode, PullMode::Merge, tr().pull_merge())
-                        .on_hover_text(tr().help_merge());
-                    ui.radio_value(mode, PullMode::Rebase, tr().pull_rebase())
-                        .on_hover_text(tr().help_rebase());
-                    ui.radio_value(mode, PullMode::FastForwardOnly, tr().pull_ff_only())
-                        .on_hover_text(tr().help_ff());
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Pull").clicked() {
-                            let op = harmonia_workspace::ops::pull_op(Arc::clone(&self.backend), *mode);
-                            start = Some((tr().pull_of(&entry.name()), op));
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                NetDialog::Push {
-                    info,
-                    force,
-                    set_upstream,
-                } => {
-                    ui.heading(tr().push_of(&entry.name()));
-                    match &info.branch {
-                        None => {
-                            ui.label(tr().push_detached()).on_hover_text(tr().help_detached());
-                        }
-                        Some(branch) => {
-                            match &info.upstream {
-                                Some(up) => {
-                                    ui.label(format!("{branch} → {up}"))
-                                        .on_hover_text(tr().help_upstream());
-                                    ui.label(tr().commits_to_push(info.ahead as usize));
-                                    if info.behind > 0 {
-                                        ui.label(RichText::new(tr().remote_ahead(info.behind as usize)));
-                                    }
-                                }
-                                None => match info.remote.clone() {
-                                    Some(remote) => {
-                                        ui.checkbox(set_upstream, tr().push_set_upstream(&remote, branch))
-                                            .on_hover_text(tr().help_set_upstream());
-                                        if info.remotes.len() > 1 {
-                                            let mut chosen = remote;
-                                            egui::ComboBox::from_label(tr().push_remote_label())
-                                                .selected_text(chosen.clone())
-                                                .show_ui(ui, |ui| {
-                                                    for r in &info.remotes {
-                                                        ui.selectable_value(&mut chosen, r.clone(), r);
-                                                    }
-                                                });
-                                            info.remote = Some(chosen);
-                                        }
-                                    }
-                                    None => {
-                                        ui.label(tr().push_no_remote());
-                                    }
-                                },
-                            }
-                            ui.checkbox(force, tr().push_force())
-                                .on_hover_text(tr().help_force_lease());
-                            if *force {
-                                ui.label(RichText::new(tr().push_force_warning()).strong());
-                            }
-                        }
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let possible = info.branch.is_some()
-                            && (info.upstream.is_some() || (info.remote.is_some() && *set_upstream));
-                        if ui
-                            .add_enabled(
-                                possible,
-                                egui::Button::new(if *force { tr().push_forced() } else { "Push" }),
-                            )
-                            .clicked()
-                        {
-                            let options = harmonia_core::repo::PushOptions {
-                                force_with_lease: *force,
-                                set_upstream: if info.upstream.is_none() {
-                                    info.remote.clone()
-                                } else {
-                                    None
-                                },
-                            };
-                            let op = harmonia_workspace::ops::push_op(Arc::clone(&self.backend), options);
-                            start = Some((tr().push_of(&entry.name()), op));
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
+        let name = entry.name();
+        match dialog.show(ctx, theme, &self.backend, &name) {
+            net_dialog::Response::None => {}
+            net_dialog::Response::Close => self.net_dialog = None,
+            net_dialog::Response::Start(op) => {
+                let label = if dialog.is_pull() {
+                    tr().pull_of(&name)
+                } else {
+                    tr().push_of(&name)
+                };
+                self.fetch = Some(BulkRun::start(&self.runner, label, vec![entry], true, op, ctx));
+                self.net_dialog = None;
             }
-        });
-        if modal.should_close() {
-            close = true;
         }
-        if let Some((label, op)) = start {
-            self.fetch = Some(BulkRun::start(&self.runner, label, vec![entry], true, op, ctx));
-        }
-        if close {
-            self.net_dialog = None;
-        }
+    }
+
+    fn open_net_dialog(&mut self, kind: net_dialog::Kind) {
+        let info = self.repo.as_ref().and_then(repo_view::RepoView::net_info);
+        self.net_dialog = Some(net_dialog::NetDialog::new(kind, info.unwrap_or_default()));
     }
 
     fn open_bulk(&mut self, kind: bulk_dialog::BulkKind) {
@@ -593,7 +489,12 @@ impl HarmoniaApp {
             d.targets()
         };
         let recent = self.settings.recent_commands.clone();
-        self.bulk_dialog = Some(bulk_dialog::BulkDialog::new(kind, targets, scope, recent));
+        let remotes = match kind {
+            bulk_dialog::BulkKind::PullAll | bulk_dialog::BulkKind::PushAll => d.remote_names(),
+            _ => Vec::new(),
+        };
+        self.bulk_dialog =
+            Some(bulk_dialog::BulkDialog::new(kind, targets, scope, recent).with_remotes(remotes));
     }
 
     fn show_bulk_dialog(&mut self, ctx: &egui::Context, theme: &harmonia_theme::Theme) {
@@ -642,6 +543,43 @@ impl HarmoniaApp {
             }
             Center::Welcome => None,
         }
+    }
+
+    fn fetch_remote_choices(&self) -> Vec<String> {
+        match self.center {
+            Center::Dashboard => self
+                .dashboard
+                .as_ref()
+                .map(DashboardView::remote_names)
+                .unwrap_or_default(),
+            Center::Repo => self
+                .repo
+                .as_ref()
+                .map(repo_view::RepoView::remote_names)
+                .unwrap_or_default(),
+            Center::Welcome => Vec::new(),
+        }
+    }
+
+    fn start_fetch_remote(&mut self, remote: String, ctx: &egui::Context) {
+        if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
+            return;
+        }
+        let Some((_, repos)) = self.fetch_targets() else {
+            return;
+        };
+        let scope = match self.center {
+            Center::Dashboard => self
+                .active_ws
+                .as_ref()
+                .and_then(|id| self.workspaces.get(id))
+                .map(|w| w.name.clone())
+                .unwrap_or_default(),
+            _ => repos.first().map(RepoEntry::name).unwrap_or_default(),
+        };
+        let label = tr().fetch_remote_of(&remote, &scope);
+        let op = harmonia_workspace::ops::fetch_remote_text_op(Arc::clone(&self.backend), remote);
+        self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ctx));
     }
 
     /// Installa i temi. Priorità: anteprima dell'editor, tema del workspace attivo, temi globali. Poi applica le
@@ -822,17 +760,59 @@ impl HarmoniaApp {
             } else {
                 tr().fetch_hint()
             };
+            let can_fetch = targets.is_some() && !busy;
+            let mut fetch_remote: Option<String> = None;
             let fetch_button = ui
-                .add_enabled(
-                    targets.is_some() && !busy,
-                    egui::Button::new(icons::label(icons::Icon::Fetch, fetch_label)),
-                )
-                .on_hover_text(tip(hover, shortcuts::Action::Fetch));
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    let r = ui.visuals().widgets.inactive.corner_radius;
+                    let left = egui::CornerRadius { ne: 0, se: 0, ..r };
+                    let right = egui::CornerRadius { nw: 0, sw: 0, ..r };
+                    let main = ui
+                        .add_enabled(
+                            can_fetch,
+                            egui::Button::new(icons::label(icons::Icon::Fetch, fetch_label))
+                                .corner_radius(left),
+                        )
+                        .on_hover_text(tip(hover, shortcuts::Action::Fetch));
+                    ui.add_enabled_ui(can_fetch, |ui| {
+                        let arrow = egui::Button::new(icons::Icon::Dropdown.text()).corner_radius(right);
+                        egui::containers::menu::MenuButton::from_button(arrow)
+                            .ui(ui, |ui| {
+                                ui.label(RichText::new(tr().fetch_from_menu()).small());
+                                if ui.button(tr().fetch_all_remotes()).clicked() {
+                                    fetch_remote = Some(String::new());
+                                    ui.close();
+                                }
+                                ui.separator();
+                                for remote in self.fetch_remote_choices() {
+                                    if ui.button(&remote).clicked() {
+                                        fetch_remote = Some(remote);
+                                        ui.close();
+                                    }
+                                }
+                            })
+                            .0
+                            .on_hover_text(tr().fetch_pick_remote());
+                    });
+                    main
+                })
+                .inner;
             if run(&fetch_button, shortcuts::Action::Fetch)
                 && let Some((label, repos)) = targets
             {
                 let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
                 self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ui.ctx()));
+            }
+            match fetch_remote {
+                Some(r) if r.is_empty() => {
+                    if let Some((label, repos)) = self.fetch_targets() {
+                        let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
+                        self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ui.ctx()));
+                    }
+                }
+                Some(r) => self.start_fetch_remote(r, &ui.ctx().clone()),
+                None => {}
             }
             // In dashboard Pull e Push sono operazioni di massa con anteprima; nel repo agiscono su quello aperto.
             let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
@@ -864,7 +844,7 @@ impl HarmoniaApp {
                     )
                     .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull));
                 if run(&r, shortcuts::Action::Pull) {
-                    self.net_dialog = Some(NetDialog::Pull(prefs::get().pull_mode));
+                    self.open_net_dialog(net_dialog::Kind::Pull(prefs::get().pull_mode));
                 }
                 let r = ui
                     .add_enabled(
@@ -873,12 +853,7 @@ impl HarmoniaApp {
                     )
                     .on_hover_text(tip(tr().push_hint(), shortcuts::Action::Push));
                 if run(&r, shortcuts::Action::Push) {
-                    let upstream = self.repo.as_ref().and_then(repo_view::RepoView::push_info);
-                    self.net_dialog = Some(NetDialog::Push {
-                        info: upstream.unwrap_or_default(),
-                        force: false,
-                        set_upstream: true,
-                    });
+                    self.open_net_dialog(net_dialog::Kind::Push { force: false });
                 }
             }
             let can_stash = in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash);
@@ -1106,6 +1081,14 @@ impl HarmoniaApp {
             items.push(Item::new(C::NewBranch, tr().menu_new_branch(), ""));
             items.push(Item::new(C::NewTag, tr().menu_new_tag(), ""));
             items.push(Item::new(C::AddRemote, tr().remote_add(), ""));
+        }
+        if in_repo || self.center == Center::Dashboard {
+            for remote in self.fetch_remote_choices() {
+                let label = format!("{}: {remote}", tr().fetch_from_menu());
+                items.push(Item::new(C::FetchRemote(remote), label, ""));
+            }
+        }
+        if in_repo {
             items.push(Item::new(C::Compare, tr().menu_compare(), ""));
             items.push(Item::new(C::EditGitignore, tr().menu_edit_gitignore(), ""));
         }
@@ -1222,6 +1205,7 @@ impl HarmoniaApp {
                     repo.open_add_remote();
                 }
             }
+            C::FetchRemote(remote) => self.start_fetch_remote(remote, ctx),
             C::Compare => {
                 if let Some(repo) = &mut self.repo {
                     repo.open_compare();
@@ -1452,8 +1436,8 @@ impl eframe::App for HarmoniaApp {
         self.bench_step(ui.ctx(), frame);
         // Prima della toolbar: un'azione scelta qui la eseguono i pulsanti in questo stesso frame.
         self.show_palette(&ui.ctx().clone());
-        self.net_dialog(&ui.ctx().clone());
         let bulk_theme = harmonia_theme::current(ui.ctx());
+        self.net_dialog(&ui.ctx().clone(), &bulk_theme);
         self.show_bulk_dialog(&ui.ctx().clone(), &bulk_theme);
         self.show_theme_editor(&ui.ctx().clone());
         self.show_shortcut_window(&ui.ctx().clone());

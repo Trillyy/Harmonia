@@ -156,18 +156,48 @@ pub fn fetch_text_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
     )
 }
 
-/// Pull del branch corrente.
-pub fn pull_op(backend: Arc<dyn GitBackend>, mode: harmonia_core::repo::PullMode) -> Arc<RepoOp<String>> {
+/// Pull del branch corrente (dall'upstream o dalla sorgente scelta).
+pub fn pull_op(
+    backend: Arc<dyn GitBackend>,
+    options: harmonia_core::repo::PullOptions,
+) -> Arc<RepoOp<String>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
             let handle = match open(backend.as_ref(), entry) {
                 Ok(h) => h,
                 Err(o) => return retype(o),
             };
+            let text = match &options.source {
+                Some(s) => tr().out_updated_from(&s.full_name()),
+                None => tr().out_updated().into(),
+            };
             network_outcome(
                 backend
-                    .pull(&handle, mode, network_timeout(), cancel, progress)
-                    .map(|()| tr().out_updated().into()),
+                    .pull(&handle, &options, network_timeout(), cancel, progress)
+                    .map(|()| text),
+            )
+        },
+    )
+}
+
+pub fn fetch_remote_text_op(backend: Arc<dyn GitBackend>, remote: String) -> Arc<RepoOp<String>> {
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
+            let handle = match open(backend.as_ref(), entry) {
+                Ok(h) => h,
+                Err(o) => return retype(o),
+            };
+            match backend.branch_names(&handle) {
+                Ok(n) if !n.remotes.contains(&remote) => {
+                    return Outcome::Skipped(tr().out_remote_missing(&remote));
+                }
+                Ok(_) => {}
+                Err(e) => return Outcome::Failed(e.to_string()),
+            }
+            network_outcome(
+                backend
+                    .fetch_remote(&handle, &remote, network_timeout(), cancel, progress)
+                    .map(|s| describe_fetch(&s)),
             )
         },
     )

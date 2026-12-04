@@ -121,6 +121,8 @@ pub enum InProgress {
 pub struct Upstream {
     /// Nome breve, es. `origin/main`.
     pub name: String,
+    pub remote: String,
+    pub branch: String,
     /// `None` se il ref di tracking non esiste (mai fatto fetch, o branch remoto cancellato).
     pub divergence: Option<Divergence>,
 }
@@ -285,12 +287,72 @@ pub enum PullMode {
     FastForwardOnly,
 }
 
+impl Upstream {
+    pub fn target(&self) -> Option<RemoteTarget> {
+        (!self.remote.is_empty() && !self.branch.is_empty()).then(|| RemoteTarget {
+            remote: self.remote.clone(),
+            branch: self.branch.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
+pub struct RemoteTarget {
+    pub remote: String,
+    pub branch: String,
+}
+
+impl RemoteTarget {
+    pub fn new(remote: impl Into<String>, branch: impl Into<String>) -> Self {
+        Self {
+            remote: remote.into(),
+            branch: branch.into(),
+        }
+    }
+
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.remote, self.branch)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PullOptions {
+    pub mode: PullMode,
+    pub source: Option<RemoteTarget>,
+    pub set_upstream: bool,
+}
+
+impl PullOptions {
+    pub fn upstream(mode: PullMode) -> Self {
+        Self {
+            mode,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PushOptions {
     /// `--force-with-lease`: sovrascrive il branch remoto solo se nessun altro lo ha aggiornato nel frattempo.
     pub force_with_lease: bool,
-    /// Imposta l'upstream sul remote indicato (`-u <remote> HEAD`), per branch che non ne hanno uno.
-    pub set_upstream: Option<String>,
+    /// Dove pubblicare il branch corrente (`<remote> HEAD:refs/heads/<branch>`). `None`: `git push` senza
+    /// argomenti (upstream / `push.default`).
+    pub target: Option<RemoteTarget>,
+    pub set_upstream: bool,
+}
+
+pub fn preferred_remote<'a, I>(names: I) -> Option<&'a str>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut first = None;
+    for n in names {
+        if n == "origin" {
+            return Some(n);
+        }
+        first.get_or_insert(n);
+    }
+    first
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -12,6 +12,8 @@ strings! {
     bulk_clone_missing => "Clona i mancanti", "Clone missing";
     bulk_run_command => "Esegui comando", "Run command";
     bulk_add_remote => "Aggiungi remote", "Add remote";
+    bulk_remote_upstream => "Upstream di ogni repo", "Each repo's upstream";
+    bulk_remote_note => "Con un remote scelto si usa il branch con lo stesso nome di quello corrente; i repo senza quel remote vengono saltati.", "With a chosen remote the branch with the same name as the current one is used; repos without that remote are skipped.";
     bulk_remote_template_note => "Nome del remote e URL. Nell'URL, {repo} diventa il nome della cartella di ogni repo e {name} il suo nome nel workspace. I repo che hanno già un remote con questo nome vengono saltati.", "Remote name and URL. In the URL, {repo} becomes each repo's folder name and {name} its name in the workspace. Repos that already have a remote with this name are skipped.";
 
     // Anteprima per repo
@@ -119,6 +121,19 @@ impl Tr {
             self,
             format!("nuovo: {remote}/{branch}"),
             format!("new: {remote}/{branch}")
+        )
+    }
+
+    pub fn plan_pull_from(self, source: &str) -> String {
+        choose!(self, format!("pull da {source}"), format!("pull from {source}"))
+    }
+
+    pub fn plan_push_as(self, target: &str, set_upstream: bool) -> String {
+        let up = if set_upstream { " (upstream)" } else { "" };
+        choose!(
+            self,
+            format!("push su {target}{up}"),
+            format!("push to {target}{up}")
         )
     }
 

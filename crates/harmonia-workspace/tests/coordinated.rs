@@ -137,9 +137,9 @@ fn coordinated_commit_tag_push_and_pull() {
     fx.git("b", &["switch", "-q", "-c", "nuovo"]);
     fx.write("b/n.txt", "n\n");
     fx.commit_all("b", "nuovo");
-    let no_up = coordinated::push_all_op(Arc::clone(&be), false);
+    let no_up = coordinated::push_all_op(Arc::clone(&be), false, None);
     assert!(skipped(&run(&no_up, &fx, "b"), "upstream"));
-    let up = coordinated::push_all_op(Arc::clone(&be), true);
+    let up = coordinated::push_all_op(Arc::clone(&be), true, None);
     assert!(matches!(run(&up, &fx, "b"), Outcome::Ok(t) if t.contains("origin/nuovo")));
     assert!(
         matches!(run(&up, &fx, "a"), Outcome::Ok(_)),
@@ -152,7 +152,7 @@ fn coordinated_commit_tag_push_and_pull() {
 
     // Pull: i repo con modifiche vengono saltati.
     fx.write("a/a.txt", "sporco\n");
-    let pull = coordinated::pull_all_op(Arc::clone(&be), PullMode::FastForwardOnly, true);
+    let pull = coordinated::pull_all_op(Arc::clone(&be), PullMode::FastForwardOnly, true, None);
     assert!(skipped(&run(&pull, &fx, "a"), "modifiche locali"));
     assert!(matches!(run(&pull, &fx, "b"), Outcome::Ok(_)));
 }

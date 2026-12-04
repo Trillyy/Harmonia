@@ -99,6 +99,8 @@ pub struct BulkDialog {
     recent_commands: Vec<String>,
     url_template: String,
     fetch_after: bool,
+    remote: Option<String>,
+    remotes: Vec<String>,
 }
 
 /// Operazione pronta da avviare.
@@ -132,7 +134,14 @@ impl BulkDialog {
             recent_commands,
             url_template: String::new(),
             fetch_after: true,
+            remote: None,
+            remotes: Vec::new(),
         }
+    }
+
+    pub fn with_remotes(mut self, remotes: Vec<String>) -> Self {
+        self.remotes = remotes;
+        self
     }
 
     pub fn set_name(&mut self, name: &str) {
@@ -223,14 +232,19 @@ impl BulkDialog {
                 }
             }
             BulkKind::PullAll => {
+                let missing = self.remote.as_ref().filter(|r| !s.names.remotes.contains(r));
                 if matches!(st.head, Head::Detached(_)) {
                     Plan::Skip(tr().out_detached_head().into())
-                } else if st.upstream.is_none() {
+                } else if let Some(r) = missing {
+                    Plan::Skip(tr().out_remote_missing(r))
+                } else if self.remote.is_none() && st.upstream.is_none() {
                     Plan::Skip(tr().out_no_upstream().into())
                 } else if busy {
                     Plan::Skip(tr().out_operation_or_conflicts().into())
                 } else if self.skip_dirty && st.is_dirty() {
                     Plan::Skip(tr().out_local_changes().into())
+                } else if let Some(r) = &self.remote {
+                    Plan::Run(tr().plan_pull_from(&format!("{r}/{}", s.branch())))
                 } else {
                     let behind = st
                         .upstream
@@ -244,10 +258,14 @@ impl BulkDialog {
                     })
                 }
             }
-            BulkKind::PushAll => match (&st.head, &st.upstream) {
-                (Head::Detached(_), _) => Plan::Skip(tr().out_detached_head().into()),
-                (Head::Unborn { .. }, _) => Plan::Skip(tr().out_no_commit().into()),
-                (_, Some(u)) => {
+            BulkKind::PushAll => match (&st.head, &st.upstream, &self.remote) {
+                (Head::Detached(_), _, _) => Plan::Skip(tr().out_detached_head().into()),
+                (Head::Unborn { .. }, _, _) => Plan::Skip(tr().out_no_commit().into()),
+                (_, _, Some(r)) if !s.names.remotes.contains(r) => Plan::Skip(tr().out_remote_missing(r)),
+                (_, _, Some(r)) => {
+                    Plan::Run(tr().plan_push_as(&format!("{r}/{}", s.branch()), self.set_upstream))
+                }
+                (_, Some(u), None) => {
                     let ahead = u.divergence.map_or(0, |d| d.ahead);
                     Plan::Run(if ahead > 0 {
                         tr().plan_push_commits(ahead, &u.name)
@@ -255,8 +273,8 @@ impl BulkDialog {
                         tr().plan_nothing_new(&u.name)
                     })
                 }
-                (_, None) if !self.set_upstream => Plan::Skip(tr().out_no_upstream().into()),
-                (_, None) => match s.names.preferred_remote() {
+                (_, None, None) if !self.set_upstream => Plan::Skip(tr().out_no_upstream().into()),
+                (_, None, None) => match s.names.preferred_remote() {
                     Some(r) => Plan::Run(tr().plan_new_upstream(r, &s.branch())),
                     None => Plan::Skip(tr().plan_no_remote().into()),
                 },
@@ -302,6 +320,30 @@ impl BulkDialog {
                 }
             }
             BulkKind::Clone | BulkKind::Command => Plan::Unknown,
+        }
+    }
+
+    fn remote_ui(&mut self, ui: &mut egui::Ui) {
+        if self.remotes.is_empty() {
+            return;
+        }
+        let selected = self
+            .remote
+            .clone()
+            .unwrap_or_else(|| tr().bulk_remote_upstream().to_owned());
+        ui.horizontal(|ui| {
+            ui.label(tr().push_remote_label());
+            egui::ComboBox::from_id_salt("bulk-remote")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.remote, None, tr().bulk_remote_upstream());
+                    for r in &self.remotes {
+                        ui.selectable_value(&mut self.remote, Some(r.clone()), r);
+                    }
+                });
+        });
+        if self.remote.is_some() {
+            ui.label(RichText::new(tr().bulk_remote_note()).small());
         }
     }
 
@@ -362,9 +404,17 @@ impl BulkDialog {
                 )
                 .on_hover_text(tr().help_ff());
                 ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
+                self.remote_ui(ui);
             }
             BulkKind::PushAll => {
-                ui.checkbox(&mut self.set_upstream, tr().bulk_set_upstream());
+                self.remote_ui(ui);
+                let label = if self.remote.is_some() {
+                    tr().net_set_upstream()
+                } else {
+                    tr().bulk_set_upstream()
+                };
+                ui.checkbox(&mut self.set_upstream, label)
+                    .on_hover_text(tr().help_set_upstream());
                 ui.label(RichText::new(tr().bulk_push_never_forced()).small());
             }
             BulkKind::Commit => {
@@ -472,12 +522,12 @@ impl BulkDialog {
             ),
             BulkKind::PullAll => (
                 "Pull".to_owned(),
-                coordinated::pull_all_op(backend, self.pull_mode, self.skip_dirty),
+                coordinated::pull_all_op(backend, self.pull_mode, self.skip_dirty, self.remote.clone()),
                 None,
             ),
             BulkKind::PushAll => (
                 "Push".to_owned(),
-                coordinated::push_all_op(backend, self.set_upstream),
+                coordinated::push_all_op(backend, self.set_upstream, self.remote.clone()),
                 None,
             ),
             BulkKind::Commit => (

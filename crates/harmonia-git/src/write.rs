@@ -9,7 +9,8 @@ use std::time::Duration;
 use harmonia_core::diff::FileDiff;
 use harmonia_core::patch::{FilePatch, new_file_patch, parse_git_diff};
 use harmonia_core::repo::{
-    Cancel, CommitOptions, GitPath, Head, PatchTarget, Progress, PullMode, PushOptions, RepoHandle,
+    Cancel, CommitOptions, GitPath, Head, PatchTarget, Progress, PullMode, PullOptions, PushOptions,
+    RemoteTarget, RepoHandle,
 };
 
 use crate::GitError;
@@ -257,26 +258,44 @@ fn repo_dir(repo: &RepoHandle) -> std::path::PathBuf {
     repo.work_dir.clone().unwrap_or_else(|| repo.git_dir.clone())
 }
 
+fn check_target(target: &RemoteTarget) -> Result<(), GitError> {
+    let bad = |s: &str| {
+        s.is_empty() || s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control())
+    };
+    if bad(&target.remote) || bad(&target.branch) || target.branch.contains(':') {
+        return Err(GitError::Command(
+            harmonia_i18n::tr().err_invalid_target(&target.full_name()),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn pull(
     repo: &RepoHandle,
-    mode: PullMode,
+    options: &PullOptions,
     timeout: Duration,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), GitError> {
-    let flag = match mode {
+    let flag = match options.mode {
         PullMode::Merge => "--no-rebase",
         PullMode::Rebase => "--rebase",
         PullMode::FastForwardOnly => "--ff-only",
     };
-    run(
-        work_dir(repo)?,
-        &["pull", "--progress", flag],
-        timeout,
-        cancel,
-        progress,
-    )
-    .map(|_| ())
+    let dir = work_dir(repo)?;
+    let mut args = vec!["pull", "--progress", flag];
+    if let Some(source) = &options.source {
+        check_target(source)?;
+        args.extend([source.remote.as_str(), source.branch.as_str()]);
+    }
+    run(dir, &args, timeout, cancel, progress)?;
+    if options.set_upstream
+        && let Some(source) = &options.source
+    {
+        let upstream = format!("--set-upstream-to={}", source.full_name());
+        run_local(dir, &["branch", &upstream], None)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn push(
@@ -290,8 +309,14 @@ pub(crate) fn push(
     if options.force_with_lease {
         args.push("--force-with-lease");
     }
-    if let Some(remote) = &options.set_upstream {
-        args.extend(["-u", remote.as_str(), "HEAD"]);
+    let refspec;
+    if let Some(target) = &options.target {
+        check_target(target)?;
+        if options.set_upstream {
+            args.push("-u");
+        }
+        refspec = format!("HEAD:refs/heads/{}", target.branch);
+        args.extend(["--", target.remote.as_str(), refspec.as_str()]);
     }
     run(&repo_dir(repo), &args, timeout, cancel, progress).map(|_| ())
 }

@@ -44,6 +44,22 @@ fn item(ui: &mut egui::Ui, chosen: &mut Option<C>, label: &str, hint: &str, enab
     }
 }
 
+fn fetch_from_menu(ui: &mut egui::Ui, chosen: &mut Option<C>, enabled: bool, remotes: &[String]) {
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.menu_button(tr().fetch_from_menu(), |ui| {
+            if remotes.is_empty() {
+                ui.label(RichText::new(tr().push_no_remote()).small());
+            }
+            for remote in remotes {
+                if ui.button(remote).clicked() {
+                    *chosen = Some(C::FetchRemote(remote.clone()));
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
 impl HarmoniaApp {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -61,6 +77,11 @@ impl HarmoniaApp {
         let ws = self.active_ws.clone();
         let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
         let mut chosen: Option<C> = None;
+        let remote_choices = if egui::Popup::is_any_open(&ctx) {
+            self.fetch_remote_choices()
+        } else {
+            Vec::new()
+        };
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(tr().menu_file(), |ui| {
                 let c = &mut chosen;
@@ -223,6 +244,7 @@ impl HarmoniaApp {
                     in_repo && !net_busy,
                     C::Action(Action::Fetch),
                 );
+                fetch_from_menu(ui, c, in_repo && !net_busy, &remote_choices);
                 item(
                     ui,
                     c,
@@ -278,6 +300,7 @@ impl HarmoniaApp {
                     in_dashboard && !net_busy,
                     C::Action(Action::Fetch),
                 );
+                fetch_from_menu(ui, c, in_dashboard && !net_busy, &remote_choices);
                 item(
                     ui,
                     c,

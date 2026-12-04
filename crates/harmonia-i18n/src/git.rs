@@ -15,6 +15,14 @@ strings! {
 }
 
 impl Tr {
+    pub fn err_invalid_target(self, target: &str) -> String {
+        choose!(
+            self,
+            format!("remote o branch non valido: {target}"),
+            format!("invalid remote or branch: {target}"),
+        )
+    }
+
     pub fn err_not_a_repository(self, path: impl Display) -> String {
         choose!(
             self,

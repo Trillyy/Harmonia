@@ -420,7 +420,7 @@ fn publish_from_other(fx: &Fixture, file: &str, msg: &str) {
 
 #[test]
 fn pull_modes() {
-    use harmonia_core::repo::{Cancel, PullMode};
+    use harmonia_core::repo::{Cancel, PullMode, PullOptions};
     use std::time::Duration;
     let (t, c) = (Duration::from_secs(60), Cancel::default());
     let fx = Fixture::new();
@@ -428,18 +428,35 @@ fn pull_modes() {
     let (b, h) = fx.open("work");
 
     publish_from_other(&fx, "r1.txt", "remoto 1");
-    b.pull(&h, PullMode::FastForwardOnly, t, &c, &mut |_| {}).unwrap();
+    b.pull(
+        &h,
+        &PullOptions::upstream(PullMode::FastForwardOnly),
+        t,
+        &c,
+        &mut |_| {},
+    )
+    .unwrap();
     assert_eq!(fx.rev("work", "HEAD"), fx.rev("other", "HEAD"), "fast-forward");
 
     // Storie divergenti: ff-only rifiuta senza toccare nulla.
     publish_from_other(&fx, "r2.txt", "remoto 2");
     fx.write("work/l.txt", "locale\n");
     let local = fx.commit_all("work", "locale");
-    assert!(b.pull(&h, PullMode::FastForwardOnly, t, &c, &mut |_| {}).is_err());
+    assert!(
+        b.pull(
+            &h,
+            &PullOptions::upstream(PullMode::FastForwardOnly),
+            t,
+            &c,
+            &mut |_| {}
+        )
+        .is_err()
+    );
     assert_eq!(fx.rev("work", "HEAD"), local, "ff-only fallito: HEAD invariato");
 
     // Rebase: storia lineare, il commit locale sopra quello remoto.
-    b.pull(&h, PullMode::Rebase, t, &c, &mut |_| {}).unwrap();
+    b.pull(&h, &PullOptions::upstream(PullMode::Rebase), t, &c, &mut |_| {})
+        .unwrap();
     assert_eq!(
         fx.git("work", &["rev-list", "--merges", "--count", "HEAD"])
             .trim(),
@@ -453,7 +470,8 @@ fn pull_modes() {
     publish_from_other(&fx, "r3.txt", "remoto 3");
     fx.write("work/l2.txt", "locale 2\n");
     fx.commit_all("work", "locale 2");
-    b.pull(&h, PullMode::Merge, t, &c, &mut |_| {}).unwrap();
+    b.pull(&h, &PullOptions::upstream(PullMode::Merge), t, &c, &mut |_| {})
+        .unwrap();
     assert_eq!(
         fx.git("work", &["rev-list", "--merges", "--count", "HEAD"])
             .trim(),
@@ -463,7 +481,7 @@ fn pull_modes() {
 
 #[test]
 fn push_upstream_rejection_and_force_with_lease() {
-    use harmonia_core::repo::{Cancel, PushOptions};
+    use harmonia_core::repo::{Cancel, PushOptions, RemoteTarget};
     use std::time::Duration;
     let (t, c) = (Duration::from_secs(60), Cancel::default());
     let fx = Fixture::new();
@@ -476,7 +494,8 @@ fn push_upstream_rejection_and_force_with_lease() {
     fx.commit_all("work", "feature");
     let opts = PushOptions {
         force_with_lease: false,
-        set_upstream: Some("origin".into()),
+        target: Some(RemoteTarget::new("origin", "feature")),
+        set_upstream: true,
     };
     b.push(&h, &opts, t, &c, &mut |_| {}).unwrap();
     assert_eq!(
@@ -498,7 +517,7 @@ fn push_upstream_rejection_and_force_with_lease() {
     fx.git("work", &["fetch", "-q"]);
     let force = PushOptions {
         force_with_lease: true,
-        set_upstream: None,
+        ..PushOptions::default()
     };
     b.push(&h, &force, t, &c, &mut |_| {}).unwrap();
     assert_eq!(

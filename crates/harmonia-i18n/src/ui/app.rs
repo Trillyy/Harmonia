@@ -16,6 +16,16 @@ strings! {
     push_force_warning => "Sovrascrive il branch remoto: i commit pubblicati da altri e non presenti qui andranno persi. Git lo rifiuta se il remote è cambiato dall'ultimo fetch.", "Overwrites the remote branch: commits pushed by others that are not here will be lost. Git refuses if the remote changed since the last fetch.";
     push_remote_label => "Remote", "Remote";
     push_forced => "Push forzato", "Force push";
+    net_branch_label => "Branch", "Branch";
+    net_set_upstream => "Imposta come upstream", "Set as upstream";
+    net_pick_branch => "Scegli tra i branch noti di questo remote", "Pick from this remote's known branches";
+    net_new_remote_branch => "Branch nuovo sul remote: verrà creato.", "New branch on the remote: it will be created.";
+    net_unknown_remote_branch => "Branch non ancora scaricato: verrà cercato sul remote.", "Branch not fetched yet: it will be looked up on the remote.";
+    net_counting => "Conteggio dei commit…", "Counting commits…";
+    net_no_branch => "Indica il branch.", "Enter the branch.";
+    fetch_all_remotes => "Tutti i remote", "All remotes";
+    fetch_pick_remote => "Fetch di un solo remote", "Fetch a single remote";
+    fetch_from_menu => "Fetch da", "Fetch from";
     clone_missing_scope => "Repo del workspace non presenti sul disco", "Workspace repos missing from disk";
 
     // Toolbar
@@ -110,6 +120,28 @@ impl Tr {
                 self.n_commits(n)
             )
         )
+    }
+
+    pub fn net_differs_from_upstream(self, upstream: &str) -> String {
+        choose!(
+            self,
+            format!("Diverso dall'upstream ({upstream}): l'upstream resta invariato salvo la casella sotto."),
+            format!(
+                "Differs from the upstream ({upstream}): the upstream stays unchanged unless you tick the box below."
+            )
+        )
+    }
+
+    pub fn commits_to_pull(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("{} da integrare (all'ultimo fetch)", self.n_commits(n)),
+            format!("{} to integrate (as of the last fetch)", self.n_commits(n))
+        )
+    }
+
+    pub fn fetch_remote_of(self, remote: &str, name: &str) -> String {
+        format!("Fetch {remote} · {name}")
     }
 
     pub fn push_set_upstream(self, remote: &str, branch: &str) -> String {

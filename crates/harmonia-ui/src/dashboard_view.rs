@@ -323,6 +323,16 @@ impl DashboardView {
         self.rows.iter().map(|r| r.entry.clone()).collect()
     }
 
+    pub fn remote_names(&self) -> Vec<String> {
+        let mut names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+        for row in &self.rows {
+            if let Some(s) = snapshot(row) {
+                names.extend(s.names.remotes.iter().map(String::as_str));
+            }
+        }
+        names.into_iter().map(str::to_owned).collect()
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) {
         let mut arrived: Vec<(PathBuf, Outcome<RepoSnapshot>)> = Vec::new();
         for p in &mut self.pending {

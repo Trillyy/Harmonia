@@ -44,6 +44,7 @@ pub enum Command {
     NewBranch,
     NewTag,
     AddRemote,
+    FetchRemote(String),
     Compare,
     EditGitignore,
     OpenRepoFolder,

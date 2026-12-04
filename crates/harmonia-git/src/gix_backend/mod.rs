@@ -176,7 +176,26 @@ pub(crate) fn upstream(
         .ok()
         .and_then(|mut r| r.peel_to_id().ok())
         .and_then(|upstream| divergence(repo, local, upstream.detach()));
-    Some(Upstream { name, divergence })
+    let remote = repo
+        .branch_remote_name(branch.shorten(), gix::remote::Direction::Fetch)
+        .and_then(|n| n.as_symbol().map(str::to_owned))
+        .unwrap_or_default();
+    let merge = repo
+        .branch_remote_ref_name(branch, gix::remote::Direction::Fetch)
+        .and_then(Result::ok)
+        .map(|r| {
+            let full = r.as_bstr().to_string();
+            full.strip_prefix("refs/heads/")
+                .map(str::to_owned)
+                .unwrap_or(full)
+        })
+        .unwrap_or_default();
+    Some(Upstream {
+        name,
+        remote,
+        branch: merge,
+        divergence,
+    })
 }
 
 fn count_only(repo: &gix::Repository, tip: gix::ObjectId, hidden: gix::ObjectId) -> Option<u32> {
@@ -627,12 +646,26 @@ impl GitBackend for GixBackend {
     fn pull(
         &self,
         handle: &RepoHandle,
-        mode: harmonia_core::repo::PullMode,
+        options: &harmonia_core::repo::PullOptions,
         timeout: std::time::Duration,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<(), GitError> {
-        crate::write::pull(handle, mode, timeout, cancel, progress)
+        crate::write::pull(handle, options, timeout, cancel, progress)
+    }
+
+    fn divergence_between(&self, handle: &RepoHandle, local: &str, other: &str) -> Option<Divergence> {
+        let repo = Self::repo(handle).ok()?;
+        let id = |rev: &str| {
+            repo.rev_parse_single(rev)
+                .ok()?
+                .object()
+                .ok()?
+                .peel_to_commit()
+                .ok()
+                .map(|c| c.id)
+        };
+        divergence(&repo, id(local)?, id(other)?)
     }
 
     fn push(

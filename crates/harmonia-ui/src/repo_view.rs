@@ -84,11 +84,8 @@ enum TagAction {
 
 /// Remote preferito del repo aperto: `origin` se esiste, altrimenti il primo.
 fn preferred_remote(info: Option<&RepoInfo>) -> Option<String> {
-    info.and_then(|i| {
-        let r = &i.refs.remotes;
-        r.iter().find(|r| r.name == "origin").or_else(|| r.first())
-    })
-    .map(|r| r.name.clone())
+    info.and_then(|i| harmonia_core::repo::preferred_remote(i.refs.remotes.iter().map(|r| r.name.as_str())))
+        .map(str::to_owned)
 }
 
 /// Finestre per le operazioni sui remote.
@@ -115,19 +112,6 @@ enum RemoteDialog {
 /// Nome di remote accettabile: le regole dei branch, senza `/` (git li accetta, ma confondono `remote/branch`).
 fn valid_remote_name(name: &str) -> bool {
     valid_branch_name(name) && !name.contains('/')
-}
-
-/// Dati per la finestra di push.
-#[derive(Debug, Clone, Default)]
-pub struct PushInfo {
-    pub branch: Option<String>,
-    pub upstream: Option<String>,
-    pub ahead: u32,
-    pub behind: u32,
-    /// Remote su cui impostare l'upstream se manca (`origin` se esiste, altrimenti il primo).
-    pub remote: Option<String>,
-    /// Tutti i remote configurati, per sceglierne un altro.
-    pub remotes: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -398,29 +382,38 @@ impl RepoView {
         }
     }
 
-    /// Branch corrente, upstream e divergenza per la finestra di push.
-    pub fn push_info(&self) -> Option<PushInfo> {
+    /// Branch corrente, upstream e remote per la finestra di pull/push.
+    pub fn net_info(&self) -> Option<crate::net_dialog::NetInfo> {
         let State::Open(open) = &self.state else {
             return None;
         };
         let info = open.info.as_ref()?;
-        let s = &info.status;
-        let remote = info
-            .refs
-            .remotes
-            .iter()
-            .find(|r| r.name == "origin")
-            .or_else(|| info.refs.remotes.first())
-            .map(|r| r.name.clone());
-        let d = s.upstream.as_ref().and_then(|u| u.divergence).unwrap_or_default();
-        Some(PushInfo {
-            branch: s.head.branch_name().map(str::to_owned),
-            upstream: s.upstream.as_ref().map(|u| u.name.clone()),
-            ahead: d.ahead,
-            behind: d.behind,
-            remote,
+        let mut remote_branches = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for b in &info.refs.remote {
+            remote_branches
+                .entry(b.remote.clone())
+                .or_default()
+                .push(b.name.clone());
+        }
+        Some(crate::net_dialog::NetInfo {
+            handle: Some(open.handle.clone()),
+            branch: info.status.head.branch_name().map(str::to_owned),
+            upstream: info.status.upstream.clone(),
             remotes: info.refs.remotes.iter().map(|r| r.name.clone()).collect(),
+            remote_branches,
+            preferred: preferred_remote(Some(info)),
         })
+    }
+
+    pub fn remote_names(&self) -> Vec<String> {
+        match &self.state {
+            State::Open(open) => open
+                .info
+                .as_ref()
+                .map(|i| i.refs.remotes.iter().map(|r| r.name.clone()).collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
 
     /// Percorso con cui il repo è stato aperto.

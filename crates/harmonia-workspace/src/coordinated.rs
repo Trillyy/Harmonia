@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use harmonia_core::repo::{
-    Cancel, CommitOptions, Head, Progress, PullMode, PushOptions, RepoHandle, RepoStatus,
+    Cancel, CommitOptions, Head, Progress, PullMode, PullOptions, PushOptions, RemoteTarget, RepoHandle,
+    RepoStatus,
 };
 use harmonia_git::{GitBackend, GitError};
 
@@ -173,31 +174,61 @@ pub fn delete_branch_op(backend: Arc<dyn GitBackend>, name: String, force: bool)
     })
 }
 
-pub fn pull_all_op(backend: Arc<dyn GitBackend>, mode: PullMode, skip_dirty: bool) -> Arc<RepoOp<String>> {
+pub fn pull_all_op(
+    backend: Arc<dyn GitBackend>,
+    mode: PullMode,
+    skip_dirty: bool,
+    remote: Option<String>,
+) -> Arc<RepoOp<String>> {
     with_repo(backend, move |b, repo, _, cancel, progress| {
         let st = status(b, repo)?;
-        if matches!(st.head, Head::Detached(_)) {
+        let Some(branch) = st.head.branch_name().map(str::to_owned) else {
             return Ok(Outcome::Skipped(tr().out_detached_head().into()));
-        }
-        if st.upstream.is_none() {
-            return Ok(Outcome::Skipped(tr().out_no_upstream().into()));
-        }
+        };
+        let source = match &remote {
+            Some(r) => {
+                if !names(b, repo)?.remotes.contains(r) {
+                    return Ok(Outcome::Skipped(tr().out_remote_missing(r)));
+                }
+                Some(RemoteTarget::new(r.as_str(), branch))
+            }
+            None if st.upstream.is_none() => {
+                return Ok(Outcome::Skipped(tr().out_no_upstream().into()));
+            }
+            None => None,
+        };
         if st.in_progress.is_some() || st.conflicts() > 0 {
             return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
         }
         if skip_dirty && st.is_dirty() {
             return Ok(Outcome::Skipped(tr().out_local_changes().into()));
         }
+        let text = match &source {
+            Some(s) => tr().out_updated_from(&s.full_name()),
+            None => tr().out_updated().into(),
+        };
+        let options = PullOptions {
+            mode,
+            source,
+            set_upstream: false,
+        };
         Ok(outcome(
-            b.pull(repo, mode, network_timeout(), cancel, progress)
-                .map(|()| tr().out_updated().into()),
+            b.pull(repo, &options, network_timeout(), cancel, progress)
+                .map(|()| text),
         ))
     })
 }
 
-/// Push del branch corrente; mai forzato. Con `set_upstream` i branch senza upstream vengono pubblicati sul
-/// remote preferito (`origin` o il primo).
-pub fn push_all_op(backend: Arc<dyn GitBackend>, set_upstream: bool) -> Arc<RepoOp<String>> {
+/// Push del branch corrente; mai forzato.
+/// - Senza `remote`: verso l'upstream; con `set_upstream` i branch che non ne hanno uno vengono pubblicati sul
+///   remote preferito (`origin` o il primo).
+/// - Con `remote`: sempre su `<remote>/<branch corrente>`; l'upstream cambia solo con `set_upstream`. I repo
+///   senza quel remote vengono saltati.
+pub fn push_all_op(
+    backend: Arc<dyn GitBackend>,
+    set_upstream: bool,
+    remote: Option<String>,
+) -> Arc<RepoOp<String>> {
     with_repo(backend, move |b, repo, _, cancel, progress| {
         let st = status(b, repo)?;
         let Some(branch) = st.head.branch_name().map(str::to_owned) else {
@@ -207,18 +238,29 @@ pub fn push_all_op(backend: Arc<dyn GitBackend>, set_upstream: bool) -> Arc<Repo
             return Ok(Outcome::Skipped(tr().out_no_commit().into()));
         }
         let mut options = PushOptions::default();
-        if st.upstream.is_none() {
-            if !set_upstream {
-                return Ok(Outcome::Skipped(tr().out_no_upstream().into()));
+        match &remote {
+            Some(r) => {
+                if !names(b, repo)?.remotes.contains(r) {
+                    return Ok(Outcome::Skipped(tr().out_remote_missing(r)));
+                }
+                options.target = Some(RemoteTarget::new(r.as_str(), branch.as_str()));
+                options.set_upstream = set_upstream;
             }
-            let n = names(b, repo)?;
-            let Some(remote) = n.preferred_remote() else {
-                return Ok(Outcome::Skipped(tr().out_no_remote().into()));
-            };
-            options.set_upstream = Some(remote.to_owned());
+            None if st.upstream.is_none() => {
+                if !set_upstream {
+                    return Ok(Outcome::Skipped(tr().out_no_upstream().into()));
+                }
+                let n = names(b, repo)?;
+                let Some(r) = n.preferred_remote() else {
+                    return Ok(Outcome::Skipped(tr().out_no_remote().into()));
+                };
+                options.target = Some(RemoteTarget::new(r, branch.as_str()));
+                options.set_upstream = true;
+            }
+            None => {}
         }
-        let text = match &options.set_upstream {
-            Some(remote) => tr().out_published_as(remote, &branch),
+        let text = match &options.target {
+            Some(t) => tr().out_published_as(&t.remote, &t.branch),
             None => tr().out_published().into(),
         };
         Ok(outcome(

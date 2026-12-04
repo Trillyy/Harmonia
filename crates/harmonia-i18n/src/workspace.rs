@@ -63,6 +63,22 @@ impl Tr {
         )
     }
 
+    pub fn out_remote_missing(self, remote: &str) -> String {
+        choose!(
+            self,
+            format!("remote {remote} assente"),
+            format!("remote {remote} missing"),
+        )
+    }
+
+    pub fn out_updated_from(self, source: &str) -> String {
+        choose!(
+            self,
+            format!("aggiornato da {source}"),
+            format!("updated from {source}"),
+        )
+    }
+
     pub fn out_published_as(self, remote: &str, branch: &str) -> String {
         choose!(
             self,
