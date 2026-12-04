@@ -117,7 +117,7 @@ impl Density {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Typography {
-    /// Famiglia del font UI (`"default"` = font integrato). Il caricamento di font utente arriva in M5b.
+    /// Famiglia del font UI (`"default"` = font integrato di egui).
     pub ui_font: String,
     pub mono_font: String,
     /// Dimensione del testo base, in punti.

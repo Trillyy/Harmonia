@@ -35,3 +35,7 @@ removed_bg   = "#bf616a2a"
 added_word   = "#a3be8c55"
 removed_word = "#bf616a66"
 syntax_theme = "Nord"
+
+[typography]
+ui_font   = "IBM Plex Sans"
+mono_font = "IBM Plex Mono"

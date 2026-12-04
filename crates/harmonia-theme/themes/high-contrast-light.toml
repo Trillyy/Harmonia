@@ -34,3 +34,7 @@ removed_bg   = "#b0000025"
 added_word   = "#00640060"
 removed_word = "#b0000060"
 syntax_theme = "GitHub"
+
+[typography]
+ui_font   = "Atkinson Hyperlegible"
+mono_font = "Atkinson Hyperlegible Mono"

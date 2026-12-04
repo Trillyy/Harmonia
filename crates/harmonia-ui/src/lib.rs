@@ -1262,6 +1262,7 @@ impl HarmoniaApp {
         let active = harmonia_theme::current(ctx).id.clone();
         self.theme_editor = Some(theme_editor::ThemeEditor::new(
             self.dirs.themes(),
+            self.dirs.fonts(),
             &self.themes,
             &active,
         ));
@@ -1273,6 +1274,8 @@ impl HarmoniaApp {
             return;
         };
         let theme = harmonia_theme::current(ctx);
+        let a = &self.settings.appearance;
+        editor.set_fonts_overridden(a.ui_font.is_some() || a.mono_font.is_some());
         match editor.show(ctx, &self.themes, &theme) {
             None => {}
             Some(theme_editor::EditorEvent::PreviewChanged) => self.apply_theme(ctx),

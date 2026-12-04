@@ -35,3 +35,7 @@ removed_bg   = "#dc322f1c"
 added_word   = "#85990050"
 removed_word = "#dc322f45"
 syntax_theme = "Solarized (light)"
+
+[typography]
+ui_font   = "Source Sans 3"
+mono_font = "Source Code Pro"

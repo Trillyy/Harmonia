@@ -39,3 +39,7 @@ removed_bg   = "#fb493422"
 added_word   = "#b8bb2650"
 removed_word = "#fb493455"
 syntax_theme = "gruvbox-dark"
+
+[typography]
+ui_font   = "Space Grotesk"
+mono_font = "Space Mono"

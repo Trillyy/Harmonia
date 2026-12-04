@@ -14,14 +14,48 @@ use harmonia_store::IconSet;
 static PHOSPHOR: &[u8] = include_bytes!("../assets/fonts/Phosphor.ttf");
 static PHOSPHOR_FILL: &[u8] = include_bytes!("../assets/fonts/Phosphor-Fill.ttf");
 
-/// Font di testo inclusi nell'eseguibile, scelti per nome come quelli della cartella. Un file dell'utente con lo
-/// stesso nome ha la precedenza.
-const BUNDLED: &[(&str, &[u8])] = &[
-    ("Inter", include_bytes!("../assets/fonts/Inter.ttf")),
-    (
-        "JetBrains Mono",
-        include_bytes!("../assets/fonts/JetBrainsMono.ttf"),
+/// Font di testo inclusi nell'eseguibile, scelti per nome come quelli della cartella (i temi integrati li usano).
+/// Un file dell'utente con lo stesso nome ha la precedenza.
+struct Bundled {
+    name: &'static str,
+    bytes: &'static [u8],
+    /// Peso da usare nei font variabili, il cui peso predefinito è spesso leggero. I file restano quelli originali:
+    /// alcune licenze (nomi riservati "Plex", "Source") vietano di distribuirne versioni modificate.
+    weight: Option<f32>,
+}
+
+const REGULAR: Option<f32> = Some(400.0);
+
+macro_rules! bundled {
+    ($name:literal, $file:literal) => {
+        bundled!($name, $file, None)
+    };
+    ($name:literal, $file:literal, $weight:expr) => {
+        Bundled {
+            name: $name,
+            bytes: include_bytes!(concat!("../assets/fonts/", $file)),
+            weight: $weight,
+        }
+    };
+}
+
+const BUNDLED: &[Bundled] = &[
+    bundled!("Atkinson Hyperlegible", "AtkinsonHyperlegible.ttf"),
+    bundled!(
+        "Atkinson Hyperlegible Mono",
+        "AtkinsonHyperlegibleMono.ttf",
+        REGULAR
     ),
+    bundled!("Fira Code", "FiraCode.ttf", REGULAR),
+    bundled!("Fira Sans", "FiraSans.ttf"),
+    bundled!("IBM Plex Mono", "IBMPlexMono.ttf"),
+    bundled!("IBM Plex Sans", "IBMPlexSans.ttf", REGULAR),
+    bundled!("Inter", "Inter.ttf"),
+    bundled!("JetBrains Mono", "JetBrainsMono.ttf"),
+    bundled!("Source Code Pro", "SourceCodePro.ttf", REGULAR),
+    bundled!("Source Sans 3", "SourceSans3.ttf", REGULAR),
+    bundled!("Space Grotesk", "SpaceGrotesk.ttf", REGULAR),
+    bundled!("Space Mono", "SpaceMono.ttf"),
 ];
 
 const EXTENSIONS: &[&str] = &["ttf", "otf", "ttc"];
@@ -47,7 +81,7 @@ pub fn list(dir: &Path) -> Vec<String> {
                 .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
         })
         .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
-        .chain(BUNDLED.iter().map(|(n, _)| (*n).to_owned()))
+        .chain(BUNDLED.iter().map(|b| b.name.to_owned()))
         .collect();
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
@@ -84,8 +118,17 @@ pub fn build(dir: &Path, choice: &FontChoice) -> (FontDefinitions, Vec<String>) 
                 }),
             None => BUNDLED
                 .iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, b)| FontData::from_static(b))
+                .find(|b| b.name == name)
+                .map(|b| {
+                    let data = FontData::from_static(b.bytes);
+                    match b.weight {
+                        Some(w) => data.tweak(egui::FontTweak {
+                            coords: egui::epaint::text::VariationCoords::new([(b"wght", w)]),
+                            ..Default::default()
+                        }),
+                        None => data,
+                    }
+                })
                 .ok_or_else(|| tr().font_not_found(name, dir.display())),
         };
         match data {

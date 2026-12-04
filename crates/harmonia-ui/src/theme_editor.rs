@@ -51,6 +51,10 @@ pub enum EditorEvent {
 #[derive(Debug)]
 pub struct ThemeEditor {
     themes_dir: PathBuf,
+    fonts_dir: PathBuf,
+    font_list: Option<Vec<String>>,
+    /// Font personali scelti nelle impostazioni di Aspetto: coprono quelli del tema.
+    fonts_overridden: bool,
     selected: String,
     /// Bozza del tema utente selezionato (`None` per un tema integrato).
     draft: Option<ThemeDraft>,
@@ -70,9 +74,12 @@ pub struct ThemeEditor {
 
 impl ThemeEditor {
     /// Si apre sul tema attivo per la modalità corrente.
-    pub fn new(themes_dir: PathBuf, set: &ThemeSet, active: &str) -> Self {
+    pub fn new(themes_dir: PathBuf, fonts_dir: PathBuf, set: &ThemeSet, active: &str) -> Self {
         let mut editor = Self {
             themes_dir,
+            fonts_dir,
+            font_list: None,
+            fonts_overridden: false,
             selected: String::new(),
             draft: None,
             saved: None,
@@ -88,6 +95,10 @@ impl ThemeEditor {
         };
         editor.select(set, active);
         editor
+    }
+
+    pub fn set_fonts_overridden(&mut self, overridden: bool) {
+        self.fonts_overridden = overridden;
     }
 
     /// Apre una scheda per nome (sviluppo: `HARMONIA_START_VIEW=theme-editor:contrast`).
@@ -636,6 +647,42 @@ impl ThemeEditor {
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
+                    let fonts = self
+                        .font_list
+                        .get_or_insert_with(|| crate::fonts::list(&self.fonts_dir))
+                        .clone();
+                    for (label, key, current) in [
+                        (tr().font_text(), "ui_font", &t.ui_font),
+                        (tr().font_code(), "mono_font", &t.mono_font),
+                    ] {
+                        ui.label(label);
+                        let mut chosen = current.clone();
+                        let shown = if chosen == "default" {
+                            tr().te_font_default()
+                        } else {
+                            chosen.as_str()
+                        };
+                        egui::ComboBox::from_id_salt(("theme-editor-font", key))
+                            .selected_text(shown.to_owned())
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut chosen,
+                                    "default".to_owned(),
+                                    tr().te_font_default(),
+                                );
+                                for f in &fonts {
+                                    ui.selectable_value(&mut chosen, f.clone(), f);
+                                }
+                            });
+                        if chosen != *current
+                            && let Some(d) = &mut self.draft
+                        {
+                            d.set("typography", key, &chosen);
+                        }
+                        ui.end_row();
+                    }
+
                     ui.label(tr().te_text_size());
                     let mut size = t.size;
                     if ui
@@ -683,12 +730,14 @@ impl ThemeEditor {
                     ui.end_row();
                 });
         });
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(tr().te_fonts_note())
-                .small()
-                .color(theme.ui.text_muted),
-        );
+        if self.fonts_overridden {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(tr().te_fonts_note())
+                    .small()
+                    .color(theme.ui.warning),
+            );
+        }
     }
 
     fn contrast(&self, ui: &mut egui::Ui, theme: &Theme) {

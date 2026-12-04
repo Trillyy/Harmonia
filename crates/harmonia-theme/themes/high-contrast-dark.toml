@@ -35,3 +35,7 @@ removed_bg   = "#ff6b6b30"
 added_word   = "#5cff5c70"
 removed_word = "#ff6b6b70"
 syntax_theme = "Monokai Extended"
+
+[typography]
+ui_font   = "Atkinson Hyperlegible"
+mono_font = "Atkinson Hyperlegible Mono"

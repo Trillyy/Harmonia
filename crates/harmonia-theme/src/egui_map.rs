@@ -59,7 +59,7 @@ pub fn style_for(theme: &Theme, base: &Style) -> Style {
     w.open.fg_stroke = Stroke::new(1.0, ui.text);
     style.visuals = v;
 
-    // Tipografia. I font utente (ui_font/mono_font) arrivano in M5b: per ora si usano quelli integrati.
+    // Tipografia. I font (ui_font/mono_font) si installano in `harmonia-ui` (`fonts::build`).
     let size = theme.typography.size;
     style.text_styles = [
         (

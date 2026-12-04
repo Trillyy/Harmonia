@@ -45,3 +45,7 @@ syntax_theme = "Dracula"
 
 [graph]
 lanes = ["$purple", "#ff79c6", "$green", "$yellow", "$cyan", "$orange", "$red"]
+
+[typography]
+ui_font   = "Fira Sans"
+mono_font = "Fira Code"
