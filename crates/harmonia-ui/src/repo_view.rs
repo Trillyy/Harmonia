@@ -2934,6 +2934,14 @@ impl RepoView {
         self.open_request.take()
     }
 
+    /// Co-autore da salvare o dimenticare, chiesto dal riquadro di commit.
+    pub fn take_co_author_change(&mut self) -> Option<crate::working_copy_view::CoAuthorChange> {
+        match &mut self.state {
+            State::Open(open) => open.working.co_author_change.take(),
+            _ => None,
+        }
+    }
+
     pub fn apply_patch(&mut self, ctx: &egui::Context) {
         if let State::Open(open) = &mut self.state {
             open.apply_patch(ctx);

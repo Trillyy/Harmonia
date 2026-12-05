@@ -220,6 +220,8 @@ pub struct GitSettings {
     pub signoff: bool,
     /// Lunghezza dell'oggetto del commit oltre cui compare un avviso.
     pub subject_limit: usize,
+    /// Co-autori salvati (`Nome <email>`), proposti in ogni repository; nell'ordine in cui sono stati aggiunti.
+    pub co_authors: Vec<String>,
 }
 
 impl Default for GitSettings {
@@ -228,6 +230,7 @@ impl Default for GitSettings {
             pull_mode: "merge".into(),
             signoff: false,
             subject_limit: 72,
+            co_authors: Vec::new(),
         }
     }
 }

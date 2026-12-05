@@ -760,6 +760,17 @@ impl HarmoniaApp {
         tracing::info!(elapsed = ?started.elapsed(), "temi ricaricati");
     }
 
+    /// Co-autori salvati: valgono per tutti i repository.
+    fn change_co_authors(&mut self, change: working_copy_view::CoAuthorChange, ctx: &egui::Context) {
+        let list = &mut self.settings.git.co_authors;
+        match change {
+            working_copy_view::CoAuthorChange::Save(author) => list.push(author),
+            working_copy_view::CoAuthorChange::Forget(author) => list.retain(|a| a != &author),
+        }
+        self.apply_settings(ctx);
+        self.save_settings();
+    }
+
     fn save_settings(&self) {
         if let Err(error) = self.settings.save(&self.dirs.settings_file()) {
             tracing::error!(%error, "salvataggio impostazioni fallito");
@@ -1606,6 +1617,9 @@ impl eframe::App for HarmoniaApp {
                 }
                 if let Some(path) = self.repo.as_mut().and_then(|r| r.take_open_request()) {
                     self.open_recent(&path, ui.ctx());
+                }
+                if let Some(change) = self.repo.as_mut().and_then(|r| r.take_co_author_change()) {
+                    self.change_co_authors(change, ui.ctx());
                 }
             });
         if let Some(panel) = &sidebar_panel {

@@ -176,6 +176,12 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     /// Messaggio completo di un commit (per l'amend).
     fn commit_message(&self, repo: &RepoHandle, id: &Oid) -> Result<String, GitError>;
+    /// Aiuti per scrivere il messaggio di commit: messaggi recenti e co-autori possibili.
+    /// Un repo senza commit dà liste vuote, non un errore.
+    fn commit_helpers(&self, repo: &RepoHandle) -> Result<CommitHelpers, GitError>;
+    /// Testo del modello di commit (`commit.template`), senza le righe di commento (`#`) e senza spazi in fondo;
+    /// `None` se non c'è o è vuoto.
+    fn commit_template(&self, repo: &RepoHandle) -> Result<Option<String>, GitError>;
 
     // --- Branch ---
 
@@ -461,6 +467,15 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         cancel: &Cancel,
         sink: &mut dyn FnMut(LogEvent),
     ) -> Result<LogOutcome, GitError>;
+}
+
+/// Vedi [`GitBackend::commit_helpers`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommitHelpers {
+    /// Messaggi completi degli ultimi commit (senza merge) di HEAD, dal più recente, senza doppioni.
+    pub recent: Vec<String>,
+    /// `Nome <email>` di chi ha fatto commit di recente, dal più recente, un'email una volta sola, escluso l'utente.
+    pub co_authors: Vec<String>,
 }
 
 /// Branch di un repository, solo i nomi.

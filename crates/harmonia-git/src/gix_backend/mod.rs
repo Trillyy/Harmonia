@@ -461,6 +461,14 @@ impl GitBackend for GixBackend {
         crate::advanced::cherry_pick(handle, commit, || self.status(handle))
     }
 
+    fn commit_helpers(&self, handle: &RepoHandle) -> Result<crate::CommitHelpers, GitError> {
+        crate::write::commit_helpers(handle)
+    }
+
+    fn commit_template(&self, handle: &RepoHandle) -> Result<Option<String>, GitError> {
+        crate::write::commit_template(handle)
+    }
+
     fn submodules(&self, handle: &RepoHandle) -> Result<Vec<harmonia_core::repo::Submodule>, GitError> {
         let repo = Self::repo(handle)?;
         let err = |e: &dyn std::fmt::Display| GitError::Command(e.to_string());

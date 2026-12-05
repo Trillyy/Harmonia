@@ -63,6 +63,22 @@ Sotto le liste:
   caricato per modificarlo.
 - **Sign-off**: aggiunge la riga `Signed-off-by` al messaggio.
 
+Accanto al titolo COMMIT:
+
+- **Recenti**: i messaggi degli ultimi commit del branch, da riusare così come sono o da modificare.
+- **Co-autore**: aggiunge in fondo al messaggio la riga `Co-authored-by: Nome <email>` per chi ha lavorato al
+  commit con te; GitHub e GitLab mostrano anche questa persona come autrice. Il menu elenca prima i co-autori
+  **salvati**, poi chi ha fatto commit nel repository; si può cercare per nome o email.
+  - **Nuovo co-autore…** apre una finestra in cui scrivere nome ed email, per chi non ha mai fatto commit nel
+    repository. **Salva e aggiungi** lo salva nelle impostazioni, così compare in tutti i repository, e lo
+    aggiunge al messaggio. Perché il commit compaia sul profilo GitHub o GitLab della persona, l'email deve
+    essere una di quelle del suo account.
+  - Per togliere un co-autore salvato: clic destro sul nome → **Dimentica**.
+
+Se nella configurazione di git c'è un modello di commit (`commit.template`), il messaggio vuoto parte da quel
+testo, senza le righe di commento che iniziano con `#`. Finché il messaggio è uguale al modello il commit resta
+disabilitato, come fa git.
+
 **Commit** (Ctrl+Invio) crea il commit con i file in stage. Il commit passa da `git commit`: gli hook del
 repository vengono eseguiti e, se nella configurazione di git è attiva la firma (GPG o SSH), il commit viene
 firmato. Se un hook fallisce, Harmonia ne mostra l'output.

@@ -132,6 +132,18 @@ pub struct WorkingCopyView {
     amend: bool,
     signoff: bool,
     amend_task: Option<Task<Result<String, String>>>,
+    /// Messaggi recenti e co-autori: letti in background alla prima apertura di uno dei due menu, di nuovo alla
+    /// prima apertura dopo un commit.
+    helpers: Option<harmonia_git::CommitHelpers>,
+    helpers_task: Option<Task<Result<harmonia_git::CommitHelpers, String>>>,
+    /// Modello di commit: letto una volta all'apertura della Working copy (`None` finché non arriva).
+    template: Option<Option<String>>,
+    template_task: Option<Task<Result<Option<String>, String>>>,
+    co_author_search: String,
+    /// Finestra «Nuovo co-autore»: nome ed email.
+    co_author_dialog: Option<(String, String)>,
+    /// Co-autore da salvare o dimenticare nelle impostazioni (le gestisce l'app).
+    pub co_author_change: Option<CoAuthorChange>,
     job: Option<WriteJob>,
     message: Option<(String, bool)>,
     confirm: Option<Confirm>,
@@ -165,6 +177,13 @@ impl WorkingCopyView {
             signoff: crate::prefs::get().signoff,
             diff_options: crate::prefs::get().diff_options(),
             amend_task: None,
+            helpers: None,
+            helpers_task: None,
+            template: None,
+            template_task: None,
+            co_author_search: String::new(),
+            co_author_dialog: None,
+            co_author_change: None,
             job: None,
             message: None,
             confirm: None,
@@ -374,12 +393,269 @@ impl WorkingCopyView {
             match result {
                 Ok(text) => {
                     after.reload_history = job.refs_changed;
+                    if job.refs_changed {
+                        // Nuovi commit: messaggi recenti e co-autori da rileggere.
+                        self.helpers = None;
+                    }
                     self.message = Some((format!("{}: {text}", job.label), false));
                 }
                 Err(e) => self.message = Some((format!("{}: {e}", job.label), true)),
             }
         }
         after
+    }
+
+    /// Raccoglie gli aiuti letti in background; il modello si chiede una volta sola e, all'arrivo, riempie il
+    /// messaggio se è vuoto.
+    fn poll_helpers(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self.helpers_task.as_ref().and_then(Task::take) {
+            self.helpers_task = None;
+            self.helpers = Some(result.unwrap_or_else(|error| {
+                tracing::warn!(%error, "aiuti al messaggio di commit");
+                harmonia_git::CommitHelpers::default()
+            }));
+        }
+        if let Some(result) = self.template_task.as_ref().and_then(Task::take) {
+            self.template_task = None;
+            let template = result.unwrap_or_else(|error| {
+                tracing::warn!(%error, "modello di commit");
+                None
+            });
+            if let Some(template) = &template
+                && !self.amend
+                && self.subject.is_empty()
+                && self.body.is_empty()
+            {
+                let (subject, body) = template.split_once('\n').unwrap_or((template, ""));
+                self.subject = subject.to_owned();
+                self.body = body.trim().to_owned();
+            }
+            self.template = Some(template);
+        }
+        if self.template.is_none() && self.template_task.is_none() {
+            let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+            self.template_task = Some(Task::spawn("commit-template", ctx, move || {
+                backend.commit_template(&repo).map_err(|e| e.to_string())
+            }));
+        }
+    }
+
+    fn request_helpers(&mut self, ctx: &egui::Context) {
+        if self.helpers.is_none() && self.helpers_task.is_none() {
+            let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
+            self.helpers_task = Some(Task::spawn("commit-helpers", ctx, move || {
+                backend.commit_helpers(&repo).map_err(|e| e.to_string())
+            }));
+        }
+    }
+
+    /// Menu «Recenti» e «Co-autore» accanto al titolo del riquadro di commit.
+    fn message_helpers(&mut self, ui: &mut egui::Ui) {
+        let mut chosen_message: Option<String> = None;
+        let mut chosen_author: Option<String> = None;
+        let mut opened = false;
+        let helpers = self.helpers.as_ref();
+        let search = &mut self.co_author_search;
+        let prefs = crate::prefs::get();
+        let saved = &prefs.co_authors;
+        let mut forget: Option<String> = None;
+        let mut new_co_author = false;
+        ui.menu_button(
+            crate::icons::label(crate::icons::Icon::History, tr().wc_recent()),
+            |ui| {
+                opened = true;
+                // Larghezza fissa: egui dimensiona il menu sul primo frame, che mostra solo la rotellina.
+                ui.set_min_width(HELPER_MENU_WIDTH);
+                let Some(helpers) = helpers else {
+                    ui.spinner();
+                    return;
+                };
+                if helpers.recent.is_empty() {
+                    ui.label(tr().wc_recent_none());
+                }
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for message in &helpers.recent {
+                        let first = message.lines().next().unwrap_or_default();
+                        let short: String = first.chars().take(60).collect();
+                        if ui.button(short).on_hover_text(message.as_str()).clicked() {
+                            chosen_message = Some(message.clone());
+                            ui.close();
+                        }
+                    }
+                });
+            },
+        )
+        .response
+        .on_hover_text(tr().wc_recent_help());
+        ui.menu_button(
+            crate::icons::label(crate::icons::Icon::Blame, tr().wc_co_author()),
+            |ui| {
+                opened = true;
+                // Larghezza fissa: egui dimensiona il menu sul primo frame, che mostra solo la rotellina.
+                ui.set_min_width(HELPER_MENU_WIDTH);
+                let has_history = helpers.is_some_and(|h| !h.co_authors.is_empty());
+                if !saved.is_empty() || has_history {
+                    ui.add(
+                        egui::TextEdit::singleline(search)
+                            .hint_text(tr().wc_co_author_search())
+                            .desired_width(HELPER_MENU_WIDTH),
+                    )
+                    .text_menu();
+                }
+                let needle = search.trim().to_lowercase();
+                let matches = |a: &str| needle.is_empty() || a.to_lowercase().contains(&needle);
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    if !saved.is_empty() {
+                        ui.label(RichText::new(tr().wc_co_author_saved()).small().weak());
+                        for author in saved.iter().filter(|a| matches(a)) {
+                            let button = ui.button(author.as_str());
+                            if button.clicked() {
+                                chosen_author = Some(author.clone());
+                                ui.close();
+                            }
+                            button.context_menu(|ui| {
+                                if ui.button(tr().wc_co_author_forget()).clicked() {
+                                    forget = Some(author.clone());
+                                    ui.close();
+                                }
+                            });
+                        }
+                        ui.separator();
+                    }
+                    ui.label(RichText::new(tr().wc_co_author_history()).small().weak());
+                    match helpers {
+                        None => {
+                            ui.spinner();
+                        }
+                        Some(h) if h.co_authors.is_empty() => {
+                            ui.label(tr().wc_co_author_none());
+                        }
+                        Some(h) => {
+                            for author in h.co_authors.iter().filter(|a| matches(a) && !is_saved(saved, a)) {
+                                if ui.button(author.as_str()).clicked() {
+                                    chosen_author = Some(author.clone());
+                                    ui.close();
+                                }
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                if ui
+                    .button(crate::icons::label(
+                        crate::icons::Icon::Add,
+                        tr().wc_co_author_new(),
+                    ))
+                    .on_hover_text(tr().wc_co_author_new_help())
+                    .clicked()
+                {
+                    new_co_author = true;
+                    ui.close();
+                }
+            },
+        )
+        .response
+        .on_hover_text(tr().wc_co_author_help());
+        if opened {
+            self.request_helpers(ui.ctx());
+        }
+        if let Some(message) = chosen_message {
+            let (subject, body) = message.split_once('\n').unwrap_or((&message, ""));
+            self.subject = subject.trim().to_owned();
+            self.body = body.trim().to_owned();
+        }
+        if let Some(author) = chosen_author {
+            self.body = with_co_author(&self.body, &author);
+            self.co_author_search.clear();
+        }
+        if let Some(author) = forget {
+            self.co_author_change = Some(CoAuthorChange::Forget(author));
+        }
+        if new_co_author {
+            self.co_author_dialog = Some((String::new(), String::new()));
+        }
+    }
+
+    /// Finestra «Nuovo co-autore»: salva nelle impostazioni e aggiunge la riga al messaggio.
+    fn co_author_dialog(&mut self, ctx: &egui::Context, theme: &Theme) {
+        let Some((name, email)) = &mut self.co_author_dialog else {
+            return;
+        };
+        let mut close = false;
+        let mut save: Option<String> = None;
+        let modal = egui::Modal::new(egui::Id::unique("co-author-dialog")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(tr().wc_co_author_new_title());
+            ui.label(
+                RichText::new(tr().wc_co_author_new_help())
+                    .small()
+                    .color(theme.ui.text_muted),
+            );
+            ui.add_space(6.0);
+            egui::Grid::new("co-author-fields")
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(tr().wc_co_author_name());
+                    let first = ui
+                        .add(egui::TextEdit::singleline(name).desired_width(260.0))
+                        .text_menu();
+                    // Appena aperta, il cursore va nel nome.
+                    if ui.ctx().memory(|m| m.focused().is_none()) {
+                        first.request_focus();
+                    }
+                    ui.end_row();
+                    ui.label(tr().wc_co_author_email());
+                    ui.add(egui::TextEdit::singleline(email).desired_width(260.0))
+                        .text_menu()
+                        .on_hover_text(tr().wc_co_author_email_help());
+                    ui.end_row();
+                });
+            let author = manual_co_author(name, email);
+            let blank = name.trim().is_empty() && email.trim().is_empty();
+            if !blank && author.is_none() {
+                ui.label(
+                    RichText::new(tr().wc_co_author_invalid())
+                        .small()
+                        .color(theme.ui.warning),
+                );
+            } else if let Some(a) = &author
+                && is_saved(&crate::prefs::get().co_authors, a)
+            {
+                ui.label(
+                    RichText::new(tr().wc_co_author_exists())
+                        .small()
+                        .color(theme.ui.text_muted),
+                );
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui
+                    .add_enabled(author.is_some(), egui::Button::new(tr().wc_co_author_save()))
+                    .clicked()
+                    || (enter && author.is_some())
+                {
+                    save = author.clone();
+                }
+                if ui.button(tr().cancel()).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if modal.should_close() {
+            close = true;
+        }
+        if let Some(author) = save {
+            if !is_saved(&crate::prefs::get().co_authors, &author) {
+                self.co_author_change = Some(CoAuthorChange::Save(author.clone()));
+            }
+            self.body = with_co_author(&self.body, &author);
+            close = true;
+        }
+        if close {
+            self.co_author_dialog = None;
+        }
     }
 
     fn load_amend_message(&mut self, head: &Head, ctx: &egui::Context) {
@@ -880,12 +1156,19 @@ impl WorkingCopyView {
 
     fn commit_box(&mut self, ui: &mut egui::Ui, theme: &Theme, status: &RepoStatus, ctx: &egui::Context) {
         let staged = status.files.iter().filter(|f| f.staged.is_some()).count();
-        ui.label(
-            RichText::new("COMMIT")
-                .small()
-                .strong()
-                .color(theme.ui.text_muted),
-        );
+        self.poll_helpers(ctx);
+        self.co_author_dialog(ctx, theme);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("COMMIT")
+                    .small()
+                    .strong()
+                    .color(theme.ui.text_muted),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.message_helpers(ui);
+            });
+        });
         ui.add(
             egui::TextEdit::singleline(&mut self.subject)
                 .hint_text(tr().wc_subject_hint())
@@ -919,7 +1202,26 @@ impl WorkingCopyView {
             ui.checkbox(&mut self.signoff, "Sign-off")
                 .on_hover_text(tr().help_signoff());
         });
+        let message = if self.body.trim().is_empty() {
+            self.subject.trim().to_owned()
+        } else {
+            format!("{}\n\n{}", self.subject.trim(), self.body.trim())
+        };
+        // Come git, che rifiuta un messaggio uguale al modello.
+        let template_unchanged = self
+            .template
+            .as_ref()
+            .and_then(Option::as_deref)
+            .is_some_and(|t| normalize_message(t) == normalize_message(&message));
+        if template_unchanged {
+            ui.label(
+                RichText::new(tr().wc_template_unchanged())
+                    .small()
+                    .color(theme.ui.warning),
+            );
+        }
         let can_commit = !self.is_busy()
+            && !template_unchanged
             && !self.subject.trim().is_empty()
             && (staged > 0 || self.amend)
             && status.conflicts() == 0;
@@ -927,11 +1229,6 @@ impl WorkingCopyView {
             let label = if self.amend { "Amend commit" } else { "Commit" };
             let requested = std::mem::take(&mut self.commit_requested);
             if ui.add_enabled(can_commit, egui::Button::new(label)).clicked() || (requested && can_commit) {
-                let message = if self.body.trim().is_empty() {
-                    self.subject.trim().to_owned()
-                } else {
-                    format!("{}\n\n{}", self.subject.trim(), self.body.trim())
-                };
                 let options = CommitOptions {
                     amend: self.amend,
                     signoff: self.signoff,
@@ -1677,4 +1974,78 @@ fn common_text(ui: &mut egui::Ui, theme: &Theme, text: &str, font: &FontId) {
     if !shown.is_empty() {
         ui.label(RichText::new(shown).font(font.clone()).color(theme.ui.text_muted));
     }
+}
+
+/// Modifica ai co-autori salvati, chiesta dal riquadro di commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoAuthorChange {
+    Save(String),
+    Forget(String),
+}
+
+/// Email tra `<` e `>` in minuscolo: due righe con la stessa email sono la stessa persona.
+fn co_author_email(author: &str) -> String {
+    author
+        .rsplit_once('<')
+        .map_or(author, |(_, rest)| rest.trim_end_matches('>'))
+        .trim()
+        .to_lowercase()
+}
+
+/// `true` se tra i salvati c'è già qualcuno con la stessa email.
+fn is_saved(saved: &[String], author: &str) -> bool {
+    let email = co_author_email(author);
+    saved.iter().any(|s| co_author_email(s) == email)
+}
+
+/// `Nome <email>` scritto a mano, se valido: nome ed email non vuoti, email con `@`, niente `<`, `>` o a capo
+/// (romperebbero la riga `Co-authored-by`).
+fn manual_co_author(name: &str, email: &str) -> Option<String> {
+    let (name, email) = (name.trim(), email.trim());
+    let clean = |s: &str| !s.is_empty() && !s.contains(['<', '>', '\n', '\r']);
+    let at = email
+        .split_once('@')
+        .is_some_and(|(user, host)| !user.is_empty() && !host.is_empty());
+    (clean(name) && clean(email) && at && !email.contains(char::is_whitespace))
+        .then(|| format!("{name} <{email}>"))
+}
+
+/// Larghezza dei menu «Recenti» e «Co-autore».
+const HELPER_MENU_WIDTH: f32 = 280.0;
+
+/// Aggiunge `Co-authored-by: autore` in fondo al corpo, nel blocco delle righe finali (trailer) se c'è già;
+/// niente se la riga esiste.
+fn with_co_author(body: &str, author: &str) -> String {
+    let line = format!("Co-authored-by: {author}");
+    let body = body.trim_end();
+    if body.lines().any(|l| l.trim() == line) {
+        return body.to_owned();
+    }
+    // Come git: i trailer sono l'ultimo paragrafo, separato da una riga vuota, fatto solo di righe `Chiave: valore`.
+    let is_trailer = |l: &str| {
+        l.split_once(": ")
+            .is_some_and(|(key, _)| !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '-'))
+    };
+    let in_trailers = body
+        .rsplit_once(
+            "
+
+",
+        )
+        .is_some_and(|(_, last)| last.lines().all(is_trailer));
+    match (body.is_empty(), in_trailers) {
+        (true, _) => line,
+        (false, true) => format!("{body}\n{line}"),
+        (false, false) => format!("{body}\n\n{line}"),
+    }
+}
+
+/// Messaggio senza spazi in fondo alle righe e senza righe vuote ai bordi, per il confronto con il modello.
+fn normalize_message(text: &str) -> String {
+    text.lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
 }
