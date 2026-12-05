@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use harmonia_core::Oid;
 use harmonia_core::repo::{
-    BlameLine, Cancel, CommitSummary, FileCommit, GitPath, InProgress, Integration, RebaseAction, RebaseStep,
-    RepoHandle, ResetMode, Sequence,
+    BisectMark, BisectStep, BlameLine, Cancel, CommitSummary, FileCommit, GitPath, InProgress, Integration,
+    RebaseAction, RebaseStep, RepoHandle, ResetMode, Sequence,
 };
 
 use crate::GitError;
@@ -100,6 +100,64 @@ pub(crate) fn reset(repo: &RepoHandle, target: &str, mode: ResetMode) -> Result<
     run_local(dir(repo)?, &["reset", "-q", flag, target, "--"], None).map(|_| ())
 }
 
+/// I comandi del bisect si leggono dal loro output: in inglese, qualunque sia la lingua di git.
+const ENGLISH: &[(&str, &str)] = &[("LC_ALL", "C"), ("LANGUAGE", "C")];
+
+pub(crate) fn bisect_start(repo: &RepoHandle, bad: &str, good: &str) -> Result<BisectStep, GitError> {
+    let out = run_local_env(dir(repo)?, &["bisect", "start", bad, good, "--"], ENGLISH)?;
+    bisect_step(repo, &String::from_utf8_lossy(&out))
+}
+
+pub(crate) fn bisect_mark(
+    repo: &RepoHandle,
+    mark: BisectMark,
+    commit: Option<&str>,
+) -> Result<BisectStep, GitError> {
+    let verb = match mark {
+        BisectMark::Good => "good",
+        BisectMark::Bad => "bad",
+        BisectMark::Skip => "skip",
+    };
+    let mut args = vec!["bisect", verb];
+    args.extend(commit);
+    let out = run_local_env(dir(repo)?, &args, ENGLISH)?;
+    bisect_step(repo, &String::from_utf8_lossy(&out))
+}
+
+/// Interpreta l'output di `git bisect start|good|bad|skip`:
+/// `<sha> is the first bad commit`, oppure
+/// `Bisecting: 3 revisions left to test after this (roughly 2 steps)` seguito da `[<sha>] oggetto`.
+fn bisect_step(repo: &RepoHandle, out: &str) -> Result<BisectStep, GitError> {
+    if let Some(id) = out
+        .lines()
+        .find(|l| l.contains("is the first bad commit"))
+        .and_then(|l| l.split_whitespace().next())
+        .and_then(parse_oid)
+    {
+        return Ok(BisectStep::Found(id));
+    }
+    let numbers = |line: &str| -> Vec<u32> {
+        line.split(|c: char| !c.is_ascii_digit())
+            .filter_map(|n| n.parse().ok())
+            .collect()
+    };
+    let (remaining, steps) = out
+        .lines()
+        .find(|l| l.starts_with("Bisecting:"))
+        .map(numbers)
+        .and_then(|n| Some((*n.first()?, n.get(1).copied().unwrap_or(0))))
+        .unwrap_or((0, 0));
+    // Il commit in prova è HEAD: più affidabile della riga `[sha] …`.
+    let head = run_local(dir(repo)?, &["rev-parse", "HEAD"], None)?;
+    let commit = parse_oid(String::from_utf8_lossy(&head).trim())
+        .ok_or_else(|| GitError::Command("rev-parse HEAD".into()))?;
+    Ok(BisectStep::Testing {
+        commit,
+        remaining,
+        steps,
+    })
+}
+
 /// Percorso per la `sh` di git (anche su Windows), tra apici singoli.
 fn sh_quote(path: &std::path::Path) -> String {
     let path = path.to_string_lossy().replace('\\', "/");
@@ -186,6 +244,33 @@ pub(crate) fn cherry_pick(
 ) -> Result<Integration, GitError> {
     let sha = commit.to_string();
     integrate(repo, &["cherry-pick", sha.as_str()], status)
+}
+
+pub(crate) fn format_patch(repo: &RepoHandle, commit: &Oid) -> Result<String, GitError> {
+    let sha = commit.to_string();
+    let out = run_local(
+        dir(repo)?,
+        &["format-patch", "-1", "--stdout", sha.as_str()],
+        None,
+    )?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+pub(crate) fn apply_patch_file(
+    repo: &RepoHandle,
+    path: &std::path::Path,
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    let io = |e: std::io::Error| GitError::Command(format!("{}: {e}", path.display()));
+    let mut head = [0u8; 5];
+    let n = std::io::Read::read(&mut std::fs::File::open(path).map_err(io)?, &mut head).map_err(io)?;
+    let file = path.to_string_lossy();
+    // Le patch di `git format-patch` iniziano con `From <sha> <data>`, come una casella mbox.
+    if head[..n] == *b"From " {
+        integrate(repo, &["am", "--3way", "--", file.as_ref()], status)
+    } else {
+        run_local(dir(repo)?, &["apply", "--", file.as_ref()], None).map(|_| Integration::Done)
+    }
 }
 
 pub(crate) fn revert(

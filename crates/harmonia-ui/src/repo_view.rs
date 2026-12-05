@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use egui::Stroke;
 use egui::{CollapsingHeader, RichText};
 use harmonia_core::repo::{
-    Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus, ResetMode, Sequence,
+    BisectMark, BisectStep, Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus,
+    ResetMode, Sequence,
 };
 use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
@@ -154,7 +155,12 @@ struct OpenRepo {
     checkout_slot: CheckoutSlot,
     /// Checkout rifiutato da mostrare (errore di git e proposta di stash).
     checkout_failed: Option<CheckoutFailure>,
+    /// Ultimo passo del bisect in corso, scritto dai job del bisect. Vuoto se il bisect è stato avviato fuori da
+    /// Harmonia o prima di aprire il repo.
+    bisect: BisectSlot,
 }
+
+type BisectSlot = Arc<std::sync::Mutex<Option<BisectStep>>>;
 
 /// Checkout rifiutato da git (di solito: modifiche locali che verrebbero sovrascritte).
 #[derive(Debug, Clone)]
@@ -264,6 +270,7 @@ impl RepoView {
                         watch_starting: None,
                         watch: None,
                         checkout_slot: CheckoutSlot::default(),
+                        bisect: BisectSlot::default(),
                         checkout_failed: None,
                     };
                     open.refreshing = Some(spawn_info(&self.backend, &open.handle, ctx));
@@ -320,6 +327,11 @@ impl RepoView {
                     open.detail.select_commit(id, ctx);
                 }
                 open.detail.poll(ctx);
+                let bisecting = open
+                    .info
+                    .as_ref()
+                    .is_some_and(|i| i.status.in_progress == Some(InProgress::Bisect));
+                open.history.set_bisecting(bisecting);
                 if let Some(action) = open.history.take_action() {
                     open.handle_history_action(action, ctx);
                 }
@@ -1811,6 +1823,8 @@ enum RepoConfirm {
     RemoveRemote(String),
     /// Annulla l'ultima operazione sul branch corrente.
     Undo(UndoPlan),
+    /// Avvia un bisect: il commit è buono, HEAD cattivo.
+    BisectStart(harmonia_core::Oid),
     /// Solo un messaggio (operazione non possibile adesso).
     Notice(String),
 }
@@ -1831,6 +1845,35 @@ struct StashDialog {
     message: String,
     include_untracked: bool,
     files: Vec<(GitPath, bool)>,
+}
+
+/// Nome proposto per la patch di un commit, come `git format-patch`: `abc12345-oggetto-del-commit.patch`.
+fn patch_file_name(id: &harmonia_core::Oid, summary: &str) -> String {
+    let mut slug = String::new();
+    for c in summary.chars() {
+        if c.is_alphanumeric() {
+            slug.extend(c.to_lowercase());
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+        if slug.len() >= 52 {
+            break;
+        }
+    }
+    format!("{}-{}.patch", id.short(8), slug.trim_matches('-'))
+}
+
+/// Salva il passo del bisect per il banner e lo descrive per il messaggio di esito.
+fn bisect_text(slot: &BisectSlot, step: BisectStep) -> String {
+    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(step);
+    match step {
+        BisectStep::Testing {
+            commit,
+            remaining,
+            steps,
+        } => tr().bisect_testing(&commit.short(8), remaining, steps),
+        BisectStep::Found(id) => tr().bisect_found(&id.short(8)),
+    }
 }
 
 fn integration_text(result: Integration) -> String {
@@ -1881,6 +1924,23 @@ impl OpenRepo {
                 self.branch_dialog = Some(BranchDialog::DeleteTag { name, remote: false });
             }
             HistoryAction::CopySha(id) => ctx.copy_text(id.to_string()),
+            HistoryAction::SavePatch(id, summary) => self.save_patch(id, &summary, ctx),
+            HistoryAction::CopyPatch(id) => {
+                let ctx2 = ctx.clone();
+                self.working.submit_msg("Patch", false, ctx, move |b, r| {
+                    ctx2.copy_text(b.format_patch(r, &id)?);
+                    Ok(tr().patch_copied().to_owned())
+                });
+            }
+            HistoryAction::BisectStart(id) => {
+                let dirty = self.info.as_ref().is_some_and(|i| i.status.is_dirty());
+                self.confirm = Some(if dirty {
+                    RepoConfirm::Notice(tr().bisect_dirty().into())
+                } else {
+                    RepoConfirm::BisectStart(id)
+                });
+            }
+            HistoryAction::BisectMark(mark, id) => self.bisect_mark(mark, Some(id), ctx),
             HistoryAction::Compare { base, target } => {
                 self.compare_request = Some((base, target));
                 ctx.request_repaint();
@@ -1892,6 +1952,10 @@ impl OpenRepo {
     fn in_progress_banner(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let Some(info) = &self.info else { return };
         let Some(op) = info.status.in_progress else { return };
+        if op == InProgress::Bisect {
+            self.bisect_banner(ui, theme);
+            return;
+        }
         let conflicts = info.status.conflicts();
         let busy = self.working.is_busy();
         let ctx = ui.ctx().clone();
@@ -1938,7 +2002,10 @@ impl OpenRepo {
                     }
                     if matches!(
                         op,
-                        InProgress::Rebase | InProgress::CherryPick | InProgress::Revert
+                        InProgress::Rebase
+                            | InProgress::CherryPick
+                            | InProgress::Revert
+                            | InProgress::ApplyMailbox
                     ) && ui
                         .add_enabled(!busy, egui::Button::new(tr().op_skip()))
                         .on_hover_text(tr().op_skip_hint())
@@ -2040,8 +2107,15 @@ impl OpenRepo {
             ui.set_width(460.0);
             ui.heading(tr().confirm());
             match confirm {
+                RepoConfirm::Abort(InProgress::Bisect) => {
+                    ui.label(tr().bisect_end_confirm());
+                }
                 RepoConfirm::Abort(op) => {
                     ui.label(tr().abort_confirm(in_progress_label(*op)));
+                }
+                RepoConfirm::BisectStart(id) => {
+                    ui.label(tr().bisect_confirm(&id.short(8)));
+                    ui.label(tr().bisect_confirm_note());
                 }
                 RepoConfirm::Rebase(target) => {
                     ui.label(tr().rebase_confirm(target));
@@ -2071,7 +2145,9 @@ impl OpenRepo {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let go = match confirm {
+                    RepoConfirm::Abort(InProgress::Bisect) => Some(tr().bisect_end()),
                     RepoConfirm::Abort(_) => Some(tr().op_abort()),
+                    RepoConfirm::BisectStart(_) => Some(tr().bisect_run()),
                     RepoConfirm::Rebase(_) => Some("Rebase"),
                     RepoConfirm::DropStash { .. } | RepoConfirm::RemoveRemote(_) => Some(tr().delete()),
                     RepoConfirm::Undo(_) => Some(tr().undo_run()),
@@ -2097,10 +2173,23 @@ impl OpenRepo {
         if !go {
             return;
         }
+        if matches!(confirm, RepoConfirm::Abort(InProgress::Bisect)) {
+            *self
+                .bisect
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
         match confirm {
-            RepoConfirm::Abort(op) => self.working.submit_msg(tr().op_abort(), true, ctx, move |b, r| {
-                b.sequence(r, op, Sequence::Abort).map(integration_text)
-            }),
+            RepoConfirm::Abort(op) => {
+                let label = if op == InProgress::Bisect {
+                    tr().bisect_end()
+                } else {
+                    tr().op_abort()
+                };
+                self.working.submit_msg(label, true, ctx, move |b, r| {
+                    b.sequence(r, op, Sequence::Abort).map(integration_text)
+                });
+            }
             RepoConfirm::Rebase(target) => {
                 let label = tr().rebase_onto(&target);
                 self.working.submit_msg(label, true, ctx, move |b, r| {
@@ -2130,7 +2219,132 @@ impl OpenRepo {
                         Ok(tr().undo_done(&plan.description))
                     });
             }
+            RepoConfirm::BisectStart(id) => {
+                let slot = Arc::clone(&self.bisect);
+                let good = id.to_string();
+                self.working.submit_msg("Bisect", true, ctx, move |b, r| {
+                    let step = b.bisect_start(r, "HEAD", &good)?;
+                    Ok(bisect_text(&slot, step))
+                });
+            }
             RepoConfirm::Notice(_) => {}
+        }
+    }
+
+    /// Chiede dove salvare la patch del commit (dialogo nativo) e la scrive in background.
+    fn save_patch(&mut self, id: harmonia_core::Oid, summary: &str, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(patch_file_name(&id, summary))
+            .add_filter(tr().patch_filter(), &["patch", "diff"])
+            .save_file()
+        else {
+            return;
+        };
+        self.working.submit_msg("Patch", false, ctx, move |b, r| {
+            let text = b.format_patch(r, &id)?;
+            std::fs::write(&path, text).map_err(|e| harmonia_git::GitError::Command(e.to_string()))?;
+            Ok(tr().patch_saved(&path.display().to_string()))
+        });
+    }
+
+    /// Sceglie un file di patch (dialogo nativo) e lo applica.
+    fn apply_patch(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(tr().patch_filter(), &["patch", "diff", "eml", "mbox"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.working.submit_msg(
+            tr().menu_apply_patch().trim_end_matches('…'),
+            true,
+            ctx,
+            move |b, r| b.apply_patch_file(r, &path).map(integration_text),
+        );
+    }
+
+    /// Giudica il commit in prova (o `commit`) e passa al successivo.
+    fn bisect_mark(&mut self, mark: BisectMark, commit: Option<harmonia_core::Oid>, ctx: &egui::Context) {
+        let slot = Arc::clone(&self.bisect);
+        let label = match mark {
+            BisectMark::Good => tr().bisect_good(),
+            BisectMark::Bad => tr().bisect_bad(),
+            BisectMark::Skip => tr().op_skip(),
+        };
+        self.working.submit_msg(label, true, ctx, move |b, r| {
+            let commit = commit.map(|c| c.to_string());
+            let step = b.bisect_mark(r, mark, commit.as_deref())?;
+            Ok(bisect_text(&slot, step))
+        });
+    }
+
+    /// Barra del bisect in corso: commit da provare (o trovato) e giudizio.
+    fn bisect_banner(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let busy = self.working.is_busy();
+        let head = self.info.as_ref().map(|i| &i.status.head);
+        // Un passo che non corrisponde più a HEAD (bisect proseguito da terminale) non si mostra.
+        let step = (*self
+            .bisect
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+        .filter(|s| match s {
+            BisectStep::Testing { commit, .. } => head == Some(&Head::Detached(*commit)),
+            BisectStep::Found(_) => true,
+        });
+        let ctx = ui.ctx().clone();
+        let mut mark = None;
+        egui::Frame::new()
+            .fill(theme.ui.code_bg)
+            .stroke(Stroke::new(1.0, theme.ui.accent))
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let text = match step {
+                        Some(BisectStep::Testing {
+                            commit,
+                            remaining,
+                            steps,
+                        }) => tr().bisect_testing(&commit.short(8), remaining, steps),
+                        Some(BisectStep::Found(id)) => tr().bisect_found(&id.short(8)),
+                        None => tr().bisect_in_progress().to_owned(),
+                    };
+                    ui.label(crate::icons::text(
+                        ui.style(),
+                        crate::icons::Icon::Search,
+                        RichText::new(text).strong(),
+                    ));
+                    ui.separator();
+                    if let Some(BisectStep::Found(id)) = step {
+                        if ui.button(tr().bisect_show()).clicked() {
+                            self.history.reveal(id);
+                            self.mode = Mode::History;
+                        }
+                    } else {
+                        for (m, text, help) in [
+                            (BisectMark::Good, tr().bisect_good(), tr().bisect_good_help()),
+                            (BisectMark::Bad, tr().bisect_bad(), tr().bisect_bad_help()),
+                            (BisectMark::Skip, tr().op_skip(), tr().bisect_skip_help()),
+                        ] {
+                            if ui
+                                .add_enabled(!busy, egui::Button::new(text))
+                                .on_hover_text(help)
+                                .clicked()
+                            {
+                                mark = Some(m);
+                            }
+                        }
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(tr().bisect_end_menu()))
+                        .clicked()
+                    {
+                        self.confirm = Some(RepoConfirm::Abort(InProgress::Bisect));
+                    }
+                });
+            });
+        if let Some(m) = mark {
+            self.bisect_mark(m, None, &ctx);
         }
     }
 
@@ -2575,6 +2789,12 @@ impl RepoView {
     }
 
     /// Editor del `.gitignore` (menu Repository).
+    pub fn apply_patch(&mut self, ctx: &egui::Context) {
+        if let State::Open(open) = &mut self.state {
+            open.apply_patch(ctx);
+        }
+    }
+
     pub fn open_gitignore(&mut self) {
         if let State::Open(open) = &mut self.state {
             open.working.ignore_request = Some(Vec::new());

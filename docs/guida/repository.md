@@ -47,6 +47,9 @@ Tasto destro su un commit:
 - **Confronta con HEAD** e, se un altro commit è selezionato, **Confronta con il commit selezionato** (vedi
   [Confronto](#confronto)).
 - **Copia SHA**
+- **Salva come patch…** e **Copia come patch**: il commit come testo in formato `git format-patch`, da applicare
+  in un altro repository (vedi [Patch](#patch)).
+- **Bisect: trova dove è nato un problema…** (vedi [Bisect](#bisect)).
 
 ## Confronto
 
@@ -162,6 +165,32 @@ Se un'operazione si ferma per dei conflitti, in cima alla vista compare una barr
 
 Il rebase riscrive i commit: se il branch era già pubblicato servirà un push forzato, e chi lo usa dovrà
 riallinearsi.
+
+## Bisect
+
+Il bisect trova il commit che ha introdotto un problema, provando pochi commit invece di tutti.
+
+1. Tasto destro su un commit vecchio in cui il problema **non** c'era: **Bisect: trova dove è nato un problema…**.
+   HEAD è il commit con il problema. Prima servono una working copy senza modifiche (fai un commit o uno stash).
+2. Git porta la working copy su un commit a metà strada (HEAD staccato). In cima alla vista una barra dice quale
+   commit provare e quanti passi mancano, circa.
+3. Prova il programma e scegli **Buono** (il problema non c'è) o **Cattivo** (c'è). **Salta** serve per un commit
+   che non si può provare, per esempio perché non compila.
+4. Quando git ha finito la barra mostra il primo commit con il problema. **Mostra nella history** lo seleziona.
+5. **Termina bisect…** riporta la working copy dove era prima di iniziare.
+
+Durante il bisect, col tasto destro su un commit della history puoi anche segnarlo direttamente come buono o
+cattivo.
+
+## Patch
+
+- **Salvare un commit come patch**: tasto destro sul commit, **Salva come patch…** (o **Copia come patch** per
+  incollarla, per esempio in una mail o in una chat).
+- **Applicare una patch**: menu **Repository → Applica patch…** (anche dalla command palette) e scegli il file.
+  Una patch salvata da Harmonia o con `git format-patch` diventa un commit con l'autore e il messaggio
+  originali. Un diff semplice (`.diff`, `git diff`) modifica solo i file, senza commit. Se la patch va in
+  conflitto compare la barra dell'operazione in corso, come per un cherry-pick: risolvi, poi **Continua**,
+  **Salta** o **Annulla operazione…**.
 
 ## Stash
 

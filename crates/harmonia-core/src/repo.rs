@@ -391,6 +391,27 @@ pub enum Sequence {
     Skip,
 }
 
+/// Giudizio sul commit in prova durante un bisect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BisectMark {
+    /// Il problema non c'è.
+    Good,
+    /// Il problema c'è.
+    Bad,
+    /// Non si può provare (non compila…): git ne sceglie un altro vicino.
+    Skip,
+}
+
+/// A che punto è un bisect dopo un passo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BisectStep {
+    /// Git ha portato la working copy su `commit`, da provare. `remaining`: commit ancora possibili dopo questo;
+    /// `steps`: passi stimati.
+    Testing { commit: Oid, remaining: u32, steps: u32 },
+    /// Trovato il primo commit con il problema.
+    Found(Oid),
+}
+
 /// Come `git reset` sposta il branch corrente.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResetMode {

@@ -47,6 +47,7 @@ pub enum Command {
     FetchRemote(String),
     Compare,
     EditGitignore,
+    ApplyPatch,
     OpenRepoFolder,
     OpenLogs,
     About,

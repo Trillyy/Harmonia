@@ -17,9 +17,9 @@ use harmonia_core::diff::{CommitDetail, Comparison, DiffOptions, FileChange, Fil
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
-    BlameLine, Cancel, CommitOptions, CommitSummary, Divergence, FetchSummary, FileCommit, GitPath, Head,
-    InProgress, Integration, PatchTarget, Progress, PullOptions, PushOptions, RebaseCommit, RebaseStep,
-    ReflogEntry, Refs, RepoHandle, RepoStatus, ResetMode, Sequence,
+    BisectMark, BisectStep, BlameLine, Cancel, CommitOptions, CommitSummary, Divergence, FetchSummary,
+    FileCommit, GitPath, Head, InProgress, Integration, PatchTarget, Progress, PullOptions, PushOptions,
+    RebaseCommit, RebaseStep, ReflogEntry, Refs, RepoHandle, RepoStatus, ResetMode, Sequence,
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
@@ -261,6 +261,24 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         base: &Oid,
         steps: &[RebaseStep],
     ) -> Result<Integration, GitError>;
+    /// Avvia un bisect: `bad` ha il problema, `good` no (di solito un antenato). Git porta la working copy (HEAD
+    /// staccato) sul commit a metà strada. Per terminarlo: [`Self::sequence`] con [`InProgress::Bisect`] e
+    /// [`Sequence::Abort`], che riporta HEAD dov'era.
+    fn bisect_start(&self, repo: &RepoHandle, bad: &str, good: &str) -> Result<BisectStep, GitError>;
+    /// Giudica il commit in prova (o `commit`, se dato) e passa al successivo.
+    fn bisect_mark(
+        &self,
+        repo: &RepoHandle,
+        mark: BisectMark,
+        commit: Option<&str>,
+    ) -> Result<BisectStep, GitError>;
+    /// Il commit come patch in formato email (`git format-patch`), da applicare altrove con
+    /// [`Self::apply_patch_file`] o `git am`.
+    fn format_patch(&self, repo: &RepoHandle, commit: &Oid) -> Result<String, GitError>;
+    /// Applica un file di patch. In formato email (da `git format-patch`) diventa un commit con autore e messaggio
+    /// originali (`git am --3way`, si ferma sui conflitti come [`Self::cherry_pick`]); un diff semplice modifica
+    /// solo i file (`git apply`).
+    fn apply_patch_file(&self, repo: &RepoHandle, path: &std::path::Path) -> Result<Integration, GitError>;
     /// Continua, annulla o salta l'operazione in corso.
     fn sequence(&self, repo: &RepoHandle, op: InProgress, action: Sequence) -> Result<Integration, GitError>;
     /// Risolve i conflitti prendendo la versione nostra (`ours`) o loro, e segna i file come risolti.

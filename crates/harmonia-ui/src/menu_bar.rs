@@ -300,6 +300,7 @@ impl HarmoniaApp {
                 ui.separator();
                 item(ui, c, tr().menu_compare(), "", in_repo, C::Compare);
                 item(ui, c, tr().menu_edit_gitignore(), "", in_repo, C::EditGitignore);
+                item(ui, c, tr().menu_apply_patch(), "", ok, C::ApplyPatch);
                 ui.separator();
                 item(
                     ui,

@@ -35,6 +35,7 @@ strings! {
     gitignore_syntax => "Una regola per riga: *.log (per estensione), build/ (cartelle), /config.local (solo alla radice), !tieni.log (eccezione), # commento. I file già tracciati non vengono ignorati.", "One rule per line: *.log (by extension), build/ (folders), /config.local (root only), !keep.log (exception), # comment. Files already tracked are not ignored.";
     gitignore_save => "Salva", "Save";
     menu_edit_gitignore => "Modifica .gitignore…", "Edit .gitignore…";
+    menu_apply_patch => "Applica patch…", "Apply patch…";
     wc_ignore_menu => "Ignora", "Ignore";
 }
 

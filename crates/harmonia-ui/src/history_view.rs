@@ -33,6 +33,8 @@ pub struct HistoryView {
     /// Commit da riselezionare dopo un ricaricamento, senza scorrere.
     reselect: Option<harmonia_core::Oid>,
     filter: HistoryFilter,
+    /// C'è un bisect in corso: il menu propone di giudicare i commit invece di avviarne uno.
+    bisecting: bool,
     /// Benchmark di scroll (`HARMONIA_BENCH_SCROLL=1`): offset forzato a ogni frame.
     pub bench_offset: Option<f32>,
 }
@@ -57,6 +59,13 @@ pub enum HistoryAction {
     /// Nome del tag da eliminare.
     DeleteTag(String),
     CopySha(harmonia_core::Oid),
+    /// Salva il commit come file di patch (`summary` per il nome proposto).
+    SavePatch(harmonia_core::Oid, String),
+    CopyPatch(harmonia_core::Oid),
+    /// Avvia un bisect: questo commit è buono, HEAD cattivo.
+    BisectStart(harmonia_core::Oid),
+    /// Giudica un commit durante un bisect.
+    BisectMark(harmonia_core::repo::BisectMark, harmonia_core::Oid),
     /// Confronto tra due revisioni (branch, tag o SHA): da `base` a `target`.
     Compare {
         base: String,
@@ -81,6 +90,10 @@ impl HistoryView {
         self.menu_row = None;
         self.loader = spawn_loader(&self.backend, &self.repo, self.filter.branch(), ctx);
         self.filter.history_reloaded(&self.backend, &self.repo, ctx);
+    }
+
+    pub fn set_bisecting(&mut self, on: bool) {
+        self.bisecting = on;
     }
 
     pub fn take_action(&mut self) -> Option<HistoryAction> {
@@ -122,6 +135,7 @@ impl HistoryView {
             reveal: None,
             reselect: None,
             filter: HistoryFilter::default(),
+            bisecting: false,
         }
     }
 
@@ -290,6 +304,7 @@ impl HistoryView {
                     (row.id, branch, row.summary.to_string(), tags)
                 });
                 let selected_id = self.selected.and_then(|i| h.rows.get(i)).map(|r| r.id);
+                let bisecting = self.bisecting;
                 let mut chosen = None;
                 response.context_menu(|ui| {
                     let Some((id, branch, summary, tags)) = &menu_target else {
@@ -349,6 +364,29 @@ impl HistoryView {
                         HistoryAction::Reset(*id),
                     );
                     ui.separator();
+                    if bisecting {
+                        use harmonia_core::repo::BisectMark;
+                        item(
+                            ui,
+                            tr().bisect_mark_good_menu(),
+                            Some(tr().bisect_good_help()),
+                            HistoryAction::BisectMark(BisectMark::Good, *id),
+                        );
+                        item(
+                            ui,
+                            tr().bisect_mark_bad_menu(),
+                            Some(tr().bisect_bad_help()),
+                            HistoryAction::BisectMark(BisectMark::Bad, *id),
+                        );
+                    } else {
+                        item(
+                            ui,
+                            tr().bisect_start_menu(),
+                            Some(tr().help_bisect()),
+                            HistoryAction::BisectStart(*id),
+                        );
+                    }
+                    ui.separator();
                     item(
                         ui,
                         tr().compare_with_head(),
@@ -384,6 +422,18 @@ impl HistoryView {
                         HistoryAction::NewTag(id.to_string()),
                     );
                     item(ui, tr().hist_copy_sha(), None, HistoryAction::CopySha(*id));
+                    item(
+                        ui,
+                        tr().hist_save_patch(),
+                        Some(tr().help_patch()),
+                        HistoryAction::SavePatch(*id, summary.clone()),
+                    );
+                    item(
+                        ui,
+                        tr().hist_copy_patch(),
+                        Some(tr().help_patch()),
+                        HistoryAction::CopyPatch(*id),
+                    );
                     if !tags.is_empty() {
                         ui.separator();
                         for tag in tags {

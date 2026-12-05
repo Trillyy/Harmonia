@@ -1106,6 +1106,7 @@ impl HarmoniaApp {
         if in_repo {
             items.push(Item::new(C::Compare, tr().menu_compare(), ""));
             items.push(Item::new(C::EditGitignore, tr().menu_edit_gitignore(), ""));
+            items.push(Item::new(C::ApplyPatch, tr().menu_apply_patch(), ""));
         }
         items.push(Item::new(C::CloneDialog, tr().menu_clone_repo(), ""));
         items.push(Item::new(
@@ -1224,6 +1225,11 @@ impl HarmoniaApp {
             C::Compare => {
                 if let Some(repo) = &mut self.repo {
                     repo.open_compare();
+                }
+            }
+            C::ApplyPatch => {
+                if let Some(repo) = &mut self.repo {
+                    repo.apply_patch(ctx);
                 }
             }
             C::EditGitignore => {

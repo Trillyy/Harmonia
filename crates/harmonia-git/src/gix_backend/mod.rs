@@ -13,8 +13,8 @@ use harmonia_core::Oid;
 use std::collections::HashMap;
 
 use harmonia_core::repo::{
-    BlameLine, Cancel, CommitSummary, Divergence, FetchSummary, FileCommit, GitPath, Head, InProgress,
-    Integration, Progress, Refs, RepoHandle, RepoStatus, Sequence, Upstream,
+    BisectMark, BisectStep, BlameLine, Cancel, CommitSummary, Divergence, FetchSummary, FileCommit, GitPath,
+    Head, InProgress, Integration, Progress, Refs, RepoHandle, RepoStatus, Sequence, Upstream,
 };
 
 use crate::{GitBackend, GitError, LogEvent, LogOutcome, LogQuery, cli};
@@ -452,6 +452,14 @@ impl GitBackend for GixBackend {
         crate::advanced::cherry_pick(handle, commit, || self.status(handle))
     }
 
+    fn format_patch(&self, handle: &RepoHandle, commit: &Oid) -> Result<String, GitError> {
+        crate::advanced::format_patch(handle, commit)
+    }
+
+    fn apply_patch_file(&self, handle: &RepoHandle, path: &std::path::Path) -> Result<Integration, GitError> {
+        crate::advanced::apply_patch_file(handle, path, || self.status(handle))
+    }
+
     fn revert(&self, handle: &RepoHandle, commit: &Oid) -> Result<Integration, GitError> {
         crate::advanced::revert(handle, commit, || self.status(handle))
     }
@@ -712,6 +720,19 @@ impl GitBackend for GixBackend {
         mode: harmonia_core::repo::ResetMode,
     ) -> Result<(), GitError> {
         crate::advanced::reset(handle, target, mode)
+    }
+
+    fn bisect_start(&self, handle: &RepoHandle, bad: &str, good: &str) -> Result<BisectStep, GitError> {
+        crate::advanced::bisect_start(handle, bad, good)
+    }
+
+    fn bisect_mark(
+        &self,
+        handle: &RepoHandle,
+        mark: BisectMark,
+        commit: Option<&str>,
+    ) -> Result<BisectStep, GitError> {
+        crate::advanced::bisect_mark(handle, mark, commit)
     }
 
     fn rebase_commits(

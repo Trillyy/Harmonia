@@ -65,6 +65,32 @@ strings! {
     op_skip_hint => "Salta il commit corrente e prosegue con i successivi", "Skip the current commit and go on with the next ones";
     op_abort_menu => "Annulla operazione…", "Abort operation…";
     op_abort => "Annulla operazione", "Abort operation";
+
+    // Patch
+    hist_save_patch => "Salva come patch…", "Save as patch…";
+    hist_copy_patch => "Copia come patch", "Copy as patch";
+    help_patch => "Patch: il commit come file di testo (formato di git format-patch) da applicare in un altro repository, con autore e messaggio originali.", "Patch: the commit as a text file (git format-patch format) to apply in another repository, with the original author and message.";
+    patch_copied => "patch copiata negli appunti", "patch copied to the clipboard";
+    patch_filter => "Patch", "Patches";
+
+    // Bisect
+    bisect_start_menu => "Bisect: trova dove è nato un problema…", "Bisect: find where a problem started…";
+    help_bisect => "Bisect: questo commit è buono (senza il problema), HEAD è cattivo. Git ti porta su commit intermedi da provare e in pochi passi trova il primo commit con il problema.", "Bisect: this commit is good (without the problem), HEAD is bad. Git takes you to commits in between to test and finds the first commit with the problem in a few steps.";
+    bisect_mark_good_menu => "Bisect: segna questo commit come buono", "Bisect: mark this commit as good";
+    bisect_mark_bad_menu => "Bisect: segna questo commit come cattivo", "Bisect: mark this commit as bad";
+    bisect_confirm_note => "Git porterà la working copy su commit intermedi (HEAD staccato). Per ognuno prova se il problema c'è e scegli Buono o Cattivo; con Termina bisect torni dove eri.", "Git will move the working copy to commits in between (detached HEAD). For each one, check whether the problem is there and choose Good or Bad; End bisect takes you back where you were.";
+    bisect_run => "Avvia bisect", "Start bisect";
+    bisect_dirty => "Ci sono modifiche non salvate: fai un commit o uno stash prima del bisect.", "There are unsaved changes: commit or stash them before the bisect.";
+    bisect_good => "Buono", "Good";
+    bisect_bad => "Cattivo", "Bad";
+    bisect_good_help => "Il problema non c'è in questo commit", "The problem is not in this commit";
+    bisect_bad_help => "Il problema c'è in questo commit", "The problem is in this commit";
+    bisect_skip_help => "Questo commit non si può provare (es. non compila): git ne sceglie un altro vicino", "This commit can't be tested (e.g. it doesn't build): git picks another one nearby";
+    bisect_end_menu => "Termina bisect…", "End bisect…";
+    bisect_end_confirm => "Terminare il bisect? La working copy torna dove era prima di iniziarlo.", "End the bisect? The working copy goes back where it was before it started.";
+    bisect_end => "Termina bisect", "End bisect";
+    bisect_show => "Mostra nella history", "Show in history";
+    bisect_in_progress => "Bisect in corso: prova il commit attuale e scegli Buono o Cattivo", "Bisect in progress: test the current commit and choose Good or Bad";
     confirm => "Conferma", "Confirm";
     back => "Indietro", "Back";
     rebase_warning => "Il rebase riscrive i commit: se il branch è già pubblicato, servirà un push forzato e chi lo usa dovrà riallinearsi.", "Rebase rewrites commits: if the branch is already pushed, a force push will be needed and anyone using it will have to realign.";
@@ -187,6 +213,36 @@ impl Tr {
             self,
             self.count(n, "conflitto da risolvere", "conflitti da risolvere"),
             self.count(n, "conflict to resolve", "conflicts to resolve")
+        )
+    }
+
+    pub fn patch_saved(self, path: &str) -> String {
+        choose!(self, format!("salvata in {path}"), format!("saved to {path}"))
+    }
+
+    pub fn bisect_confirm(self, good: &str) -> String {
+        choose!(
+            self,
+            format!("Avviare il bisect tra {good} (buono) e HEAD (cattivo)?"),
+            format!("Start the bisect between {good} (good) and HEAD (bad)?")
+        )
+    }
+
+    pub fn bisect_testing(self, commit: &str, remaining: u32, steps: u32) -> String {
+        choose!(
+            self,
+            format!(
+                "Bisect: prova il commit {commit} · ancora circa {steps} passi ({remaining} commit possibili)"
+            ),
+            format!("Bisect: test commit {commit} · about {steps} steps left ({remaining} possible commits)")
+        )
+    }
+
+    pub fn bisect_found(self, commit: &str) -> String {
+        choose!(
+            self,
+            format!("Bisect: {commit} è il primo commit con il problema"),
+            format!("Bisect: {commit} is the first commit with the problem")
         )
     }
 
