@@ -124,16 +124,27 @@ pub(crate) fn bisect_mark(
     bisect_step(repo, &String::from_utf8_lossy(&out))
 }
 
-/// Interpreta l'output di `git bisect start|good|bad|skip`:
-/// `<sha> is the first bad commit`, oppure
-/// `Bisecting: 3 revisions left to test after this (roughly 2 steps)` seguito da `[<sha>] oggetto`.
+/// Interpreta l'esito di `git bisect start|good|bad|skip`. Il commit trovato si legge da `git bisect log`, dove git
+/// scrive sempre `# first bad commit: [<sha>] oggetto` (serve a `bisect replay`, quindi il formato non cambia);
+/// l'output del comando (`<sha> is the first bad commit`) varia tra le versioni di git e resta solo come ripiego.
+/// Altrimenti `Bisecting: 3 revisions left to test after this (roughly 2 steps)` dà quanti commit restano.
 fn bisect_step(repo: &RepoHandle, out: &str) -> Result<BisectStep, GitError> {
-    if let Some(id) = out
+    let log = run_local_env(dir(repo)?, &["bisect", "log"], ENGLISH)
+        .map(|l| String::from_utf8_lossy(&l).into_owned())
+        .unwrap_or_default();
+    let from_log = log
         .lines()
-        .find(|l| l.contains("is the first bad commit"))
-        .and_then(|l| l.split_whitespace().next())
-        .and_then(parse_oid)
-    {
+        .filter_map(|l| l.strip_prefix("# first bad commit: ["))
+        .next_back()
+        .and_then(|l| l.split(']').next())
+        .and_then(parse_oid);
+    let from_output = || {
+        out.lines()
+            .find(|l| l.contains("is the first bad commit"))
+            .and_then(|l| l.split_whitespace().next())
+            .and_then(parse_oid)
+    };
+    if let Some(id) = from_log.or_else(from_output) {
         return Ok(BisectStep::Found(id));
     }
     let numbers = |line: &str| -> Vec<u32> {
