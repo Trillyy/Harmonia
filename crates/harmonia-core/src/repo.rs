@@ -391,6 +391,39 @@ pub enum Sequence {
     Skip,
 }
 
+/// Submodule dichiarato in `.gitmodules`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Submodule {
+    pub name: String,
+    /// Percorso nel repo padre.
+    pub path: GitPath,
+    pub url: Option<String>,
+    /// Commit registrato dal repo padre (nell'index).
+    pub recorded: Option<Oid>,
+    /// Commit in checkout nel submodule; `None` se non è inizializzato.
+    pub checked_out: Option<Oid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmoduleState {
+    /// Mai scaricato (`git submodule update --init` non ancora eseguito).
+    NotInitialized,
+    /// In checkout il commit registrato dal padre.
+    UpToDate,
+    /// In checkout un commit diverso da quello registrato.
+    Changed,
+}
+
+impl Submodule {
+    pub fn state(&self) -> SubmoduleState {
+        match self.checked_out {
+            None => SubmoduleState::NotInitialized,
+            Some(id) if Some(id) == self.recorded => SubmoduleState::UpToDate,
+            Some(_) => SubmoduleState::Changed,
+        }
+    }
+}
+
 /// Giudizio sul commit in prova durante un bisect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BisectMark {

@@ -138,6 +138,15 @@ impl GixBackend {
     }
 }
 
+/// Commit in checkout nel submodule: `None` se non è inizializzato (repo assente o working tree vuota).
+fn submodule_head(sm: &gix::Submodule<'_>) -> Option<Oid> {
+    if !sm.state().ok()?.worktree_checkout {
+        return None;
+    }
+    let repo = sm.open().ok()??;
+    repo.head_id().ok().map(|id| oid(&id))
+}
+
 pub(crate) fn oid(id: &gix::oid) -> Oid {
     // Gli id di gix sono sempre a 20 o 32 byte.
     Oid::from_bytes(id.as_bytes()).unwrap_or_else(|| unreachable!("hash di lunghezza inattesa"))
@@ -450,6 +459,31 @@ impl GitBackend for GixBackend {
 
     fn cherry_pick(&self, handle: &RepoHandle, commit: &Oid) -> Result<Integration, GitError> {
         crate::advanced::cherry_pick(handle, commit, || self.status(handle))
+    }
+
+    fn submodules(&self, handle: &RepoHandle) -> Result<Vec<harmonia_core::repo::Submodule>, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Command(e.to_string());
+        let Some(list) = repo.submodules().map_err(|e| err(&e))? else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for sm in list {
+            let Ok(path) = sm.path() else { continue };
+            out.push(harmonia_core::repo::Submodule {
+                name: sm.name().to_string(),
+                path: GitPath::new(path.to_vec()),
+                url: sm.url().ok().map(|u| u.to_bstring().to_string()),
+                recorded: sm.index_id().ok().flatten().map(|id| oid(&id)),
+                checked_out: submodule_head(&sm),
+            });
+        }
+        out.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+        Ok(out)
+    }
+
+    fn submodule_update(&self, handle: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError> {
+        crate::advanced::submodule_update(handle, paths)
     }
 
     fn format_patch(&self, handle: &RepoHandle, commit: &Oid) -> Result<String, GitError> {

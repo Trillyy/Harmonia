@@ -66,6 +66,17 @@ strings! {
     op_abort_menu => "Annulla operazione…", "Abort operation…";
     op_abort => "Annulla operazione", "Abort operation";
 
+    // Submodule
+    help_submodule => "Submodule: un altro repository contenuto in una cartella di questo, fermo sul commit registrato qui.", "Submodule: another repository inside a folder of this one, pinned to the commit recorded here.";
+    sub_not_initialized => "non inizializzato", "not initialized";
+    sub_changed => "commit diverso", "different commit";
+    sub_open => "Apri come repository", "Open as repository";
+    sub_update => "Inizializza e aggiorna", "Initialize and update";
+    sub_update_all => "Inizializza e aggiorna tutti i submodule", "Initialize and update all submodules";
+    help_sub_update => "Scarica il submodule se serve e lo porta sul commit registrato da questo repository (anche i submodule annidati). Modifiche locali nel submodule possono impedirlo.", "Downloads the submodule if needed and moves it to the commit recorded by this repository (nested submodules too). Local changes in the submodule may prevent it.";
+    sub_copy_path => "Copia percorso", "Copy path";
+    sub_update_label => "Aggiornamento submodule", "Submodule update";
+
     // Patch
     hist_save_patch => "Salva come patch…", "Save as patch…";
     hist_copy_patch => "Copia come patch", "Copy as patch";
@@ -213,6 +224,18 @@ impl Tr {
             self,
             self.count(n, "conflitto da risolvere", "conflitti da risolvere"),
             self.count(n, "conflict to resolve", "conflicts to resolve")
+        )
+    }
+
+    pub fn sub_tooltip(self, url: &str, recorded: &str, checked_out: &str) -> String {
+        choose!(
+            self,
+            format!(
+                "URL: {url}\nRegistrato qui: {recorded}\nIn checkout: {checked_out}\n\nClic: apri come repository"
+            ),
+            format!(
+                "URL: {url}\nRecorded here: {recorded}\nChecked out: {checked_out}\n\nClick: open as repository"
+            )
         )
     }
 

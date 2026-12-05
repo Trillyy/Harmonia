@@ -246,6 +246,13 @@ pub(crate) fn cherry_pick(
     integrate(repo, &["cherry-pick", sha.as_str()], status)
 }
 
+pub(crate) fn submodule_update(repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError> {
+    let specs: Vec<String> = paths.iter().map(literal).collect();
+    let mut args = vec!["submodule", "update", "--init", "--recursive", "--"];
+    args.extend(specs.iter().map(String::as_str));
+    run_local(dir(repo)?, &args, None).map(|_| ())
+}
+
 pub(crate) fn format_patch(repo: &RepoHandle, commit: &Oid) -> Result<String, GitError> {
     let sha = commit.to_string();
     let out = run_local(

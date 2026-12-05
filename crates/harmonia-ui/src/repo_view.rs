@@ -11,7 +11,7 @@ use egui::Stroke;
 use egui::{CollapsingHeader, RichText};
 use harmonia_core::repo::{
     BisectMark, BisectStep, Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus,
-    ResetMode, Sequence,
+    ResetMode, Sequence, Submodule, SubmoduleState,
 };
 use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
@@ -33,6 +33,7 @@ use crate::working_copy_view::WorkingCopyView;
 struct RepoInfo {
     status: RepoStatus,
     refs: Refs,
+    submodules: Vec<Submodule>,
     elapsed: Duration,
 }
 
@@ -78,6 +79,13 @@ enum BranchDialog {
         /// Elimina anche sul remote preferito.
         remote: bool,
     },
+}
+
+/// Azioni sui submodule raccolte durante il disegno della barra laterale.
+enum SubAction {
+    Open(PathBuf),
+    /// Inizializza e aggiorna; vuoto: tutti.
+    Update(Vec<GitPath>),
 }
 
 /// Azioni sui tag raccolte durante il disegno della barra laterale.
@@ -186,17 +194,25 @@ pub struct RepoView {
     backend: Arc<dyn GitBackend>,
     runner: Arc<JobRunner>,
     state: State,
+    /// Repository da aprire chiesto dalla vista (un submodule), da ritirare con [`RepoView::take_open_request`].
+    open_request: Option<PathBuf>,
 }
 
 fn load_info(backend: &dyn GitBackend, repo: &RepoHandle) -> InfoResult {
     let started = Instant::now();
     let status = backend.status(repo).map_err(|e| e.to_string())?;
     let refs = backend.refs(repo).map_err(|e| e.to_string())?;
+    // Un `.gitmodules` rotto non deve impedire di vedere il resto.
+    let submodules = backend
+        .submodules(repo)
+        .inspect_err(|error| tracing::warn!(%error, "lettura dei submodule"))
+        .unwrap_or_default();
     let elapsed = started.elapsed();
     tracing::info!(repo = %repo.display_name(), ?elapsed, files = status.files.len(), "status e riferimenti");
     Ok(RepoInfo {
         status,
         refs,
+        submodules,
         elapsed,
     })
 }
@@ -225,6 +241,7 @@ impl RepoView {
             backend,
             runner,
             state: State::Opening(task),
+            open_request: None,
         }
     }
 
@@ -715,6 +732,7 @@ impl RepoView {
         let mut remote_dialog: Option<RemoteDialog> = None;
         let mut remote_action: Option<RemoteAction> = None;
         let mut tag_action: Option<TagAction> = None;
+        let mut sub_action: Option<SubAction> = None;
         // Lato "da" dei confronti chiesti dai menu: il branch corrente.
         let head_name = current_branch(Some(info));
         let compare_item = |ui: &mut egui::Ui, target: String, action: &mut Option<HistoryAction>| {
@@ -1220,7 +1238,21 @@ impl RepoView {
                     });
                 }
             });
+
+            if !info.submodules.is_empty() {
+                submodule_section(ui, theme, info, &open.handle, busy, &mut sub_action);
+            }
         });
+        match sub_action {
+            Some(SubAction::Open(path)) => self.open_request = Some(path),
+            Some(SubAction::Update(paths)) => {
+                open.working
+                    .submit(tr().sub_update_label(), false, &ui.ctx().clone(), move |b, r| {
+                        b.submodule_update(r, &paths)
+                    });
+            }
+            None => {}
+        }
         if remote_dialog.is_some() {
             open.remote_dialog = remote_dialog;
         }
@@ -1739,6 +1771,114 @@ fn ref_tree<T>(
             .show(ui, |ui| ref_tree(ui, group, name, inner, salt, color, open, leaf));
         i = end;
     }
+}
+
+/// Sezione SUBMODULES della barra laterale: stato di ciascuno, clic per aprirlo, menu per aggiornarlo.
+fn submodule_section(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    info: &RepoInfo,
+    handle: &RepoHandle,
+    busy: bool,
+    action: &mut Option<SubAction>,
+) {
+    let muted = theme.ui.text_muted;
+    ui.horizontal(|ui| {
+        ui.label(section_title(
+            ui.style(),
+            crate::icons::Icon::Workspace,
+            "SUBMODULES",
+            info.submodules.len(),
+            theme,
+        ))
+        .on_hover_text(tr().help_submodule());
+        let behind = info
+            .submodules
+            .iter()
+            .any(|s| s.state() != SubmoduleState::UpToDate);
+        if ui
+            .add_enabled(
+                !busy && behind,
+                egui::Button::new(crate::icons::Icon::Refresh.rich()).small(),
+            )
+            .on_hover_text(format!("{}\n\n{}", tr().sub_update_all(), tr().help_sub_update()))
+            .clicked()
+        {
+            *action = Some(SubAction::Update(Vec::new()));
+        }
+    });
+    let short = |id: Option<harmonia_core::Oid>| id.map_or_else(|| "—".to_owned(), |id| id.short(8));
+    ui.indent("submodules", |ui| {
+        for s in &info.submodules {
+            let state = s.state();
+            let (note, color) = match state {
+                SubmoduleState::UpToDate => (None, theme.ui.text),
+                SubmoduleState::Changed => (Some(tr().sub_changed()), theme.status.dirty),
+                SubmoduleState::NotInitialized => (Some(tr().sub_not_initialized()), muted),
+            };
+            let mut job = egui::text::LayoutJob::default();
+            RichText::new(s.path.display()).color(color).append_to(
+                &mut job,
+                ui.style(),
+                egui::FontSelection::Default,
+                egui::Align::Center,
+            );
+            if let Some(note) = note {
+                RichText::new(format!("  {note}")).small().color(color).append_to(
+                    &mut job,
+                    ui.style(),
+                    egui::FontSelection::Default,
+                    egui::Align::Center,
+                );
+            }
+            let dir = handle
+                .work_dir
+                .as_ref()
+                .map(|w| w.join(s.path.display().as_ref()));
+            let can_open = state != SubmoduleState::NotInitialized && dir.is_some();
+            let response = ui
+                .add(
+                    egui::Label::new(job)
+                        .selectable(false)
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text(tr().sub_tooltip(
+                    s.url.as_deref().unwrap_or("—"),
+                    &short(s.recorded),
+                    &short(s.checked_out),
+                ));
+            let response = if can_open {
+                response.on_hover_cursor(egui::CursorIcon::PointingHand)
+            } else {
+                response
+            };
+            if can_open && response.clicked() {
+                *action = dir.clone().map(SubAction::Open);
+            }
+            response.context_menu(|ui| {
+                if ui
+                    .add_enabled(can_open, egui::Button::new(tr().sub_open()))
+                    .clicked()
+                {
+                    *action = dir.clone().map(SubAction::Open);
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(!busy, egui::Button::new(tr().sub_update()))
+                    .on_hover_text(tr().help_sub_update())
+                    .clicked()
+                {
+                    *action = Some(SubAction::Update(vec![s.path.clone()]));
+                    ui.close();
+                }
+                if ui.button(tr().sub_copy_path()).clicked() {
+                    ui.ctx().copy_text(s.path.display().into_owned());
+                    ui.close();
+                }
+            });
+        }
+    });
 }
 
 fn section_title(
@@ -2789,6 +2929,11 @@ impl RepoView {
     }
 
     /// Editor del `.gitignore` (menu Repository).
+    /// Repository da aprire chiesto dalla vista (un submodule).
+    pub fn take_open_request(&mut self) -> Option<PathBuf> {
+        self.open_request.take()
+    }
+
     pub fn apply_patch(&mut self, ctx: &egui::Context) {
         if let State::Open(open) = &mut self.state {
             open.apply_patch(ctx);

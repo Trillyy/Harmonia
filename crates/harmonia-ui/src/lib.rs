@@ -1578,6 +1578,9 @@ impl eframe::App for HarmoniaApp {
                     ui.add_space(4.0);
                     repo.sidebar(ui, &theme);
                 }
+                if let Some(path) = self.repo.as_mut().and_then(|r| r.take_open_request()) {
+                    self.open_recent(&path, ui.ctx());
+                }
             });
         if let Some(panel) = &sidebar_panel {
             crate::layout::remember_width(ui.ctx(), "sidebar", panel);

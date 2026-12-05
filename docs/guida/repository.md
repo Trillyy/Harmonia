@@ -192,6 +192,22 @@ cattivo.
   conflitto compare la barra dell'operazione in corso, come per un cherry-pick: risolvi, poi **Continua**,
   **Salta** o **Annulla operazione…**.
 
+## Submodule
+
+Se il repository ha dei submodule, nella barra laterale compare la sezione **SUBMODULES** con uno per riga:
+
+- senza note: il submodule è sul commit registrato da questo repository;
+- **commit diverso**: nel submodule è in checkout un altro commit (per esempio dopo un pull fatto dentro il
+  submodule, o dopo un checkout nel repository principale);
+- **non inizializzato**: il submodule non è ancora stato scaricato, come succede subito dopo un clone.
+
+Il tooltip mostra l'URL, il commit registrato e quello in checkout. Un clic apre il submodule come repository.
+Tasto destro: **Apri come repository**, **Inizializza e aggiorna** (lo scarica se serve e lo porta sul commit
+registrato, insieme ai suoi submodule) e **Copia percorso**. Il pulsante accanto al titolo della sezione fa lo
+stesso per tutti i submodule.
+
+Harmonia non controlla se dentro un submodule ci sono file modificati: per vederlo aprilo come repository.
+
 ## Stash
 
 **Stash** nella toolbar (Ctrl+Shift+S) mette da parte le modifiche e riporta i file all'ultimo commit. Puoi

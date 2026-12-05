@@ -19,7 +19,7 @@ use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
     BisectMark, BisectStep, BlameLine, Cancel, CommitOptions, CommitSummary, Divergence, FetchSummary,
     FileCommit, GitPath, Head, InProgress, Integration, PatchTarget, Progress, PullOptions, PushOptions,
-    RebaseCommit, RebaseStep, ReflogEntry, Refs, RepoHandle, RepoStatus, ResetMode, Sequence,
+    RebaseCommit, RebaseStep, ReflogEntry, Refs, RepoHandle, RepoStatus, ResetMode, Sequence, Submodule,
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
@@ -272,6 +272,12 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         mark: BisectMark,
         commit: Option<&str>,
     ) -> Result<BisectStep, GitError>;
+    /// Submodule del repository (vuoto se non c'è `.gitmodules`). Legge solo configurazione, index e HEAD di
+    /// ogni submodule: non controlla le modifiche nei loro file.
+    fn submodules(&self, repo: &RepoHandle) -> Result<Vec<Submodule>, GitError>;
+    /// Scarica (se serve) e porta i submodule indicati (tutti se `paths` è vuoto) sul commit registrato dal repo
+    /// padre, anche quelli annidati: `git submodule update --init --recursive`.
+    fn submodule_update(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
     /// Il commit come patch in formato email (`git format-patch`), da applicare altrove con
     /// [`Self::apply_patch_file`] o `git am`.
     fn format_patch(&self, repo: &RepoHandle, commit: &Oid) -> Result<String, GitError>;
