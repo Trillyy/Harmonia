@@ -38,6 +38,10 @@ pub enum HistoryAction {
     Merge(String),
     /// Branch o SHA su cui riapplicare il branch corrente.
     Rebase(String),
+    /// Sposta il branch corrente su questo commit.
+    Reset(harmonia_core::Oid),
+    /// Rebase interattivo dei commit da questo (incluso) a HEAD.
+    InteractiveRebase(harmonia_core::Oid),
     /// Punto di partenza del nuovo branch (SHA).
     NewBranch(String),
     /// Commit su cui creare il tag (SHA).
@@ -267,6 +271,18 @@ impl HistoryView {
                         tr().hist_rebase_onto(),
                         Some(tr().help_rebase()),
                         HistoryAction::Rebase(target.clone()),
+                    );
+                    item(
+                        ui,
+                        tr().hist_interactive_rebase(),
+                        Some(tr().help_interactive_rebase()),
+                        HistoryAction::InteractiveRebase(*id),
+                    );
+                    item(
+                        ui,
+                        tr().hist_reset_here(),
+                        Some(tr().help_reset()),
+                        HistoryAction::Reset(*id),
                     );
                     ui.separator();
                     item(

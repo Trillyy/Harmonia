@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use harmonia_core::Oid;
 use harmonia_core::repo::{
-    BlameLine, Cancel, CommitSummary, FileCommit, GitPath, InProgress, Integration, RepoHandle, Sequence,
+    BlameLine, Cancel, CommitSummary, FileCommit, GitPath, InProgress, Integration, RebaseAction, RebaseStep,
+    RepoHandle, ResetMode, Sequence,
 };
 
 use crate::GitError;
-use crate::cli::{run, run_local};
+use crate::cli::{run, run_local, run_local_env};
 
 /// Limite di sicurezza per una ricerca nel corpo dei messaggi.
 const GREP_TIMEOUT: Duration = Duration::from_secs(600);
@@ -37,7 +38,16 @@ fn integrate(
     args: &[&str],
     status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
 ) -> Result<Integration, GitError> {
-    match run_local(dir(repo)?, args, None) {
+    integrate_env(repo, args, &[], status)
+}
+
+fn integrate_env(
+    repo: &RepoHandle,
+    args: &[&str],
+    env: &[(&str, &str)],
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    match run_local_env(dir(repo)?, args, env) {
         Ok(_) => {
             // Un rebase può terminare "con successo" fermandosi comunque (es. commit vuoto): lo dice lo stato.
             let st = status()?;
@@ -78,6 +88,95 @@ pub(crate) fn rebase(
     status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
 ) -> Result<Integration, GitError> {
     integrate(repo, &["rebase", onto], status)
+}
+
+pub(crate) fn reset(repo: &RepoHandle, target: &str, mode: ResetMode) -> Result<(), GitError> {
+    let flag = match mode {
+        ResetMode::Soft => "--soft",
+        ResetMode::Mixed => "--mixed",
+        ResetMode::Hard => "--hard",
+        ResetMode::Keep => "--keep",
+    };
+    run_local(dir(repo)?, &["reset", "-q", flag, target, "--"], None).map(|_| ())
+}
+
+/// Percorso per la `sh` di git (anche su Windows), tra apici singoli.
+fn sh_quote(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    format!("'{}'", path.replace('\'', r"'\''"))
+}
+
+/// Todo di `git rebase -i` per `steps`. I nuovi messaggi (reword, gruppi squash) finiscono in file di `work` e si
+/// applicano con un `exec git commit --amend` alla fine del gruppo: nessun editor e nessun testo da quotare.
+fn rebase_todo(steps: &[RebaseStep], work: &std::path::Path) -> Result<String, GitError> {
+    let io = |e: std::io::Error| GitError::Command(e.to_string());
+    let amend = |file: &std::path::Path| {
+        format!(
+            "exec git commit --amend --only --allow-empty -F {}\n",
+            sh_quote(file)
+        )
+    };
+    let mut todo = String::new();
+    let mut pending: Option<std::path::PathBuf> = None;
+    let mut started = false;
+    for (n, step) in steps.iter().enumerate() {
+        match &step.action {
+            RebaseAction::Pick | RebaseAction::Reword(_) => {
+                if let Some(file) = pending.take() {
+                    todo.push_str(&amend(&file));
+                }
+                todo.push_str(&format!("pick {}\n", step.id));
+                started = true;
+                if let RebaseAction::Reword(message) = &step.action {
+                    if message.trim().is_empty() {
+                        return Err(GitError::Command(
+                            harmonia_i18n::tr().err_rebase_empty_message().into(),
+                        ));
+                    }
+                    let file = work.join(format!("msg-{n}"));
+                    std::fs::write(&file, message).map_err(io)?;
+                    pending = Some(file);
+                }
+            }
+            RebaseAction::Squash | RebaseAction::Fixup => {
+                if !started {
+                    return Err(GitError::Command(
+                        harmonia_i18n::tr().err_rebase_squash_first().into(),
+                    ));
+                }
+                todo.push_str(&format!("fixup {}\n", step.id));
+            }
+            RebaseAction::Drop => todo.push_str(&format!("drop {}\n", step.id)),
+        }
+    }
+    if let Some(file) = pending {
+        todo.push_str(&amend(&file));
+    }
+    Ok(todo)
+}
+
+/// `base_has_parent`: `false` se `base` è il primo commit del repo (si usa `--root`).
+pub(crate) fn rebase_interactive(
+    repo: &RepoHandle,
+    base: &Oid,
+    base_has_parent: bool,
+    steps: &[RebaseStep],
+    status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
+) -> Result<Integration, GitError> {
+    let io = |e: std::io::Error| GitError::Command(e.to_string());
+    let work = repo.git_dir.join("harmonia-rebase");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(io)?;
+    let todo = work.join("todo");
+    std::fs::write(&todo, rebase_todo(steps, &work)?).map_err(io)?;
+    let editor = format!("cp {}", sh_quote(&todo));
+    let upstream = format!("{base}^");
+    let args: &[&str] = if base_has_parent {
+        &["rebase", "-i", upstream.as_str()]
+    } else {
+        &["rebase", "-i", "--root"]
+    };
+    integrate_env(repo, args, &[("GIT_SEQUENCE_EDITOR", editor.as_str())], status)
 }
 
 pub(crate) fn cherry_pick(

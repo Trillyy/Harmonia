@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use egui::Stroke;
 use egui::{CollapsingHeader, RichText};
 use harmonia_core::repo::{
-    Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus, Sequence,
+    Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus, ResetMode, Sequence,
 };
 use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
@@ -20,7 +20,10 @@ use crate::compare_view::CompareView;
 use crate::detail_view::DetailView;
 use crate::gitignore::GitignoreEditor;
 use crate::history_view::{HistoryAction, HistoryView};
+use crate::rebase_dialog::RebaseDialog;
+use crate::reflog_view::{ReflogAction, ReflogView};
 use crate::repo_watch::{self, RepoWatch};
+use crate::reset_dialog::ResetDialog;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
 use crate::working_copy_view::WorkingCopyView;
@@ -43,6 +46,7 @@ enum Mode {
     File,
     /// Confronto tra due revisioni.
     Compare,
+    Reflog,
 }
 
 /// Finestre per le operazioni sui branch.
@@ -131,6 +135,12 @@ struct OpenRepo {
     compare: Option<CompareView>,
     /// Confronto chiesto da un menu (base, target), aperto al prossimo `poll`.
     compare_request: Option<(String, String)>,
+    reflog: Option<ReflogView>,
+    reset_dialog: Option<ResetDialog>,
+    rebase_dialog: Option<RebaseDialog>,
+    /// Finestre chieste dal menu della history, aperte al prossimo `poll` (serve il backend).
+    reset_request: Option<harmonia_core::Oid>,
+    rebase_request: Option<harmonia_core::Oid>,
     gitignore: Option<GitignoreEditor>,
     info: Option<RepoInfo>,
     info_error: Option<String>,
@@ -241,6 +251,11 @@ impl RepoView {
                         file: None,
                         compare: None,
                         compare_request: None,
+                        reflog: None,
+                        reset_dialog: None,
+                        rebase_dialog: None,
+                        reset_request: None,
+                        rebase_request: None,
                         gitignore: None,
                         info: None,
                         info_error: None,
@@ -270,6 +285,18 @@ impl RepoView {
                 if requested & repo_watch::FULL != 0 {
                     tracing::debug!("riferimenti cambiati: ricarico la history");
                     open.history = HistoryView::open(Arc::clone(&self.backend), open.handle.clone(), ctx);
+                    if let Some(reflog) = &mut open.reflog {
+                        reflog.reload(ctx);
+                    }
+                }
+                if let Some(reflog) = &mut open.reflog {
+                    reflog.poll();
+                }
+                if let Some(id) = open.reset_request.take() {
+                    open.open_reset(id, &self.backend, ctx);
+                }
+                if let Some(id) = open.rebase_request.take() {
+                    open.open_rebase(id, &self.backend, ctx);
                 }
                 if requested != 0 {
                     open.refresh_again = true;
@@ -283,7 +310,11 @@ impl RepoView {
                 {
                     open.stash_shown = None;
                 }
-                if let Some(id) = open.stash_shown {
+                if open.mode == Mode::Reflog {
+                    if let Some(id) = open.reflog.as_ref().and_then(ReflogView::selected_id) {
+                        open.detail.select_commit(id, ctx);
+                    }
+                } else if let Some(id) = open.stash_shown {
                     open.detail.select(crate::detail_view::Subject::Stash(id), ctx);
                 } else if let Some(id) = open.history.selected_commit() {
                     open.detail.select_commit(id, ctx);
@@ -441,11 +472,15 @@ impl RepoView {
         let State::Open(open) = &mut self.state else {
             return;
         };
-        if open.mode != Mode::History
-            || (open.history.selected_commit().is_none() && open.stash_shown.is_none())
-        {
+        let shown = match open.mode {
+            Mode::History => open.history.selected_commit().is_some() || open.stash_shown.is_some(),
+            Mode::Reflog => open.reflog.as_ref().and_then(ReflogView::selected_id).is_some(),
+            _ => false,
+        };
+        if !shown {
             return;
         }
+        let history = open.mode == Mode::History;
         let height = ui.available_height();
         let commit_detail_panel = crate::layout::bottom(ui.ctx(), "commit_detail", height * 0.5)
             .resizable(true)
@@ -455,7 +490,9 @@ impl RepoView {
                 // Il contenuto (pannelli annidati) non chiede altezza: senza questo il pannello si
                 // restringe al minimo invece di mantenere la dimensione scelta.
                 ui.set_min_height(ui.available_height());
-                open.stash_bar(ui, theme);
+                if history {
+                    open.stash_bar(ui, theme);
+                }
                 open.detail.show(ui, theme);
             });
         crate::layout::remember_height(ui.ctx(), "commit_detail", &commit_detail_panel);
@@ -474,6 +511,7 @@ impl RepoView {
                 open.confirm_dialog(&ctx);
                 open.checkout_failed_dialog(&ctx, theme);
                 open.stash_dialog_ui(&ctx);
+                open.history_dialogs(&ctx, theme);
                 if let Some(editor) = &mut open.gitignore {
                     let outcome = editor.show(&ctx, theme);
                     if outcome.saved {
@@ -487,6 +525,7 @@ impl RepoView {
                 let changes = open.info.as_ref().map_or(0, |i| i.status.files.len());
                 let mut close_file = false;
                 let mut close_compare = false;
+                let mut close_reflog = false;
                 ui.horizontal(|ui| {
                     ui.selectable_value(
                         &mut open.mode,
@@ -508,6 +547,12 @@ impl RepoView {
                             close_file = true;
                         }
                     }
+                    if open.reflog.is_some() {
+                        ui.selectable_value(&mut open.mode, Mode::Reflog, "Reflog");
+                        if ui.small_button("×").on_hover_text(tr().reflog_close()).clicked() {
+                            close_reflog = true;
+                        }
+                    }
                     if let Some(compare) = &open.compare {
                         ui.selectable_value(&mut open.mode, Mode::Compare, compare.title());
                         if ui
@@ -522,6 +567,12 @@ impl RepoView {
                 if close_file {
                     open.file = None;
                     if open.mode == Mode::File {
+                        open.mode = Mode::History;
+                    }
+                }
+                if close_reflog {
+                    open.reflog = None;
+                    if open.mode == Mode::Reflog {
                         open.mode = Mode::History;
                     }
                 }
@@ -551,6 +602,23 @@ impl RepoView {
                     && let Some(file) = &mut open.file
                 {
                     file.show(ui, theme);
+                    return;
+                }
+                if open.mode == Mode::Reflog
+                    && let Some(reflog) = &mut open.reflog
+                {
+                    let busy = open.working.is_busy();
+                    match reflog.show(ui, theme, busy) {
+                        Some(ReflogAction::NewBranch(id)) => {
+                            open.branch_dialog = Some(BranchDialog::New {
+                                name: String::new(),
+                                start: Some(id.to_string()),
+                                checkout: true,
+                            });
+                        }
+                        Some(ReflogAction::Reset(id)) => open.reset_request = Some(id),
+                        None => {}
+                    }
                     return;
                 }
                 open.history.show(ui, theme);
@@ -1741,6 +1809,20 @@ enum RepoConfirm {
         message: String,
     },
     RemoveRemote(String),
+    /// Annulla l'ultima operazione sul branch corrente.
+    Undo(UndoPlan),
+    /// Solo un messaggio (operazione non possibile adesso).
+    Notice(String),
+}
+
+/// Cosa fa "Annulla ultima operazione": riporta il branch dov'era prima dell'ultima voce del suo reflog.
+#[derive(Debug, Clone)]
+struct UndoPlan {
+    branch: String,
+    /// Ultima voce del reflog del branch (`commit: Fix lint`, `rebase (finish): …`).
+    description: String,
+    target: harmonia_core::Oid,
+    mode: ResetMode,
 }
 
 /// Finestra "Stash": messaggio, non tracciati, scelta dei file.
@@ -1778,6 +1860,8 @@ impl OpenRepo {
                 });
             }
             HistoryAction::Rebase(target) => self.confirm = Some(RepoConfirm::Rebase(target)),
+            HistoryAction::Reset(id) => self.reset_request = Some(id),
+            HistoryAction::InteractiveRebase(id) => self.rebase_request = Some(id),
             HistoryAction::NewBranch(start) => {
                 self.branch_dialog = Some(BranchDialog::New {
                     name: String::new(),
@@ -1971,15 +2055,31 @@ impl OpenRepo {
                     ui.label(tr().remote_remove_confirm(name));
                     ui.label(RichText::new(tr().remote_remove_warning()).strong());
                 }
+                RepoConfirm::Undo(plan) => {
+                    ui.label(tr().undo_confirm(&plan.branch, &plan.description));
+                    ui.label(tr().undo_target(&plan.target.short(8)));
+                    ui.label(if plan.mode == ResetMode::Soft {
+                        tr().undo_soft_note()
+                    } else {
+                        tr().undo_keep_note()
+                    });
+                }
+                RepoConfirm::Notice(text) => {
+                    ui.label(text.as_str());
+                }
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let go = match confirm {
-                    RepoConfirm::Abort(_) => tr().op_abort(),
-                    RepoConfirm::Rebase(_) => "Rebase",
-                    RepoConfirm::DropStash { .. } | RepoConfirm::RemoveRemote(_) => tr().delete(),
+                    RepoConfirm::Abort(_) => Some(tr().op_abort()),
+                    RepoConfirm::Rebase(_) => Some("Rebase"),
+                    RepoConfirm::DropStash { .. } | RepoConfirm::RemoveRemote(_) => Some(tr().delete()),
+                    RepoConfirm::Undo(_) => Some(tr().undo_run()),
+                    RepoConfirm::Notice(_) => None,
                 };
-                if ui.button(go).clicked() {
+                if let Some(go) = go
+                    && ui.button(go).clicked()
+                {
                     decision = Some(true);
                 }
                 if ui.button(tr().back()).clicked() {
@@ -2022,7 +2122,136 @@ impl OpenRepo {
                         b.remove_remote(r, &name)
                     });
             }
+            RepoConfirm::Undo(plan) => {
+                let target = plan.target.to_string();
+                self.working
+                    .submit_msg(tr().action_undo(), true, ctx, move |b, r| {
+                        b.reset(r, &target, plan.mode)?;
+                        Ok(tr().undo_done(&plan.description))
+                    });
+            }
+            RepoConfirm::Notice(_) => {}
         }
+    }
+
+    fn upstream_ahead(&self) -> Option<u32> {
+        self.info
+            .as_ref()
+            .and_then(|i| i.status.upstream.as_ref())
+            .and_then(|u| u.divergence)
+            .map(|d| d.ahead)
+    }
+
+    fn open_reset(&mut self, id: harmonia_core::Oid, backend: &Arc<dyn GitBackend>, ctx: &egui::Context) {
+        let Some(info) = &self.info else { return };
+        if let Some(op) = info.status.in_progress {
+            self.confirm = Some(RepoConfirm::Notice(
+                tr().blocked_in_progress(in_progress_label(op)),
+            ));
+            return;
+        }
+        let branch = info.status.head.branch_name().map(str::to_owned);
+        let dirty = info.status.is_dirty();
+        self.reset_dialog = Some(ResetDialog::new(
+            id,
+            branch,
+            dirty,
+            self.upstream_ahead(),
+            backend,
+            &self.handle,
+            ctx,
+        ));
+    }
+
+    fn open_rebase(&mut self, id: harmonia_core::Oid, backend: &Arc<dyn GitBackend>, ctx: &egui::Context) {
+        let Some(info) = &self.info else { return };
+        let blocked = if let Some(op) = info.status.in_progress {
+            Some(tr().blocked_in_progress(in_progress_label(op)))
+        } else if info.status.head.branch_name().is_none() {
+            Some(tr().rebase_i_detached().to_owned())
+        } else if info.status.is_dirty() {
+            Some(tr().rebase_i_dirty().to_owned())
+        } else {
+            None
+        };
+        if let Some(reason) = blocked {
+            self.confirm = Some(RepoConfirm::Notice(reason));
+            return;
+        }
+        self.rebase_dialog = Some(RebaseDialog::new(
+            id,
+            self.upstream_ahead(),
+            backend,
+            &self.handle,
+            ctx,
+        ));
+    }
+
+    /// Finestre di reset e rebase interattivo.
+    fn history_dialogs(&mut self, ctx: &egui::Context, theme: &Theme) {
+        let busy = self.working.is_busy();
+        if let Some(dialog) = &mut self.reset_dialog {
+            match dialog.show(ctx, theme, busy) {
+                crate::reset_dialog::Response::None => {}
+                crate::reset_dialog::Response::Close => self.reset_dialog = None,
+                crate::reset_dialog::Response::Start(id, mode) => {
+                    self.reset_dialog = None;
+                    let target = id.to_string();
+                    self.working
+                        .submit_msg(tr().reset_label(&id.short(8)), true, ctx, move |b, r| {
+                            b.reset(r, &target, mode)?;
+                            Ok(tr().reset_done().to_owned())
+                        });
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.rebase_dialog {
+            match dialog.show(ctx, theme, busy) {
+                crate::rebase_dialog::Response::None => {}
+                crate::rebase_dialog::Response::Close => self.rebase_dialog = None,
+                crate::rebase_dialog::Response::Start(base, steps) => {
+                    self.rebase_dialog = None;
+                    self.working
+                        .submit_msg(tr().rebase_i_label(), true, ctx, move |b, r| {
+                            b.rebase_interactive(r, &base, &steps).map(integration_text)
+                        });
+                }
+            }
+        }
+    }
+
+    /// Piano di "Annulla ultima operazione", o il motivo per cui non si può.
+    fn undo_plan(&self, backend: &dyn GitBackend) -> Result<UndoPlan, String> {
+        let info = self
+            .info
+            .as_ref()
+            .ok_or_else(|| tr().repo_reading_status().to_owned())?;
+        if let Some(op) = info.status.in_progress {
+            return Err(tr().blocked_in_progress(in_progress_label(op)));
+        }
+        let branch = info
+            .status
+            .head
+            .branch_name()
+            .ok_or_else(|| tr().undo_detached().to_owned())?
+            .to_owned();
+        // Il reflog del branch, non quello di HEAD: un rebase o un pull sono una voce sola e i checkout non ci sono.
+        let entries = backend
+            .reflog(&self.handle, &format!("refs/heads/{branch}"), 1)
+            .map_err(|e| e.to_string())?;
+        let last = entries.first().ok_or_else(|| tr().undo_nothing().to_owned())?;
+        let target = last.previous.ok_or_else(|| tr().undo_nothing().to_owned())?;
+        let mode = if last.action().starts_with("commit") {
+            ResetMode::Soft
+        } else {
+            ResetMode::Keep
+        };
+        Ok(UndoPlan {
+            branch,
+            description: crate::reflog_view::short_shas(&last.message),
+            target,
+            mode,
+        })
     }
 
     fn open_stash_dialog(&mut self) {
@@ -2317,6 +2546,31 @@ impl RepoView {
             } else {
                 open.compare_request = Some((current_branch(open.info.as_ref()), String::new()));
             }
+        }
+    }
+
+    /// Conferma di "Annulla ultima operazione" (o il motivo per cui non si può). Legge una riga del reflog del
+    /// branch: un file piccolo, letto solo su richiesta.
+    pub fn open_undo(&mut self) {
+        if let State::Open(open) = &mut self.state {
+            open.confirm = Some(match open.undo_plan(self.backend.as_ref()) {
+                Ok(plan) => RepoConfirm::Undo(plan),
+                Err(reason) => RepoConfirm::Notice(reason),
+            });
+        }
+    }
+
+    /// Scheda Reflog (menu Repository): la apre o ci torna.
+    pub fn open_reflog(&mut self, ctx: &egui::Context) {
+        if let State::Open(open) = &mut self.state {
+            if open.reflog.is_none() {
+                open.reflog = Some(ReflogView::open(
+                    Arc::clone(&self.backend),
+                    open.handle.clone(),
+                    ctx,
+                ));
+            }
+            open.mode = Mode::Reflog;
         }
     }
 

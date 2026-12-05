@@ -59,12 +59,34 @@ pub(crate) fn run(
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<String, GitError> {
-    run_raw(dir, args, None, timeout, cancel, progress).map(|out| String::from_utf8_lossy(&out).into_owned())
+    run_raw(dir, args, None, &[], timeout, cancel, progress)
+        .map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Comando locale breve (stage, commit, checkout…): nessun progresso, non annullabile.
 pub(crate) fn run_local(dir: &Path, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Vec<u8>, GitError> {
-    run_raw(dir, args, stdin, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
+    run_raw(
+        dir,
+        args,
+        stdin,
+        &[],
+        LOCAL_TIMEOUT,
+        &Cancel::default(),
+        &mut |_| {},
+    )
+}
+
+/// Come [`run_local`], con variabili d'ambiente in più (o che sostituiscono quelle di [`command`]).
+pub(crate) fn run_local_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
+    run_raw(
+        dir,
+        args,
+        None,
+        env,
+        LOCAL_TIMEOUT,
+        &Cancel::default(),
+        &mut |_| {},
+    )
 }
 
 /// Riconosce gli errori di autenticazione (messaggi di git in inglese o tradotti, SSH, HTTPS).
@@ -88,12 +110,16 @@ fn run_raw(
     dir: &Path,
     args: &[&str],
     stdin: Option<Vec<u8>>,
+    env: &[(&str, &str)],
     timeout: Duration,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Vec<u8>, GitError> {
     let mut cmd = command(dir);
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args)
+        .envs(env.iter().copied())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }

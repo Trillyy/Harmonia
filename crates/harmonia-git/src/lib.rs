@@ -18,8 +18,8 @@ use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
     BlameLine, Cancel, CommitOptions, CommitSummary, Divergence, FetchSummary, FileCommit, GitPath, Head,
-    InProgress, Integration, PatchTarget, Progress, PullOptions, PushOptions, Refs, RepoHandle, RepoStatus,
-    Sequence,
+    InProgress, Integration, PatchTarget, Progress, PullOptions, PushOptions, RebaseCommit, RebaseStep,
+    ReflogEntry, Refs, RepoHandle, RepoStatus, ResetMode, Sequence,
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
@@ -240,6 +240,24 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn cherry_pick(&self, repo: &RepoHandle, commit: &Oid) -> Result<Integration, GitError>;
     /// Crea un commit che annulla le modifiche di `commit`.
     fn revert(&self, repo: &RepoHandle, commit: &Oid) -> Result<Integration, GitError>;
+    /// Sposta il branch corrente (o HEAD staccato) su `target`. Con [`ResetMode::Hard`] è **distruttivo**.
+    fn reset(&self, repo: &RepoHandle, target: &str, mode: ResetMode) -> Result<(), GitError>;
+    /// Commit da HEAD fino a `base` incluso (solo primo genitore), dal più recente, al massimo `limit`. Errore se
+    /// `base` non è un antenato di HEAD o se i commit sono più di `limit`.
+    fn rebase_commits(
+        &self,
+        repo: &RepoHandle,
+        base: &Oid,
+        limit: usize,
+    ) -> Result<Vec<RebaseCommit>, GitError>;
+    /// **Riscrive la storia**: rebase interattivo a partire da `base` (incluso) con i passi indicati, in ordine di
+    /// applicazione. Si ferma sui conflitti come [`Self::rebase`].
+    fn rebase_interactive(
+        &self,
+        repo: &RepoHandle,
+        base: &Oid,
+        steps: &[RebaseStep],
+    ) -> Result<Integration, GitError>;
     /// Continua, annulla o salta l'operazione in corso.
     fn sequence(&self, repo: &RepoHandle, op: InProgress, action: Sequence) -> Result<Integration, GitError>;
     /// Risolve i conflitti prendendo la versione nostra (`ours`) o loro, e segna i file come risolti.
@@ -316,6 +334,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     ) -> Result<FetchSummary, GitError>;
 
     fn divergence_between(&self, repo: &RepoHandle, local: &str, other: &str) -> Option<Divergence>;
+
+    /// Reflog di `reference` (`HEAD`, `refs/heads/main`…), dalla voce più recente, al massimo `limit`. Vuoto se il
+    /// riferimento non ha reflog.
+    fn reflog(&self, repo: &RepoHandle, reference: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError>;
 
     /// Pubblica un tag sul remote indicato.
     fn push_tag(

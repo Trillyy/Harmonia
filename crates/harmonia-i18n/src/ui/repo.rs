@@ -24,6 +24,11 @@ strings! {
     stash_show => "Mostra", "Show";
     stash_untitled => "senza descrizione", "no description";
     stash_tooltip => "Clic per vedere il contenuto e applicarlo", "Click to see its contents and apply it";
+    undo_run => "Annulla operazione", "Undo operation";
+    undo_detached => "Annulla funziona su un branch: HEAD è staccato.", "Undo works on a branch: HEAD is detached.";
+    undo_nothing => "Non c'è un'operazione da annullare su questo branch.", "There is no operation to undo on this branch.";
+    undo_soft_note => "Le modifiche del commit tornano in stage.", "The commit's changes go back to the stage.";
+    undo_keep_note => "I file tornano allo stato precedente. Se dovesse toccare file con modifiche locali, git si ferma senza cambiare niente.", "Files go back to the previous state. If that would touch files with local changes, git stops without changing anything.";
     stash_close => "Chiudi lo stash", "Close the stash";
     stash_apply => "Applica", "Apply";
     stash_pop => "Applica ed elimina", "Apply and delete";
@@ -221,5 +226,35 @@ impl Tr {
             format!("Elimina stash «{name}»"),
             format!("Delete stash «{name}»")
         )
+    }
+}
+
+impl Tr {
+    pub fn blocked_in_progress(self, op: &str) -> String {
+        choose!(
+            self,
+            format!("C'è un {op} in corso: completalo o annullalo prima."),
+            format!("A {op} is in progress: finish or abort it first.")
+        )
+    }
+
+    pub fn undo_confirm(self, branch: &str, what: &str) -> String {
+        choose!(
+            self,
+            format!("Annullare l'ultima operazione su {branch}?\n«{what}»"),
+            format!("Undo the last operation on {branch}?\n«{what}»")
+        )
+    }
+
+    pub fn undo_target(self, short: &str) -> String {
+        choose!(
+            self,
+            format!("Il branch torna su {short}."),
+            format!("The branch goes back to {short}.")
+        )
+    }
+
+    pub fn undo_done(self, what: &str) -> String {
+        choose!(self, format!("annullato: {what}"), format!("undone: {what}"))
     }
 }

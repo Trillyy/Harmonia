@@ -57,6 +57,8 @@ strings! {
     action_palette => "Command palette", "Command palette";
     action_settings => "Impostazioni", "Settings";
     action_open_repo => "Apri repository", "Open repository";
+    action_undo => "Annulla ultima operazione", "Undo last operation";
+    menu_undo => "Annulla ultima operazione…", "Undo last operation…";
     preset_default => "Predefinito (Ctrl+…)", "Default (Ctrl+…)";
     preset_function_keys => "Tasti funzione (F5–F9)", "Function keys (F5–F9)";
 

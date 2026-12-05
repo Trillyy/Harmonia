@@ -10,6 +10,11 @@ strings! {
     err_bare_repo => "operazione non disponibile in un repository bare", "not available in a bare repository";
     err_config_needs_repo => "la configurazione del repository richiede un repository aperto", "repository configuration needs an open repository";
     err_bisect_terminal => "bisect: continua da terminale", "bisect: continue from the terminal";
+    err_rebase_empty_message => "il messaggio di un commit non può essere vuoto", "a commit message cannot be empty";
+    err_rebase_squash_first => "il primo commit non può essere unito a uno precedente", "the first commit cannot be merged into a previous one";
+    err_rebase_not_ancestor => "il commit scelto non è nella storia del branch corrente", "the chosen commit is not in the current branch history";
+    err_rebase_has_merges => "tra i commit c'è un merge: il rebase interattivo non lo gestisce", "the commits include a merge: the interactive rebase does not handle it";
+    err_rebase_too_many => "troppi commit per un rebase interattivo da qui", "too many commits for an interactive rebase from here";
     err_merge_cannot_skip => "un merge non si può saltare: continua o annulla", "a merge cannot be skipped: continue or abort";
     err_invalid_destination => "destinazione non valida", "invalid destination";
 }

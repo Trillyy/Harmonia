@@ -391,6 +391,66 @@ pub enum Sequence {
     Skip,
 }
 
+/// Come `git reset` sposta il branch corrente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetMode {
+    /// Le modifiche dei commit tolti restano in stage.
+    Soft,
+    /// Le modifiche restano nei file, fuori dallo stage.
+    Mixed,
+    /// **Distruttivo**: file e stage tornano al commit scelto.
+    Hard,
+    /// Come `Hard`, ma si ferma invece di toccare file con modifiche locali.
+    Keep,
+}
+
+/// Una voce del reflog: dove puntava un riferimento e perché.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReflogEntry {
+    pub id: Oid,
+    pub previous: Option<Oid>,
+    /// Es. `commit: Fix lint`, `rebase (finish): refs/heads/main onto …`.
+    pub message: String,
+    pub time: i64,
+}
+
+impl ReflogEntry {
+    /// Parte prima dei due punti (`commit`, `reset`, `rebase (finish)`…).
+    pub fn action(&self) -> &str {
+        self.message
+            .split_once(": ")
+            .map_or(self.message.as_str(), |(a, _)| a)
+    }
+}
+
+/// Un commit proposto per il rebase interattivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebaseCommit {
+    pub summary: CommitSummary,
+    pub message: String,
+    pub is_merge: bool,
+}
+
+/// Cosa fare di un commit nel rebase interattivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RebaseAction {
+    Pick,
+    /// Tiene il commit con un nuovo messaggio.
+    Reword(String),
+    /// Unisce il commit al precedente (più vecchio); il messaggio del gruppo è quello del passo che lo apre.
+    Squash,
+    /// Unisce il commit al precedente tenendo il messaggio del precedente.
+    Fixup,
+    Drop,
+}
+
+/// Un passo del rebase interattivo, in ordine di applicazione (dal più vecchio).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebaseStep {
+    pub id: Oid,
+    pub action: RebaseAction,
+}
+
 /// Commit che ha toccato un file (history del file).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileCommit {

@@ -14,6 +14,40 @@ strings! {
     hist_rebase_onto => "Rebase del branch corrente su questo…", "Rebase the current branch onto this…";
     hist_new_branch => "Nuovo branch da qui…", "New branch from here…";
     hist_copy_sha => "Copia SHA", "Copy SHA";
+    hist_interactive_rebase => "Rebase interattivo da qui…", "Interactive rebase from here…";
+    hist_reset_here => "Reset del branch qui…", "Reset the branch here…";
+
+    // Reset
+    reset_soft_help => "Le modifiche dei commit tolti restano nei file e in stage, pronte per un nuovo commit.", "The changes of the removed commits stay in the files and staged, ready for a new commit.";
+    reset_mixed_help => "Le modifiche dei commit tolti restano nei file, fuori dallo stage.", "The changes of the removed commits stay in the files, unstaged.";
+    reset_hard_help => "File e stage tornano al commit scelto: le modifiche dei commit tolti e quelle non salvate vanno perse.", "Files and stage go back to the chosen commit: the changes of the removed commits and any unsaved changes are lost.";
+    reset_hard_dirty => "Le modifiche locali non salvate andranno perse.", "Unsaved local changes will be lost.";
+    reset_reflog_note => "I commit tolti restano recuperabili per un po' dalla scheda Reflog.", "Removed commits stay recoverable for a while from the Reflog tab.";
+    reset_done => "branch spostato", "branch moved";
+
+    // Rebase interattivo
+    rebase_i_label => "Rebase interattivo", "Interactive rebase";
+    rebase_i_loading => "Lettura dei commit…", "Reading the commits…";
+    rebase_i_intro => "Dal più recente (in alto) al più vecchio. Squash e fixup uniscono un commit a quello sotto; ↑ ↓ cambiano l'ordine.", "From the newest (top) to the oldest. Squash and fixup join a commit into the one below; ↑ ↓ change the order.";
+    rebase_i_run => "Esegui rebase", "Run rebase";
+    rebase_i_move_up => "Più in alto: applicato dopo", "Move up: applied later";
+    rebase_i_move_down => "Più in basso: applicato prima", "Move down: applied earlier";
+    rebase_i_detached => "Il rebase interattivo serve un branch: HEAD è staccato.", "The interactive rebase needs a branch: HEAD is detached.";
+    rebase_i_dirty => "Ci sono modifiche non salvate: fai un commit o uno stash prima del rebase interattivo.", "There are unsaved changes: commit or stash them before the interactive rebase.";
+    rebase_pick_help => "Tiene il commit così com'è", "Keeps the commit as it is";
+    rebase_reword_help => "Tiene il commit e ne cambia il messaggio", "Keeps the commit and changes its message";
+    rebase_squash_help => "Unisce il commit a quello sotto, unendo anche i messaggi", "Joins the commit into the one below, combining the messages";
+    rebase_fixup_help => "Unisce il commit a quello sotto, tenendo solo il messaggio di quello", "Joins the commit into the one below, keeping only that one's message";
+    rebase_drop_help => "Toglie il commit e le sue modifiche", "Removes the commit and its changes";
+
+    // Reflog
+    reflog_intro => "Dove è stato HEAD, dal più recente. Clic su una voce per vederne il commit; tasto destro per recuperarlo con un nuovo branch o un reset.", "Where HEAD has been, newest first. Click an entry to see its commit; right-click to recover it with a new branch or a reset.";
+    reflog_loading => "Lettura del reflog…", "Reading the reflog…";
+    reflog_empty => "Nessuna voce nel reflog", "No reflog entries";
+    reflog_close => "Chiudi la scheda Reflog", "Close the Reflog tab";
+    reflog_when => "Data", "Date";
+    reflog_action => "Azione", "Action";
+    reflog_message => "Dettaglio", "Details";
     hist_new_tag => "Nuovo tag qui…", "New tag here…";
     hist_col_message => "Messaggio", "Message";
     hist_col_resize => "Trascina per ridimensionare, doppio clic per la larghezza iniziale", "Drag to resize, double-click for the default width";
@@ -187,6 +221,68 @@ impl Tr {
                 "{} across all repos (local and remote branches)",
                 self.n_commits(n)
             )
+        )
+    }
+}
+
+impl Tr {
+    pub fn reset_title(self, branch: &str, short: &str) -> String {
+        choose!(
+            self,
+            format!("Reset di {branch} su {short}"),
+            format!("Reset {branch} to {short}")
+        )
+    }
+
+    pub fn reset_title_detached(self, short: &str) -> String {
+        choose!(
+            self,
+            format!("Reset di HEAD su {short}"),
+            format!("Reset HEAD to {short}")
+        )
+    }
+
+    pub fn reset_label(self, short: &str) -> String {
+        choose!(self, format!("Reset su {short}"), format!("Reset to {short}"))
+    }
+
+    pub fn reset_leaving(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("{n} commit escono dal branch."),
+            format!("{n} commits leave the branch.")
+        )
+    }
+
+    pub fn reset_entering(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Il branch avanza di {n} commit."),
+            format!("The branch moves forward by {n} commits.")
+        )
+    }
+
+    pub fn reset_published(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("{n} di questi sono già pubblicati: servirà un push forzato."),
+            format!("{n} of these are already published: a force push will be needed.")
+        )
+    }
+
+    pub fn rebase_i_title(self, short: &str) -> String {
+        choose!(
+            self,
+            format!("Rebase interattivo da {short}"),
+            format!("Interactive rebase from {short}")
+        )
+    }
+
+    pub fn rebase_i_published(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Riscrive {n} commit già pubblicati: servirà un push forzato."),
+            format!("Rewrites {n} already published commits: a force push will be needed.")
         )
     }
 }

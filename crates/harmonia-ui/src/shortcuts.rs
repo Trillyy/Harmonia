@@ -24,11 +24,13 @@ pub enum Action {
     Palette,
     Settings,
     OpenRepo,
+    Undo,
+    Reflog,
     Quit,
 }
 
 impl Action {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Refresh,
         Self::Fetch,
         Self::Pull,
@@ -43,6 +45,8 @@ impl Action {
         Self::Palette,
         Self::Settings,
         Self::OpenRepo,
+        Self::Undo,
+        Self::Reflog,
         Self::Quit,
     ];
 
@@ -63,6 +67,8 @@ impl Action {
             Self::Palette => "palette",
             Self::Settings => "settings",
             Self::OpenRepo => "open_repo",
+            Self::Undo => "undo",
+            Self::Reflog => "reflog",
             Self::Quit => "quit",
         }
     }
@@ -84,6 +90,8 @@ impl Action {
             Self::Palette => t.action_palette(),
             Self::Settings => t.action_settings(),
             Self::OpenRepo => t.action_open_repo(),
+            Self::Undo => t.action_undo(),
+            Self::Reflog => "Reflog",
             Self::Quit => t.menu_quit(),
         }
     }
@@ -146,6 +154,9 @@ impl Preset {
             (Self::FunctionKeys, A::History) => "F3",
             (Self::FunctionKeys, A::WorkingCopy) => "F4",
             (Self::FunctionKeys, A::Timeline) => "Shift+F2",
+            // Non Ctrl+Z, che è dei campi di testo; l'annulla chiede comunque conferma.
+            (_, A::Undo) => "Ctrl+Alt+Z",
+            (_, A::Reflog) => "Ctrl+Shift+R",
         })
     }
 }

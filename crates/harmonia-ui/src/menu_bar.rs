@@ -281,6 +281,23 @@ impl HarmoniaApp {
                 item(ui, c, tr().menu_new_tag(), "", ok, C::NewTag);
                 item(ui, c, tr().remote_add(), "", ok, C::AddRemote);
                 ui.separator();
+                item(
+                    ui,
+                    c,
+                    tr().menu_undo(),
+                    &hint(Action::Undo),
+                    ok,
+                    C::Action(Action::Undo),
+                );
+                item(
+                    ui,
+                    c,
+                    "Reflog",
+                    &hint(Action::Reflog),
+                    in_repo,
+                    C::Action(Action::Reflog),
+                );
+                ui.separator();
                 item(ui, c, tr().menu_compare(), "", in_repo, C::Compare);
                 item(ui, c, tr().menu_edit_gitignore(), "", in_repo, C::EditGitignore);
                 ui.separator();

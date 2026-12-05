@@ -668,6 +668,106 @@ impl GitBackend for GixBackend {
         divergence(&repo, id(local)?, id(other)?)
     }
 
+    fn reflog(
+        &self,
+        handle: &RepoHandle,
+        reference: &str,
+        limit: usize,
+    ) -> Result<Vec<harmonia_core::repo::ReflogEntry>, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
+        let Ok(reference) = repo.find_reference(reference) else {
+            return Ok(Vec::new());
+        };
+        let mut platform = reference.log_iter();
+        let Some(lines) = platform.rev().map_err(|e| err(&e))? else {
+            return Ok(Vec::new());
+        };
+        let mut entries = Vec::new();
+        for line in lines.take(limit) {
+            let line = line.map_err(|e| err(&e))?;
+            entries.push(harmonia_core::repo::ReflogEntry {
+                id: oid(&line.new_oid),
+                previous: (!line.previous_oid.is_null()).then(|| oid(&line.previous_oid)),
+                message: line.message.to_string(),
+                time: line.signature.time.seconds,
+            });
+        }
+        Ok(entries)
+    }
+
+    fn reset(
+        &self,
+        handle: &RepoHandle,
+        target: &str,
+        mode: harmonia_core::repo::ResetMode,
+    ) -> Result<(), GitError> {
+        crate::advanced::reset(handle, target, mode)
+    }
+
+    fn rebase_commits(
+        &self,
+        handle: &RepoHandle,
+        base: &Oid,
+        limit: usize,
+    ) -> Result<Vec<harmonia_core::repo::RebaseCommit>, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
+        let tr = harmonia_i18n::tr();
+        let mut id = repo.head_id().map_err(|e| err(&e))?.detach();
+        let mut commits = Vec::new();
+        loop {
+            if commits.len() >= limit {
+                return Err(GitError::Command(tr.err_rebase_too_many().into()));
+            }
+            let commit = repo.find_commit(id).map_err(|e| err(&e))?;
+            let decoded = commit.decode().map_err(|e| err(&e))?;
+            let parents: Vec<gix::ObjectId> = decoded.parents().collect();
+            let summary = CommitSummary {
+                id: oid(&id),
+                summary: decoded.message_summary().to_string(),
+                author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
+                time: decoded
+                    .committer()
+                    .ok()
+                    .and_then(|c| c.time().ok())
+                    .map_or(0, |t| t.seconds),
+            };
+            commits.push(harmonia_core::repo::RebaseCommit {
+                summary,
+                message: decoded.message.to_string(),
+                is_merge: parents.len() > 1,
+            });
+            if oid(&id) == *base {
+                return Ok(commits);
+            }
+            match parents.first() {
+                Some(parent) => id = *parent,
+                None => return Err(GitError::Command(tr.err_rebase_not_ancestor().into())),
+            }
+        }
+    }
+
+    fn rebase_interactive(
+        &self,
+        handle: &RepoHandle,
+        base: &Oid,
+        steps: &[harmonia_core::repo::RebaseStep],
+    ) -> Result<Integration, GitError> {
+        let repo = Self::repo(handle)?;
+        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
+        let gid = gix::hash::oid::try_from_bytes(base.as_bytes())
+            .map_err(|e| err(&e))?
+            .to_owned();
+        let has_parent = repo
+            .find_commit(gid)
+            .map_err(|e| err(&e))?
+            .parent_ids()
+            .next()
+            .is_some();
+        crate::advanced::rebase_interactive(handle, base, has_parent, steps, || self.status(handle))
+    }
+
     fn push(
         &self,
         handle: &RepoHandle,

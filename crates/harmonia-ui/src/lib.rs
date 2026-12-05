@@ -22,8 +22,11 @@ mod layout;
 mod menu_bar;
 mod net_dialog;
 mod prefs;
+mod rebase_dialog;
+mod reflog_view;
 mod repo_view;
 mod repo_watch;
+mod reset_dialog;
 mod search_view;
 mod settings_window;
 mod shortcut_window;
@@ -968,6 +971,16 @@ impl HarmoniaApp {
             }
             A::Settings => self.open_settings(settings_window::Section::General),
             A::OpenRepo => self.open_repo_dialog(),
+            A::Undo | A::Reflog => {
+                if let Some(repo) = &mut self.repo {
+                    self.center = Center::Repo;
+                    if action == A::Undo {
+                        repo.open_undo();
+                    } else {
+                        repo.open_reflog(ctx);
+                    }
+                }
+            }
             A::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -999,7 +1012,7 @@ impl HarmoniaApp {
                 A::Stash => in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash),
                 A::Commit => in_repo,
                 A::Dashboard => self.active_ws.is_some(),
-                A::History | A::WorkingCopy => self.repo.is_some(),
+                A::History | A::WorkingCopy | A::Undo | A::Reflog => self.repo.is_some(),
                 A::Search | A::Timeline => self.dashboard.is_some(),
                 A::Palette => false,
                 A::Settings | A::OpenRepo | A::Quit => true,
@@ -1012,6 +1025,7 @@ impl HarmoniaApp {
                     A::Pull => "Pull…",
                     A::Push => "Push…",
                     A::Stash => "Stash…",
+                    A::Undo => tr().menu_undo(),
                     other => other.label(),
                 };
                 items.push(Item::new(C::Action(action), label, self.keymap.hint(ctx, action)));
