@@ -124,27 +124,12 @@ pub(crate) fn bisect_mark(
     bisect_step(repo, &String::from_utf8_lossy(&out))
 }
 
-/// Interpreta l'esito di `git bisect start|good|bad|skip`. Il commit trovato si legge da `git bisect log`, dove git
-/// scrive sempre `# first bad commit: [<sha>] oggetto` (serve a `bisect replay`, quindi il formato non cambia);
-/// l'output del comando (`<sha> is the first bad commit`) varia tra le versioni di git e resta solo come ripiego.
-/// Altrimenti `Bisecting: 3 revisions left to test after this (roughly 2 steps)` dà quanti commit restano.
+/// Interpreta l'esito di `git bisect start|good|bad|skip`. Il commit trovato si ricava dai ref del bisect, che non
+/// dipendono dalla versione di git: è trovato quando `refs/bisect/bad` è l'unico commit non raggiungibile da un
+/// `refs/bisect/good-*`. Altrimenti `Bisecting: 3 revisions left to test after this (roughly 2 steps)` dà quanti
+/// commit restano.
 fn bisect_step(repo: &RepoHandle, out: &str) -> Result<BisectStep, GitError> {
-    let log = run_local_env(dir(repo)?, &["bisect", "log"], ENGLISH)
-        .map(|l| String::from_utf8_lossy(&l).into_owned())
-        .unwrap_or_default();
-    let from_log = log
-        .lines()
-        .filter_map(|l| l.strip_prefix("# first bad commit: ["))
-        .next_back()
-        .and_then(|l| l.split(']').next())
-        .and_then(parse_oid);
-    let from_output = || {
-        out.lines()
-            .find(|l| l.contains("is the first bad commit"))
-            .and_then(|l| l.split_whitespace().next())
-            .and_then(parse_oid)
-    };
-    if let Some(id) = from_log.or_else(from_output) {
+    if let Some(id) = bisect_found_from_refs(repo)? {
         return Ok(BisectStep::Found(id));
     }
     let numbers = |line: &str| -> Vec<u32> {
@@ -166,6 +151,26 @@ fn bisect_step(repo: &RepoHandle, out: &str) -> Result<BisectStep, GitError> {
         commit,
         remaining,
         steps,
+    })
+}
+
+/// Il primo commit cattivo, se il bisect è concluso: `refs/bisect/bad` è l'unico candidato rimasto. `None` se il
+/// bisect continua o se i ref mancano (es. bisect non avviato).
+fn bisect_found_from_refs(repo: &RepoHandle) -> Result<Option<Oid>, GitError> {
+    let args = [
+        "rev-list",
+        "refs/bisect/bad",
+        "--not",
+        "--glob=refs/bisect/good-*",
+    ];
+    let Ok(out) = run_local(dir(repo)?, &args, None) else {
+        return Ok(None);
+    };
+    let out = String::from_utf8_lossy(&out);
+    let mut candidates = out.lines().map(str::trim).filter(|l| !l.is_empty());
+    Ok(match (candidates.next(), candidates.next()) {
+        (Some(only), None) => parse_oid(only),
+        _ => None,
     })
 }
 
