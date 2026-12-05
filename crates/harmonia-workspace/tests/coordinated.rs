@@ -251,3 +251,93 @@ fn custom_commands() {
         "mancante"
     ));
 }
+
+/// M7: «Aggiungi remote» su più repo con esiti diversi; nessun errore ferma gli altri repo.
+#[test]
+fn add_remote_with_partial_failures() {
+    let fx = Fixture::new();
+    for name in ["ok", "has", "broken"] {
+        cloned(&fx, name);
+    }
+    fx.git("", &["init", "-q", "--bare", "-b", "main", "forks/ok.git"]);
+    fx.git("", &["init", "-q", "--bare", "-b", "main", "forks/has.git"]);
+    fx.git("has", &["remote", "add", "fork", "altrove"]);
+    let template = format!("{}/{{repo}}.git", fx.path("forks").display());
+    let op = coordinated::add_remote_op(backend(), "fork".into(), template.clone(), true);
+
+    let ok = run(&op, &fx, "ok");
+    assert!(matches!(&ok, Outcome::Ok(t) if t.contains("ok.git")), "{ok:?}");
+    assert_eq!(
+        fx.git("ok", &["remote", "get-url", "fork"]).trim(),
+        format!("{}/ok.git", fx.path("forks").display())
+    );
+    assert!(skipped(&run(&op, &fx, "has"), "già presente"));
+    assert_eq!(
+        fx.git("has", &["remote", "get-url", "fork"]).trim(),
+        "altrove",
+        "non sovrascritto"
+    );
+    // URL inesistente: il remote viene aggiunto, il fetch fallisce e lo dice.
+    assert!(matches!(run(&op, &fx, "broken"), Outcome::Failed(_)));
+    assert_eq!(fx.git("broken", &["remote"]), "fork\norigin\n");
+    assert!(
+        !matches!(run(&op, &fx, "manca"), Outcome::Ok(_)),
+        "cartella assente"
+    );
+
+    let no_fetch = coordinated::add_remote_op(backend(), "altro".into(), "https://x/{name}".into(), false);
+    assert!(matches!(run(&no_fetch, &fx, "ok"), Outcome::Ok(t) if t.contains("https://x/ok")));
+}
+
+/// Identità del workspace: scritta in `.git/config`, saltata se già uguale, ricevuta dai repo clonati.
+#[test]
+fn workspace_identity() {
+    use harmonia_workspace::model::Identity;
+    let fx = Fixture::new();
+    cloned(&fx, "r");
+    let id = Identity {
+        name: "Grace Hopper".into(),
+        email: "grace@example.com".into(),
+    };
+    let local = |repo: &str, key: &str| fx.git(repo, &["config", "--local", key]).trim().to_owned();
+
+    let op = coordinated::identity_op(backend(), id.clone());
+    assert!(
+        matches!(run(&op, &fx, "r"), Outcome::Ok(t) if t.contains("Ada")),
+        "il report dice cosa c'era"
+    );
+    assert_eq!(local("r", "user.name"), "Grace Hopper");
+    assert_eq!(local("r", "user.email"), "grace@example.com");
+    assert!(skipped(&run(&op, &fx, "r"), "già impostata"));
+
+    let clone = coordinated::clone_op(backend(), Some(id));
+    let mut entry = RepoEntry::new(fx.path("copia"));
+    entry.url = Some(fx.path("r.git").to_string_lossy().into_owned());
+    assert!(matches!(
+        clone(&entry, &Cancel::default(), &mut |_| {}),
+        Outcome::Ok(t) if t.contains("Grace")
+    ));
+    assert_eq!(local("copia", "user.email"), "grace@example.com");
+
+    assert!(
+        Identity {
+            name: "A".into(),
+            email: "a@b".into()
+        }
+        .is_valid()
+    );
+    assert!(
+        !Identity {
+            name: " ".into(),
+            email: "a@b".into()
+        }
+        .is_valid()
+    );
+    assert!(
+        !Identity {
+            name: "A".into(),
+            email: "ab".into()
+        }
+        .is_valid()
+    );
+}

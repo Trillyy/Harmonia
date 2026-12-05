@@ -153,6 +153,10 @@ fn workspace_list_roundtrip_and_corrupt_file_backup() {
     assert_eq!(WorkspaceList::load_or_default(&path), WorkspaceList::default());
 
     let mut ws = Workspace::new("piattaforma");
+    ws.identity = Some(harmonia_workspace::model::Identity {
+        name: "Ada".into(),
+        email: "ada@example.com".into(),
+    });
     let mut entry = RepoEntry::new(dir.path().join("orders"));
     entry.alias = Some("ordini".into());
     entry.tags = vec!["core".into()];
@@ -166,6 +170,19 @@ fn workspace_list_roundtrip_and_corrupt_file_backup() {
     list.save(&path).unwrap();
     assert_eq!(WorkspaceList::load_or_default(&path), list);
     assert_eq!(list.get(&ws.id).unwrap().repos[0].name(), "ordini");
+
+    // File scritto prima dell'identità dei workspace: si legge, senza identità.
+    std::fs::write(
+        &path,
+        "[[workspace]]
+id = \"ws-1\"
+name = \"vecchio\"
+",
+    )
+    .unwrap();
+    let old = WorkspaceList::load_or_default(&path);
+    assert_eq!(old.workspaces[0].name, "vecchio");
+    assert_eq!(old.workspaces[0].identity, None);
 
     std::fs::write(&path, "[[workspace]]\nid = 42\n").unwrap();
     assert_eq!(

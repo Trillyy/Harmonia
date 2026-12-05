@@ -249,3 +249,100 @@ fn file_history_follows_renames_and_blame_attributes_lines() {
         ("Ada", "crea")
     );
 }
+
+#[test]
+fn bisect_finds_the_first_bad_commit_and_ends_where_it_started() {
+    use harmonia_core::repo::{BisectMark, BisectStep};
+    let fx = Fixture::new();
+    fx.init("r");
+    let mut ids = Vec::new();
+    for i in 0..8 {
+        fx.write("r/f.txt", if i >= 5 { "bug\n" } else { "ok\n" });
+        fx.write(&format!("r/n{i}.txt"), "x\n");
+        ids.push(fx.commit_all("r", &format!("c{i}")));
+    }
+    let (b, h) = fx.open("r");
+
+    let mut step = b.bisect_start(&h, "HEAD", &ids[0].to_string()).unwrap();
+    assert_eq!(b.status(&h).unwrap().in_progress, Some(InProgress::Bisect));
+    let mut steps = 0;
+    while let BisectStep::Testing { commit, .. } = step {
+        assert_eq!(fx.rev("r", "HEAD"), commit, "il commit in prova è HEAD");
+        let mark = if read(&fx, "r/f.txt") == "bug\n" {
+            BisectMark::Bad
+        } else {
+            BisectMark::Good
+        };
+        step = b.bisect_mark(&h, mark, None).unwrap();
+        steps += 1;
+        assert!(steps <= 4, "8 commit: al più 3 passi");
+    }
+    assert_eq!(step, BisectStep::Found(ids[5]));
+
+    b.sequence(&h, InProgress::Bisect, Sequence::Abort).unwrap();
+    assert_eq!(b.status(&h).unwrap().in_progress, None);
+    assert_eq!(fx.git("r", &["branch", "--show-current"]).trim(), "main");
+    assert_eq!(fx.rev("r", "HEAD"), ids[7]);
+
+    // Giudizio su un commit esplicito e skip: il bisect continua.
+    let first = b.bisect_start(&h, "HEAD", &ids[0].to_string()).unwrap();
+    assert!(matches!(first, BisectStep::Testing { remaining: 1.., .. }));
+    let after_skip = b.bisect_mark(&h, BisectMark::Skip, None).unwrap();
+    assert!(matches!(after_skip, BisectStep::Testing { .. }));
+    let found = b
+        .bisect_mark(&h, BisectMark::Good, Some(&ids[6].to_string()))
+        .unwrap();
+    assert_eq!(found, BisectStep::Found(ids[7]));
+    b.sequence(&h, InProgress::Bisect, Sequence::Abort).unwrap();
+}
+
+#[test]
+fn patches_export_and_apply_as_commit_diff_or_conflict() {
+    let fx = Fixture::new();
+    fx.init("a");
+    fx.write("a/f.txt", "uno\n");
+    fx.commit_all("a", "base");
+    fx.clone("a", "b");
+    fx.write("a/f.txt", "uno\ndue\n");
+    let c = fx.commit_all("a", "aggiunge due");
+    let (ba, ha) = fx.open("a");
+    let (bb, hb) = fx.open("b");
+
+    let patch = ba.format_patch(&ha, &c).unwrap();
+    assert!(patch.starts_with("From ") && patch.contains("Subject: [PATCH] aggiunge due"));
+    let file = fx.path("una patch.patch");
+    std::fs::write(&file, &patch).unwrap();
+    assert_eq!(bb.apply_patch_file(&hb, &file).unwrap(), Integration::Done);
+    assert_eq!(
+        fx.git("b", &["log", "-1", "--format=%s|%an"]).trim(),
+        "aggiunge due|Ada",
+        "formato email: commit con messaggio e autore originali"
+    );
+
+    // Diff semplice: cambia solo i file.
+    fx.git("b", &["reset", "-q", "--hard", "HEAD~1"]);
+    let diff = fx.path("d.diff");
+    std::fs::write(&diff, fx.git("a", &["diff", "HEAD~1", "HEAD"])).unwrap();
+    assert_eq!(bb.apply_patch_file(&hb, &diff).unwrap(), Integration::Done);
+    assert_eq!(read(&fx, "b/f.txt"), "uno\ndue\n");
+    assert_eq!(fx.git("b", &["log", "-1", "--format=%s"]).trim(), "base");
+    assert!(
+        bb.apply_patch_file(&hb, &diff).is_err(),
+        "già applicato: errore, nessuna modifica"
+    );
+
+    // Conflitto: `git am` resta in corso, si può annullare.
+    fx.git("b", &["checkout", "-q", "--", "."]);
+    fx.write("b/f.txt", "uno\naltro\n");
+    fx.commit_all("b", "diverso");
+    let before = fx.rev("b", "HEAD");
+    assert_eq!(bb.apply_patch_file(&hb, &file).unwrap(), Integration::Conflicts);
+    assert_eq!(
+        bb.status(&hb).unwrap().in_progress,
+        Some(InProgress::ApplyMailbox)
+    );
+    bb.sequence(&hb, InProgress::ApplyMailbox, Sequence::Abort)
+        .unwrap();
+    assert_eq!(bb.status(&hb).unwrap().in_progress, None);
+    assert_eq!(fx.rev("b", "HEAD"), before);
+}

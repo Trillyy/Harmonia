@@ -403,3 +403,137 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
         hay.to_lowercase().contains(needle)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use harmonia_core::history::CommitInput;
+
+    use super::*;
+
+    fn oid(first: u8) -> Oid {
+        let mut bytes = [0x11u8; 20];
+        bytes[0] = first;
+        Oid::from_bytes(&bytes).unwrap()
+    }
+
+    fn history(rows: &[(u8, &str, &str)]) -> History {
+        let mut h = History::default();
+        for &(id, author, summary) in rows {
+            h.push(CommitInput {
+                id: oid(id),
+                parents: Vec::new(),
+                author: author.into(),
+                time: 0,
+                summary: summary.into(),
+            });
+        }
+        h
+    }
+
+    /// Esegue il confronto fino in fondo, come farebbero i frame successivi.
+    fn finish(f: &mut HistoryFilter, h: &History) -> Vec<u32> {
+        while f.update(h) {}
+        f.rows().unwrap().to_vec()
+    }
+
+    #[test]
+    fn text_matches_all_words_case_insensitively_or_a_sha_prefix() {
+        let id = oid(0xab);
+        let m = TextMatcher::new("fix LOGIN");
+        assert!(m.matches("Fix the login page", &id));
+        assert!(!m.matches("Fix the logout page", &id), "tutte le parole");
+        assert!(TextMatcher::new("perché").matches("Perché sì", &id));
+        assert!(
+            TextMatcher::new("ÈCCO").matches("ècco fatto", &id),
+            "maiuscole fuori dall'ASCII"
+        );
+        assert!(TextMatcher::new("ab11").matches("altro", &id), "inizio dello SHA");
+        assert!(TextMatcher::new("AB111").matches("altro", &id));
+        assert!(!TextMatcher::new("ab12").matches("altro", &id));
+        assert!(!TextMatcher::new("ab1").matches("altro", &id), "almeno 4 cifre");
+        assert!(TextMatcher::new("").matches("qualunque", &id));
+    }
+
+    #[test]
+    fn rows_follow_criteria_and_streamed_commits() {
+        let mut h = history(&[
+            (1, "Ada", "Fix login"),
+            (2, "Bob", "Add login form"),
+            (3, "Ada", "Docs"),
+        ]);
+        let mut f = HistoryFilter::default();
+        assert!(!f.filters_rows() && f.rows().is_none());
+
+        f.text = "login".into();
+        assert_eq!(finish(&mut f, &h), [0, 1]);
+        f.author = Some("Ada".into());
+        assert_eq!(finish(&mut f, &h), [0], "criteri cambiati: si riparte");
+
+        // Commit in arrivo dal caricamento: confrontati solo quelli nuovi, in coda.
+        h.push(CommitInput {
+            id: oid(4),
+            parents: Vec::new(),
+            author: "Ada".into(),
+            time: 0,
+            summary: "Login again".into(),
+        });
+        assert_eq!(finish(&mut f, &h), [0, 3]);
+
+        f.author = Some("Nessuno".into());
+        assert!(finish(&mut f, &h).is_empty(), "autore assente");
+        f.author = None;
+        f.text = "  ".into();
+        assert!(!f.filters_rows(), "solo spazi: nessun filtro");
+    }
+
+    #[test]
+    fn path_hits_restrict_rows_and_a_failed_search_shows_nothing() {
+        let h = history(&[(1, "Ada", "a"), (2, "Ada", "b"), (3, "Ada", "c")]);
+        let mut f = HistoryFilter {
+            path: "src".into(),
+            path_hits: PathHits::Ready([oid(1), oid(3)].into_iter().collect()),
+            ..HistoryFilter::default()
+        };
+        assert_eq!(finish(&mut f, &h), [0, 2]);
+        f.path_hits = PathHits::Failed("errore".into());
+        f.key = None;
+        assert!(finish(&mut f, &h).is_empty());
+        assert!(!f.is_scanning(&h));
+    }
+
+    #[test]
+    fn large_histories_are_scanned_across_frames() {
+        let rows: Vec<(u8, &str, &str)> = (0..200_000u32)
+            .map(|i| {
+                (
+                    u8::try_from(i % 251).unwrap(),
+                    "Ada",
+                    if i % 2 == 0 { "pari" } else { "dispari" },
+                )
+            })
+            .collect();
+        let h = history(&rows);
+        let mut f = HistoryFilter {
+            text: "dispari".into(),
+            ..HistoryFilter::default()
+        };
+        assert_eq!(finish(&mut f, &h).len(), 100_000);
+        assert!(f.rows().unwrap().windows(2).all(|w| w[0] < w[1]), "in ordine");
+    }
+
+    #[test]
+    fn clearing_asks_for_a_reload_only_with_a_branch() {
+        let mut f = HistoryFilter {
+            text: "x".into(),
+            ..HistoryFilter::default()
+        };
+        f.clear();
+        assert!(!f.take_branch_changed() && !f.is_active());
+        f.branch = Some("main".into());
+        f.clear();
+        assert!(f.take_branch_changed());
+        assert!(!f.take_branch_changed(), "ritirata una volta sola");
+    }
+}

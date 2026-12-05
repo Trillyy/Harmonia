@@ -2,6 +2,42 @@
 
 Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
+## Audit M7 — 2026-12-05
+
+Audit di fine milestone. Copre M7 (remote multipli, impostazioni, opzioni del diff) e le funzioni aggiunte dopo:
+reset, rebase interattivo, reflog e annulla, filtri della history, bisect, patch, submodule, identità del
+workspace. Nessuna di queste aveva test permanenti. Esito: **117 test** (19 nuovi, 2 estesi), tutti verdi;
+`clippy --all-targets --all-features`, `fmt --check` e `cargo deny check` puliti. Nessun bug trovato.
+
+### Aggiunti o estesi
+
+| Area | Verifiche | Perché |
+|---|---|---|
+| Reset (`harmonia-git/tests/history_rewrite.rs`) | soft (modifiche in stage), mixed (nei file), hard (file e stage al commit, modifiche locali perse), keep (salva una modifica a un file non toccato, rifiuta senza spostare il branch se toccherebbe un file modificato) | Distruttivo: un modo sbagliato perde lavoro |
+| Rebase interattivo (stesso file) | `rebase_commits` dal più recente con la base; riordino, reword su più righe, fixup, drop in un solo piano; dalla radice (`--root`) con squash; piani rifiutati (squash in testa, messaggio vuoto, base non antenata, oltre il limite) senza toccare il branch; conflitto → rebase in corso, annulla → branch com'era | Riscrive la storia con una todo generata e messaggi passati da file: la parte più fragile dell'app |
+| Reflog per «Annulla» (stesso file) | voce del branch con azione e punta precedente dopo commit, amend e rebase (una voce sola); catena delle voci coerente; reset keep alla punta precedente; riferimento senza reflog → lista vuota | «Annulla ultima operazione» decide dove riportare il branch da questi dati |
+| Bisect (`harmonia-git/tests/advanced.rs`) | da 8 commit trova il primo cattivo in al più 3 passi; il commit in prova è HEAD; termina → di nuovo su `main` alla punta; skip e giudizio su un commit esplicito | L'esito si legge dall'output di git (in inglese forzato): un cambio di formato lo romperebbe |
+| Patch (stesso file) | `format-patch` in formato email; applicata in un altro repo diventa un commit con oggetto e autore originali; diff semplice → solo file, riapplicarlo è un errore; conflitto → `am` in corso, annulla → HEAD invariato | Scrive commit in un repo da un file esterno |
+| Filtri della history (`harmonia-git/tests/backend.rs`) | visita da `HEAD`, da un altro branch, errore su revisione inesistente; commit che toccano una cartella in tutti i branch, un file con spazi nel percorso (e `/` finale), nessun glob | Il filtro per branch ricarica la history con punte diverse; il percorso passa per una pathspec letterale |
+| Filtri della history, UI (`harmonia-ui/src/history_filter.rs`, test unitari) | parole tutte presenti senza maiuscole anche fuori dall'ASCII, prefisso SHA da 4 cifre; righe ricalcolate se cambiano i criteri e aggiunte in coda mentre arrivano commit; autore assente; percorso pronto o fallito; 200.000 righe confrontate su più frame, in ordine; «azzera» chiede di ricaricare solo se c'era un branch | Confronto incrementale con tetto di tempo per frame: un errore mostra righe sbagliate o perde quelle in arrivo |
+| Submodule (`harmonia-git/tests/backend.rs`) | non inizializzati dopo un clone (URL e commit registrato letti, nessun checkout); aggiornati; commit diverso dopo un pull dentro il submodule; dopo `deinit` di nuovo non inizializzato; aggiornamento di uno solo (percorso con spazio) e di tutti; repo senza submodule → lista vuota | Lo stato si ricava da gix: la prima versione confondeva il commit registrato con quello in checkout (trovato durante lo sviluppo) |
+| Remote (`harmonia-git/tests/working_copy.rs`, M7) | aggiunta e nome duplicato; fetch da un remote solo; checkout di un branch remoto con due remote (tracking corretto); URL di push separato da quello di fetch; rinomina (il tracking segue); rimozione (via anche i branch remoti), rimuovere due volte è un errore | Voce dell'audit M7 |
+| Opzioni del diff (stesso file, M7) | contesto 10 → un blocco, 1 → tre, 0 portato a 1; con spazi ignorati la riga solo re-indentata sparisce; stage di righe da due blocchi diversi con contesto 1 | `git apply` riceve hunk con meno contesto del solito; voce dell'audit M7 |
+| «Aggiungi remote» di massa (`harmonia-workspace/tests/coordinated.rs`, M7) | aggiunto con URL dal modello; saltato se esiste (URL non sovrascritto); URL inesistente → aggiunto ma fetch fallito, riportato come errore; cartella assente; senza fetch con `{name}` | Errori parziali: voce dell'audit M7 |
+| Identità del workspace (stesso file) | scritta in `.git/config`, il report dice quella di prima; saltata se uguale; il clone con identità la riceve; validità di nome ed email | Scrive nella configurazione dei repo |
+| Impostazioni vecchie (`harmonia-store/tests/settings.rs`, esteso, M7) | un `settings.toml` com'era a M6 (senza le sezioni general, git, diff, network, bulk) mantiene tema, zoom, job, layout, scorciatoie e comandi recenti; le sezioni nuove prendono i default | Un file scartato per intero farebbe perdere le preferenze all'aggiornamento; voce dell'audit M7 |
+| Workspace salvati (`harmonia-workspace/tests/workspace.rs`, esteso) | identità nel roundtrip; un file senza identità si legge | Formato su disco cambiato |
+
+### Lasciati scoperti, di proposito
+
+| Area | Motivo |
+|---|---|
+| UI di bisect, patch, submodule e identità (banner, dialoghi, menu, dialoghi nativi dei file) | Glue di interfaccia sopra operazioni ora coperte; non verificata a schermo in questo audit |
+| `git submodule update` che scarica da un URL | Con URL locali git lo blocca (`protocol.file.allow`), il backend giustamente non lo cambia; il test copre l'aggiornamento senza download e lo stato |
+| Bisect con soli commit saltati («could be any of») | git esce con errore e il messaggio arriva così com'è all'utente; caso raro |
+| Ricerca del percorso annullata a metà | Stesso meccanismo di annullamento di `grep_log`, già usato dalla Ricerca |
+| `cargo llvm-cov` | Non installato, come negli audit precedenti; mappa della copertura fatta per area |
+
 ## Audit M6 — 2026-12-01
 
 Audit di fine milestone. Le parti di M6 con logica (letture limitate, aggiornamento dell'indice, palette, lingua)

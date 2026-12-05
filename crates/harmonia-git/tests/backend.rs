@@ -589,3 +589,132 @@ fn outdated_index_is_refreshed_in_background() {
     }
     assert!(backend.status(&handle).unwrap().files.is_empty());
 }
+
+/// Filtri della history: visita da revisioni scelte (filtro per branch) e commit che toccano un percorso.
+#[test]
+fn log_from_chosen_revisions_and_commits_touching_a_path() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/src/a.txt", "1");
+    let c1 = fx.commit_all("r", "uno");
+    fx.write("r/docs dir/b.txt", "1");
+    let c2 = fx.commit_all("r", "due");
+    fx.git("r", &["switch", "-q", "-c", "side"]);
+    fx.write("r/src/a.txt", "2");
+    let c3 = fx.commit_all("r", "tre");
+    fx.git("r", &["switch", "-q", "main"]);
+    let (b, h) = fx.open("r");
+    let cancel = Cancel::default();
+
+    let log = |revs: Option<Vec<String>>| {
+        let mut ids = Vec::new();
+        let query = LogQuery {
+            revs,
+            ..LogQuery::default()
+        };
+        b.log(&h, &query, &cancel, &mut |e| {
+            if let LogEvent::Batch(batch) = e {
+                ids.extend(batch.into_iter().map(|c| c.id));
+            }
+        })
+        .map(|_| ids)
+    };
+    assert_eq!(log(None).unwrap().len(), 3);
+    assert_eq!(log(Some(vec!["HEAD".into()])).unwrap(), [c2, c1]);
+    assert_eq!(log(Some(vec!["side".into()])).unwrap(), [c3, c2, c1]);
+    assert!(log(Some(vec!["manca".into()])).is_err());
+
+    let mut src = b.commits_touching(&h, "src", &cancel).unwrap();
+    src.sort();
+    let mut expected = vec![c1, c3];
+    expected.sort();
+    assert_eq!(src, expected, "cartella, in tutti i branch");
+    assert_eq!(b.commits_touching(&h, "docs dir/b.txt/", &cancel).unwrap(), [c2]);
+    assert!(
+        b.commits_touching(&h, "*.txt", &cancel).unwrap().is_empty(),
+        "nessun glob"
+    );
+    assert!(b.commits_touching(&h, "manca", &cancel).unwrap().is_empty());
+}
+
+/// Stato dei submodule letto con gix, e aggiornamento. Il download iniziale lo fa la fixture: con URL locali git
+/// lo permette solo con `protocol.file.allow`, che il backend (giustamente) non imposta; dopo un `deinit` il
+/// repository del submodule resta in `.git/modules` e l'aggiornamento non scarica niente.
+#[test]
+fn submodules_state_and_update() {
+    use harmonia_core::repo::SubmoduleState::{Changed, NotInitialized, UpToDate};
+    let fx = Fixture::new();
+    for r in ["lib", "other", "app"] {
+        fx.init(r);
+        fx.write(&format!("{r}/f.txt"), r);
+        fx.commit_all(r, "init");
+    }
+    let allow = ["-c", "protocol.file.allow=always"];
+    for (src, path) in [("lib", "libs/lib"), ("other", "my other")] {
+        let url = fx
+            .path(src)
+            .display()
+            .to_string()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        fx.git(
+            "app",
+            &[&allow[..], &["submodule", "add", "-q", &url, path]].concat(),
+        );
+    }
+    fx.commit_all("app", "submodule");
+    fx.clone("app", "clone");
+    let (b, h) = fx.open("clone");
+    let state = |b: &dyn GitBackend| -> Vec<(String, harmonia_core::repo::SubmoduleState)> {
+        b.submodules(&h)
+            .unwrap()
+            .iter()
+            .map(|s| (s.path.display().into_owned(), s.state()))
+            .collect()
+    };
+    assert_eq!(
+        state(&b),
+        [
+            ("libs/lib".into(), NotInitialized),
+            ("my other".into(), NotInitialized)
+        ]
+    );
+    let subs = b.submodules(&h).unwrap();
+    assert!(subs[0].url.as_deref().is_some_and(|u| u.ends_with("/lib")));
+    assert!(
+        subs.iter()
+            .all(|s| s.recorded.is_some() && s.checked_out.is_none())
+    );
+
+    fx.git(
+        "clone",
+        &[&allow[..], &["submodule", "update", "-q", "--init"]].concat(),
+    );
+    assert_eq!(
+        state(&b),
+        [("libs/lib".into(), UpToDate), ("my other".into(), UpToDate)]
+    );
+
+    fx.write("lib/g.txt", "x");
+    fx.commit_all("lib", "nuovo");
+    fx.git("clone/libs/lib", &["pull", "-q", "origin", "main"]);
+    fx.git("clone", &["submodule", "deinit", "-q", "-f", "my other"]);
+    assert_eq!(
+        state(&b),
+        [("libs/lib".into(), Changed), ("my other".into(), NotInitialized)]
+    );
+
+    b.submodule_update(&h, &[subs[1].path.clone()]).unwrap();
+    assert_eq!(
+        state(&b),
+        [("libs/lib".into(), Changed), ("my other".into(), UpToDate)],
+        "solo quello indicato"
+    );
+    b.submodule_update(&h, &[]).unwrap();
+    assert_eq!(
+        state(&b),
+        [("libs/lib".into(), UpToDate), ("my other".into(), UpToDate)]
+    );
+
+    let (b2, h2) = fx.open("lib");
+    assert!(b2.submodules(&h2).unwrap().is_empty());
+}

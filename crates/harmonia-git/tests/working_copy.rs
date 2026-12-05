@@ -525,3 +525,169 @@ fn push_upstream_rejection_and_force_with_lease() {
         local.to_string()
     );
 }
+
+/// M7: remote multipli. Ogni scrittura si verifica con `git config` / `git remote`.
+#[test]
+fn remote_lifecycle() {
+    let fx = Fixture::new();
+    fx.git("", &["init", "-q", "--bare", "-b", "main", "up.git"]);
+    fx.git("", &["init", "-q", "--bare", "-b", "main", "fork.git"]);
+    fx.clone("up.git", "r");
+    fx.write("r/a.txt", "a\n");
+    fx.commit_all("r", "init");
+    fx.git("r", &["push", "-q", "origin", "main"]);
+    fx.git(
+        "r",
+        &[
+            "push",
+            "-q",
+            fx.path("fork.git").to_str().unwrap(),
+            "main:feature",
+        ],
+    );
+    let (b, h) = fx.open("r");
+    let fork = fx.path("fork.git").display().to_string();
+
+    b.add_remote(&h, "fork", &fork).unwrap();
+    assert!(b.add_remote(&h, "fork", &fork).is_err(), "nome già usato");
+    assert!(b.branch_names(&h).unwrap().remotes.contains(&"fork".to_owned()));
+
+    let summary = b
+        .fetch_remote(
+            &h,
+            "fork",
+            std::time::Duration::from_secs(60),
+            &Default::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(!summary.is_empty(), "il fetch riporta i branch nuovi");
+    assert!(
+        b.branch_names(&h)
+            .unwrap()
+            .remote
+            .contains(&"fork/feature".to_owned())
+    );
+    // Con due remote il checkout del branch remoto crea il locale che lo segue, senza ambiguità.
+    b.checkout_remote_branch(&h, "fork/feature").unwrap();
+    assert_eq!(fx.git("r", &["branch", "--show-current"]).trim(), "feature");
+    assert_eq!(
+        fx.git("r", &["rev-parse", "--abbrev-ref", "feature@{upstream}"])
+            .trim(),
+        "fork/feature"
+    );
+
+    b.set_remote_url(&h, "fork", "https://example.com/push.git", true)
+        .unwrap();
+    assert_eq!(
+        fx.git("r", &["remote", "get-url", "fork"]).trim(),
+        fork,
+        "fetch invariato"
+    );
+    assert_eq!(
+        fx.git("r", &["remote", "get-url", "--push", "fork"]).trim(),
+        "https://example.com/push.git"
+    );
+    b.set_remote_url(&h, "fork", "https://example.com/fetch.git", false)
+        .unwrap();
+    assert_eq!(
+        fx.git("r", &["remote", "get-url", "fork"]).trim(),
+        "https://example.com/fetch.git"
+    );
+
+    b.rename_remote(&h, "fork", "mio").unwrap();
+    assert_eq!(fx.git("r", &["remote"]), "mio\norigin\n");
+    assert_eq!(
+        fx.git("r", &["rev-parse", "--abbrev-ref", "feature@{upstream}"])
+            .trim(),
+        "mio/feature",
+        "il tracking segue la rinomina"
+    );
+
+    b.remove_remote(&h, "mio").unwrap();
+    assert_eq!(fx.git("r", &["remote"]), "origin\n");
+    assert!(
+        !b.branch_names(&h)
+            .unwrap()
+            .remote
+            .iter()
+            .any(|r| r.starts_with("mio/"))
+    );
+    assert!(b.remove_remote(&h, "mio").is_err());
+}
+
+/// M7: righe di contesto e spazi ignorati scelti nelle impostazioni. Lo staging parziale deve funzionare con
+/// qualunque contesto ammesso (1–10): `git apply` riceve hunk con meno contesto del solito.
+#[test]
+fn diff_options_context_and_whitespace() {
+    use harmonia_core::diff::DiffOptions;
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/doc.txt", &lines(20));
+    fx.commit_all("r", "base");
+    let changed = lines(20)
+        .replace("riga 3\n", "riga TRE\n")
+        .replace("riga 5\n", "riga CINQUE\n")
+        .replace("riga 12\n", "    riga 12\n")
+        .replace("riga 16\n", "riga 16\nriga nuova\n");
+    fx.write("r/doc.txt", &changed);
+    let (b, h) = fx.open("r");
+    let doc = gp("doc.txt");
+    let with = |context: u32, ignore_whitespace: bool| {
+        b.working_patch_with(
+            &h,
+            &doc,
+            false,
+            false,
+            &DiffOptions {
+                context,
+                ignore_whitespace,
+            },
+        )
+        .unwrap()
+    };
+
+    assert_eq!(with(10, false).hunks.len(), 1, "contesto 10: tutto in un blocco");
+    let narrow = with(1, false);
+    assert_eq!(narrow.hunks.len(), 3, "contesto 1: righe 3-5, riga 12, riga 16");
+    assert!(
+        with(1, true).hunks.iter().all(|h| h
+            .lines
+            .iter()
+            .all(|l| !String::from_utf8_lossy(&l.content).contains("12"))),
+        "spazi ignorati: la riga solo re-indentata non è una modifica"
+    );
+    assert_eq!(with(0, false).hunks.len(), 3, "contesto 0 portato a 1");
+
+    // Stage della sola riga 5 (primo blocco) e della riga aggiunta (ultimo blocco) con contesto 1.
+    let last = narrow.hunks.len() - 1;
+    let sel = vec![
+        (
+            0,
+            HunkSelection::Lines(
+                pick(&narrow, 0, "5")
+                    .union(&pick(&narrow, 0, "CINQUE"))
+                    .copied()
+                    .collect(),
+            ),
+        ),
+        (last, HunkSelection::Lines(pick(&narrow, last, "nuova"))),
+    ];
+    b.apply_patch(
+        &h,
+        narrow.select(&sel, Direction::Forward).unwrap(),
+        PatchTarget::Stage,
+    )
+    .unwrap();
+    assert_eq!(
+        index_content(&fx, "r", "doc.txt"),
+        lines(20)
+            .replace("riga 5\n", "riga CINQUE\n")
+            .replace("riga 16\n", "riga 16\nriga nuova\n")
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.path("r/doc.txt")).unwrap(),
+        changed,
+        "il file non cambia"
+    );
+}
