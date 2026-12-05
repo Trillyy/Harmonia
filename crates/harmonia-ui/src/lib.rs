@@ -16,6 +16,7 @@ mod file_menu;
 mod file_view;
 mod fonts;
 mod gitignore;
+mod history_filter;
 mod history_view;
 mod icons;
 mod layout;

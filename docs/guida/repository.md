@@ -16,6 +16,24 @@ pagine mentre scorri, quindi anche i repository con centinaia di migliaia di com
 L'ordine **automatico** tiene insieme i commit di ciascun ramo (come `git log --topo-order`); **per data** li
 ordina solo per data.
 
+### Filtri
+
+Sopra la lista c'è la barra dei filtri. I filtri si combinano: un commit compare solo se li passa tutti.
+
+- **Messaggio o SHA**: commit il cui oggetto (la prima riga del messaggio) contiene tutte le parole scritte,
+  senza badare alle maiuscole. Se scrivi almeno 4 cifre esadecimali trovi anche il commit con lo SHA che inizia
+  così. Per cercare nel corpo del messaggio usa la scheda **Ricerca**.
+- **Autore**: solo i commit di un autore.
+- **Branch**: solo i commit raggiungibili dal branch scelto (anche remoto) o da HEAD. È l'unico filtro che lascia
+  visibile il grafo.
+- **File o cartella**: scrivi un percorso dalla radice del repo (per esempio `src/main.rs` o `docs`) e premi
+  Invio. Restano i commit che l'hanno modificato, in qualunque branch. Nei repository grandi la ricerca può
+  richiedere qualche secondo; intanto compare un indicatore di attesa.
+
+Con i filtri su messaggio, autore o percorso il grafo viene nascosto, perché i commit mostrati non sono uno di
+seguito all'altro. La barra di stato indica quanti commit restano su quelli totali. **Azzera filtri** li toglie
+tutti. I filtri restano attivi quando la history si aggiorna dopo un commit, un fetch o un checkout.
+
 Un clic su un commit ne mostra il dettaglio nel pannello sotto: autore, data, genitori, messaggio completo e i
 file cambiati. Scegli un file per vederne il diff, con l'evidenziazione della sintassi e le parole cambiate
 messe in risalto. Per i commit di merge i file sono confrontati con il primo genitore.

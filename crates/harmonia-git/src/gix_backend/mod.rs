@@ -512,6 +512,15 @@ impl GitBackend for GixBackend {
         crate::advanced::grep_log(handle, words, authors, limit, cancel)
     }
 
+    fn commits_touching(
+        &self,
+        handle: &RepoHandle,
+        path: &str,
+        cancel: &Cancel,
+    ) -> Result<Vec<Oid>, GitError> {
+        crate::advanced::commits_touching(handle, path, cancel)
+    }
+
     fn file_history(
         &self,
         handle: &RepoHandle,

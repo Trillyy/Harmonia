@@ -114,6 +114,27 @@ fn split_tips(repo: &gix::Repository) -> Result<Tips, GitError> {
     Ok(Tips { branches, tags })
 }
 
+/// Punti di partenza scelti dall'utente (branch, tag, `HEAD`, SHA), risolti al commit a cui puntano.
+fn chosen_tips(repo: &gix::Repository, revs: &[String]) -> Result<Tips, GitError> {
+    let mut branches = Vec::with_capacity(revs.len());
+    for rev in revs {
+        let id = repo
+            .rev_parse_single(rev.as_str())
+            .map_err(|e| GitError::Refs(format!("{rev}: {e}")))?
+            .object()
+            .and_then(|o| o.peel_to_commit())
+            .map_err(|e| GitError::Refs(format!("{rev}: {e}")))?
+            .id;
+        branches.push(id);
+    }
+    branches.sort();
+    branches.dedup();
+    Ok(Tips {
+        branches,
+        tags: Vec::new(),
+    })
+}
+
 /// Tutti i punti di partenza (branch, remote, tag, HEAD).
 fn tips(repo: &gix::Repository) -> Result<Vec<gix::ObjectId>, GitError> {
     let Tips { mut branches, tags } = split_tips(repo)?;
@@ -129,7 +150,10 @@ pub(super) fn log(
     cancel: &Cancel,
     sink: &mut dyn FnMut(LogEvent),
 ) -> Result<LogOutcome, GitError> {
-    let Tips { branches, tags } = split_tips(repo)?;
+    let Tips { branches, tags } = match &query.revs {
+        Some(revs) => chosen_tips(repo, revs)?,
+        None => split_tips(repo)?,
+    };
     let all: Vec<gix::ObjectId> = branches.iter().chain(&tags).copied().collect();
     let (order, reason) = resolve_order(repo, &all, query.order);
     tracing::debug!(?order, %reason, "ordine dei commit");

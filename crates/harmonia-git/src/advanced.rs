@@ -314,6 +314,16 @@ fn parse_oid(hex: &str) -> Option<Oid> {
     Oid::from_bytes(&bytes?)
 }
 
+/// Commit di tutti i ref che hanno modificato `path` (vedi [`crate::GitBackend::commits_touching`]).
+pub(crate) fn commits_touching(repo: &RepoHandle, path: &str, cancel: &Cancel) -> Result<Vec<Oid>, GitError> {
+    let dir = repo.work_dir.clone().unwrap_or_else(|| repo.git_dir.clone());
+    // `:(top)`: il percorso è relativo alla radice del repo; `:(literal)` niente glob, come lo scrive l'utente.
+    let spec = format!(":(top,literal){}", path.trim_matches('/'));
+    let args = ["log", "--all", "--format=%H", "--", spec.as_str()];
+    let out = run(&dir, &args, GREP_TIMEOUT, cancel, &mut |_| {})?;
+    Ok(out.lines().filter_map(|l| parse_oid(l.trim())).collect())
+}
+
 /// Commit che hanno toccato `path`, dal più recente, seguendo i rename.
 pub(crate) fn file_history(
     repo: &RepoHandle,

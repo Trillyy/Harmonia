@@ -453,6 +453,7 @@ Ogni milestone termina con una build utilizzabile e con l'audit dei test descrit
 - [x] Barra dei menu (File, Modifica, Visualizza, Repository, Workspace, Aiuto). Le voci producono gli stessi `Command` della palette. Toolbar alleggerita: tolti il campo del percorso (ora File → Apri repository…, Ctrl+O) e il menu Aspetto. Nuove azioni rimappabili: Impostazioni, Apri repository, Esci. Zoom con Ctrl +/− (quello di egui) salvato nelle impostazioni
 - [x] Dialoghi nativi «Sfoglia…» per i percorsi (`rfd` 0.18, MIT; su Linux portale XDG). Richiede Rust 1.95
 - [x] Proposte aggiuntive: Clona repository dal menu File (si apre a clone finito), Nuovo tag sul singolo repo, barra laterale nascondibile, Informazioni su Harmonia
+- [x] Filtri della history (§2.1): messaggio o SHA, autore, branch, percorso. **Deciso:** il branch ricarica la history partendo solo da lì (`LogQuery::revs`), così il grafo resta valido; messaggio e autore filtrano le righe già in memoria, a blocchi di al più 4 ms per frame; il percorso usa `git log --all -- :(top,literal)percorso` in background, annullabile (`GitBackend::commits_touching`). Con questi tre filtri il grafo è nascosto. Il testo cerca solo l'oggetto del commit: il corpo resta alla Ricerca (che usa `git log --grep`)
 - [ ] Audit dei test di fine milestone (§7): operazioni sui remote nel backend, `add_remote_op` con errori parziali, impostazioni lette da un `settings.toml` vecchio, diff con spazi ignorati e contesti diversi (patch di staging comprese)
 
 > Misure M7: primo frame 178–202 ms (invariato).

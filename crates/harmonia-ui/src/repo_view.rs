@@ -284,7 +284,7 @@ impl RepoView {
                 let requested = open.watch.as_ref().map_or(0, RepoWatch::take);
                 if requested & repo_watch::FULL != 0 {
                     tracing::debug!("riferimenti cambiati: ricarico la history");
-                    open.history = HistoryView::open(Arc::clone(&self.backend), open.handle.clone(), ctx);
+                    open.history.reload(ctx);
                     if let Some(reflog) = &mut open.reflog {
                         reflog.reload(ctx);
                     }
@@ -380,7 +380,7 @@ impl RepoView {
                     open.checkout_failed = Some(failure);
                 }
                 if after.reload_history {
-                    open.history = HistoryView::open(Arc::clone(&self.backend), open.handle.clone(), ctx);
+                    open.history.reload(ctx);
                 }
                 if after.refresh_status {
                     open.refresh_again = true;
@@ -416,7 +416,7 @@ impl RepoView {
     /// Ricarica la history (nuovi commit o branch).
     pub fn reload_history(&mut self, ctx: &egui::Context) {
         if let State::Open(open) = &mut self.state {
-            open.history = HistoryView::open(Arc::clone(&self.backend), open.handle.clone(), ctx);
+            open.history.reload(ctx);
         }
     }
 

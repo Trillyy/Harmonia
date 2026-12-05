@@ -15,9 +15,14 @@ use harmonia_git::history::HistoryLoader;
 use harmonia_git::{GitBackend, LogQuery};
 use harmonia_theme::Theme;
 
+use crate::history_filter::HistoryFilter;
+
 #[derive(Debug)]
 pub struct HistoryView {
+    backend: Arc<dyn GitBackend>,
+    repo: RepoHandle,
     loader: HistoryLoader,
+    /// Indice in [`History::rows`] (non nella lista filtrata).
     selected: Option<usize>,
     /// Riga su cui è stato aperto il menu contestuale.
     menu_row: Option<usize>,
@@ -25,6 +30,9 @@ pub struct HistoryView {
     action: Option<HistoryAction>,
     /// Commit da selezionare e mostrare appena è caricato (da ricerca o timeline).
     reveal: Option<harmonia_core::Oid>,
+    /// Commit da riselezionare dopo un ricaricamento, senza scorrere.
+    reselect: Option<harmonia_core::Oid>,
+    filter: HistoryFilter,
     /// Benchmark di scroll (`HARMONIA_BENCH_SCROLL=1`): offset forzato a ogni frame.
     pub bench_offset: Option<f32>,
 }
@@ -58,8 +66,21 @@ pub enum HistoryAction {
 
 impl HistoryView {
     /// Seleziona `id` e scorre fino a lui (anche se la history è ancora in caricamento).
+    /// I filtri vengono tolti, altrimenti il commit potrebbe non essere nella lista.
     pub fn reveal(&mut self, id: harmonia_core::Oid) {
         self.reveal = Some(id);
+        if self.filter.is_active() {
+            self.filter.clear();
+        }
+    }
+
+    /// Ricarica la history (ref cambiati, nuovo commit…) tenendo filtri e commit selezionato.
+    pub fn reload(&mut self, ctx: &egui::Context) {
+        self.reselect = self.selected_commit().or(self.reselect);
+        self.selected = None;
+        self.menu_row = None;
+        self.loader = spawn_loader(&self.backend, &self.repo, self.filter.branch(), ctx);
+        self.filter.history_reloaded(&self.backend, &self.repo, ctx);
     }
 
     pub fn take_action(&mut self) -> Option<HistoryAction> {
@@ -89,19 +110,18 @@ const MAX_GRAPH_COLS: f32 = 40.0;
 
 impl HistoryView {
     pub fn open(backend: Arc<dyn GitBackend>, repo: RepoHandle, ctx: &egui::Context) -> Self {
-        let ctx = ctx.clone();
-        let query = LogQuery {
-            order: commit_order(),
-            ..LogQuery::default()
-        };
-        let loader = HistoryLoader::spawn(backend, repo, query, move || ctx.request_repaint());
+        let loader = spawn_loader(&backend, &repo, None, ctx);
         Self {
+            backend,
+            repo,
             loader,
             selected: None,
             bench_offset: None,
             menu_row: None,
             action: None,
             reveal: None,
+            reselect: None,
+            filter: HistoryFilter::default(),
         }
     }
 
@@ -109,6 +129,10 @@ impl HistoryView {
     pub fn status(&self) -> String {
         let h = self.read();
         let n = tr().format_thousands(h.len());
+        if let Some(rows) = self.filter.rows() {
+            let shown = tr().format_thousands(rows.len());
+            return tr().hist_filtered(&shown, &n, self.filter.is_scanning(&h));
+        }
         let metrics = crate::prefs::get().show_metrics;
         let first = h
             .first_page
@@ -138,8 +162,20 @@ impl HistoryView {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        if self.filter.take_branch_changed() {
+            self.reload(ui.ctx());
+        }
         let history = self.loader.history.clone();
         let h = history.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        let bar = self.filter.bar(ui, theme, &h);
+        if bar.path_submitted {
+            self.filter.start_path_search(&self.backend, &self.repo, ui.ctx());
+        }
+        ui.add_space(4.0);
+        if self.filter.update(&h) {
+            ui.ctx().request_repaint();
+        }
         if let LoadState::Failed(e) = &h.state {
             ui.colored_label(theme.ui.error, e);
             return;
@@ -148,6 +184,25 @@ impl HistoryView {
         let font = FontId::proportional(theme.typography.size);
         let mono = FontId::monospace(theme.typography.size);
 
+        // Righe mostrate: tutte, o solo quelle che passano i filtri (indici in `h.rows`).
+        let index = self.filter.rows();
+        let len = index.map_or(h.len(), <[u32]>::len);
+        let abs = |d: usize| index.map_or(d, |rows| rows[d] as usize);
+        let display_of = |i: usize| match index {
+            #[allow(clippy::cast_possible_truncation)]
+            Some(rows) => rows.binary_search(&(i as u32)).ok(),
+            None => Some(i),
+        };
+
+        // Commit da riselezionare dopo un ricaricamento.
+        if let Some(id) = self.reselect {
+            if let Some(i) = h.rows.iter().position(|r| r.id == id) {
+                self.selected = Some(i);
+                self.reselect = None;
+            } else if !matches!(h.state, LoadState::Loading) {
+                self.reselect = None;
+            }
+        }
         // Commit richiesto da fuori: quando compare tra le righe caricate lo si seleziona e lo si porta in vista.
         let mut scroll_to = None;
         if let Some(id) = self.reveal
@@ -156,11 +211,16 @@ impl HistoryView {
             self.selected = Some(i);
             self.reveal = None;
             #[allow(clippy::cast_precision_loss)]
-            {
-                scroll_to = Some((i as f32 * row_h - row_h * 3.0).max(0.0));
+            if let Some(d) = display_of(i) {
+                scroll_to = Some((d as f32 * row_h - row_h * 3.0).max(0.0));
             }
         } else if self.reveal.is_some() && !matches!(h.state, LoadState::Loading) {
             self.reveal = None; // non raggiungibile dai ref: niente da mostrare
+        }
+
+        if index.is_some_and(<[u32]>::is_empty) && !self.filter.is_scanning(&h) {
+            ui.label(RichText::new(tr().hist_filter_none()).color(theme.ui.text_muted));
+            return;
         }
 
         let columns = Column::visible(ui.ctx(), &Column::HISTORY);
@@ -174,13 +234,13 @@ impl HistoryView {
                 }
                 if let Some(offset) = self.bench_offset {
                     #[allow(clippy::cast_precision_loss)]
-                    let content = (h.len().max(1) as f32 * row_h - 800.0).max(1.0);
+                    let content = (len.max(1) as f32 * row_h - 800.0).max(1.0);
                     area = area.vertical_scroll_offset(offset % content);
                 }
                 area
             }
             .auto_shrink(false)
-            .show_rows(ui, row_h, h.len(), |ui, range| {
+            .show_rows(ui, row_h, len, |ui, range| {
                 let width = ui.available_width();
                 #[allow(clippy::cast_precision_loss)]
                 let size = vec2(width, row_h * range.len() as f32);
@@ -193,11 +253,15 @@ impl HistoryView {
                 };
 
                 // Selezione e hover.
-                let pointer_row = response.hover_pos().map(|p| {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let offset = ((p.y - rect.top()) / row_h) as usize;
-                    range.start + offset
-                });
+                let pointer_row = response
+                    .hover_pos()
+                    .map(|p| {
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let offset = ((p.y - rect.top()) / row_h) as usize;
+                        range.start + offset
+                    })
+                    .filter(|&d| d < len)
+                    .map(abs);
                 if response.clicked() {
                     self.selected = pointer_row;
                 }
@@ -335,7 +399,8 @@ impl HistoryView {
                 if chosen.is_some() {
                     self.action = chosen;
                 }
-                for i in range.clone() {
+                for d in range.clone() {
+                    let i = abs(d);
                     let fill = if Some(i) == self.selected {
                         theme.ui.selection_bg
                     } else if Some(i) == pointer_row {
@@ -343,11 +408,19 @@ impl HistoryView {
                     } else {
                         continue;
                     };
-                    painter.rect_filled(row_rect(i), 0.0, fill);
+                    painter.rect_filled(row_rect(d), 0.0, fill);
                 }
 
-                // Grafo.
-                let vis = h.graph.visible(range.clone());
+                // Grafo (solo senza filtri sulle righe: le righe filtrate non sono consecutive).
+                let vis = if index.is_some() {
+                    harmonia_core::graph::Visible {
+                        nodes: &[],
+                        edges: &[],
+                        spans: Vec::new(),
+                    }
+                } else {
+                    h.graph.visible(range.clone())
+                };
                 let cols = vis
                     .nodes
                     .iter()
@@ -357,7 +430,11 @@ impl HistoryView {
                     .max()
                     .map_or(1.0, |c| f32::from(c) + 1.0)
                     .min(MAX_GRAPH_COLS);
-                let graph_w = GRAPH_PAD * 2.0 + cols * LANE_W;
+                let graph_w = if index.is_some() {
+                    GRAPH_PAD
+                } else {
+                    GRAPH_PAD * 2.0 + cols * LANE_W
+                };
                 let graph_rect = Rect::from_min_size(rect.min, vec2(graph_w, rect.height()));
                 let gp = painter.with_clip_rect(graph_rect);
                 let x = |col: u16| rect.left() + GRAPH_PAD + (f32::from(col) + 0.5) * LANE_W;
@@ -434,9 +511,9 @@ impl HistoryView {
                 let placed = place(&columns, rect.right() - 8.0);
                 let message_end = placed.first().map_or(rect.right() - 8.0, |(_, x, _)| x - 12.0);
                 let muted = theme.ui.text_muted;
-                for i in range.clone() {
-                    let row = &h.rows[i];
-                    let r = row_rect(i);
+                for d in range.clone() {
+                    let row = &h.rows[abs(d)];
+                    let r = row_rect(d);
                     let cy = r.center().y;
                     let mut cursor = rect.left() + graph_w + 4.0;
                     let summary_clip = Rect::from_x_y_ranges(cursor..=message_end, r.y_range());
@@ -643,6 +720,24 @@ fn ref_badge(
     painter.rect(rect, 3.0, fill, Stroke::new(1.0, color), egui::StrokeKind::Inside);
     painter.galley(rect.min + pad, galley, color);
     rect.width()
+}
+
+/// Avvia il caricamento della history, da tutti i ref o solo da `branch`.
+fn spawn_loader(
+    backend: &Arc<dyn GitBackend>,
+    repo: &RepoHandle,
+    branch: Option<&str>,
+    ctx: &egui::Context,
+) -> HistoryLoader {
+    let ctx = ctx.clone();
+    let query = LogQuery {
+        order: commit_order(),
+        revs: branch.map(|b| vec![b.to_owned()]),
+        ..LogQuery::default()
+    };
+    HistoryLoader::spawn(Arc::clone(backend), repo.clone(), query, move || {
+        ctx.request_repaint()
+    })
 }
 
 /// Ordine dei commit: `HARMONIA_COMMIT_ORDER=auto|date|git-date|topo` (default `auto`).

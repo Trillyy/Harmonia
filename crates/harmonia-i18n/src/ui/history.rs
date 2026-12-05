@@ -53,6 +53,21 @@ strings! {
     hist_col_resize => "Trascina per ridimensionare, doppio clic per la larghezza iniziale", "Drag to resize, double-click for the default width";
     hist_col_columns => "Colonne", "Columns";
 
+    // Filtri della history
+    hist_filter_text_hint => "Filtra per messaggio o SHA", "Filter by message or SHA";
+    hist_filter_text_help => "Commit il cui oggetto contiene tutte le parole (maiuscole indifferenti), oppure il cui SHA inizia così. Il corpo del messaggio si cerca dalla scheda Ricerca.", "Commits whose subject contains all the words (case-insensitive), or whose SHA starts like this. Search the message body from the Search tab.";
+    hist_filter_all_authors => "Tutti gli autori", "All authors";
+    hist_filter_all_branches => "Tutti i branch", "All branches";
+    hist_filter_head => "HEAD (branch corrente)", "HEAD (current branch)";
+    hist_filter_branch_help => "Solo i commit raggiungibili dal branch scelto; il grafo resta visibile", "Only commits reachable from the chosen branch; the graph stays visible";
+    hist_filter_path_hint => "File o cartella", "File or folder";
+    hist_filter_path_help => "Percorso dalla radice del repo (es. src/main.rs o docs). Premi Invio per mostrare solo i commit che l'hanno modificato.", "Path from the repo root (e.g. src/main.rs or docs). Press Enter to show only the commits that changed it.";
+    hist_filter_path_searching => "Ricerca dei commit che modificano il percorso…", "Finding the commits that change the path…";
+    hist_filter_path_failed => "Percorso non valido", "Invalid path";
+    hist_filter_clear => "Azzera filtri", "Clear filters";
+    hist_filter_no_graph => "grafo nascosto con il filtro", "graph hidden while filtering";
+    hist_filter_none => "Nessun commit corrisponde ai filtri", "No commits match the filters";
+
     // Dettaglio del commit
     detail_loading => "Caricamento del commit…", "Loading the commit…";
     detail_computing_diff => "Calcolo del diff…", "Computing the diff…";
@@ -110,6 +125,24 @@ impl Tr {
             self,
             format!("{n} commit · {order} · caricati in {ms} ms{first} · {cols} colonne max"),
             format!("{n} commits · {order} · loaded in {ms} ms{first} · {cols} columns max")
+        )
+    }
+
+    pub fn hist_filtered(self, shown: &str, n: &str, scanning: bool) -> String {
+        choose!(
+            self,
+            format!(
+                "{shown} di {n} commit · {}",
+                if scanning {
+                    "filtro in corso…"
+                } else {
+                    "filtrati"
+                }
+            ),
+            format!(
+                "{shown} of {n} commits · {}",
+                if scanning { "filtering…" } else { "filtered" }
+            )
         )
     }
 

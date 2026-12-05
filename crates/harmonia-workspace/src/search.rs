@@ -64,6 +64,7 @@ impl RepoIndex {
             order: CommitOrder::Date,
             first_batch: 4096,
             batch: 4096,
+            revs: None,
         };
         let outcome = backend
             .log(&repo, &query, cancel, &mut |event| {

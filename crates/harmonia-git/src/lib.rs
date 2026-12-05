@@ -69,6 +69,8 @@ pub struct LogQuery {
     /// Dimensione del primo blocco: piccola, perché la UI mostri subito qualcosa.
     pub first_batch: usize,
     pub batch: usize,
+    /// Revisioni da cui partire (branch, tag, `HEAD`, SHA). `None`: tutti i branch, i remote, i tag e HEAD.
+    pub revs: Option<Vec<String>>,
 }
 
 impl Default for LogQuery {
@@ -77,6 +79,7 @@ impl Default for LogQuery {
             order: CommitOrder::Auto,
             first_batch: 200,
             batch: 1024,
+            revs: None,
         }
     }
 }
@@ -302,6 +305,10 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         limit: usize,
         cancel: &Cancel,
     ) -> Result<Vec<CommitSummary>, GitError>;
+
+    /// Commit di tutti i ref che hanno modificato `path` (file o cartella, relativo alla radice del repo), come
+    /// `git log --all -- path`. Annullabile (il processo git viene chiuso).
+    fn commits_touching(&self, repo: &RepoHandle, path: &str, cancel: &Cancel) -> Result<Vec<Oid>, GitError>;
 
     // --- File ---
 

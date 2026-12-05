@@ -408,6 +408,7 @@ fn log_streams_children_before_parents_and_can_be_cancelled() {
             order,
             first_batch: 2,
             batch: 3,
+            revs: None,
         };
         let outcome = backend
             .log(&handle, &query, &Cancel::default(), &mut |e| match e {
@@ -541,6 +542,7 @@ fn log_includes_tag_only_commits_once() {
             order,
             first_batch: 1,
             batch: 1,
+            revs: None,
         };
         backend
             .log(&handle, &query, &Cancel::default(), &mut |e| {
