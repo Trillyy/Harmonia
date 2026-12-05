@@ -75,6 +75,26 @@ impl RepoEntry {
     }
 }
 
+/// Identità git (`user.name`, `user.email`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    pub name: String,
+    pub email: String,
+}
+
+impl Identity {
+    /// Nome non vuoto ed email con una `@`.
+    pub fn is_valid(&self) -> bool {
+        !self.name.trim().is_empty() && self.email.trim().contains('@')
+    }
+}
+
+impl std::fmt::Display for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} <{}>", self.name, self.email)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
     pub id: WorkspaceId,
@@ -82,6 +102,10 @@ pub struct Workspace {
     /// Tema usato quando il workspace è attivo (sostituisce quello globale). `None` = tema globale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// Identità git dei repo del workspace: si scrive nella configurazione locale di ogni repo con l'operazione
+    /// di massa e in quelli clonati nel workspace. Personale: non va nel manifest condiviso.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<Identity>,
     #[serde(default, rename = "repo")]
     pub repos: Vec<RepoEntry>,
 }
@@ -92,6 +116,7 @@ impl Workspace {
             id: WorkspaceId::generate(),
             name: name.into(),
             theme: None,
+            identity: None,
             repos: Vec::new(),
         }
     }

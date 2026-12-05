@@ -37,12 +37,41 @@ strings! {
     out_no_url => "nessun URL", "no URL";
     out_folder_exists => "cartella già presente", "folder already exists";
     out_cloned => "clonato", "cloned";
+    out_identity_same => "identità già impostata", "identity already set";
     out_output_truncated => "[…output troncato, ultime righe]", "[…output truncated, last lines]";
     out_killed_by_signal => "[terminato da un segnale]", "[killed by a signal]";
     out_nothing_new => "nessuna novità", "nothing new";
 }
 
 impl Tr {
+    pub fn out_identity_set(self, identity: &str) -> String {
+        choose!(self, format!("impostata: {identity}"), format!("set: {identity}"))
+    }
+
+    pub fn out_identity_replaced(self, before: &str) -> String {
+        choose!(
+            self,
+            format!("impostata (prima: {before})"),
+            format!("set (was: {before})")
+        )
+    }
+
+    pub fn out_cloned_identity(self, identity: &str) -> String {
+        choose!(
+            self,
+            format!("clonato · identità {identity}"),
+            format!("cloned · identity {identity}")
+        )
+    }
+
+    pub fn out_cloned_identity_failed(self, e: impl std::fmt::Display) -> String {
+        choose!(
+            self,
+            format!("clonato · identità non impostata: {e}"),
+            format!("cloned · identity not set: {e}")
+        )
+    }
+
     pub fn out_remote_added(self, url: &str) -> String {
         choose!(self, format!("aggiunto: {url}"), format!("added: {url}"))
     }

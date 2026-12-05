@@ -86,6 +86,20 @@ git@github.com:mio-fork/{repo}.git
 L'anteprima mostra l'URL risolto per ogni repository. I repository che hanno già un remote con quel nome vengono
 saltati. Con *Fetch dopo l'aggiunta* Harmonia ne scarica subito i branch.
 
+## Imposta identità git
+
+Scrive nome ed email (`user.name` e `user.email`) nella configurazione di ogni repo selezionato. Valgono per i
+commit fatti da Harmonia e da terminale, al posto dell'identità globale: utile, per esempio, per usare l'email di
+lavoro solo nei repo di un cliente. I repo che hanno già questa identità vengono saltati; il report dice quale
+identità c'era prima.
+
+Con **Ricorda come identità del workspace** (attivo di default) il workspace la ricorda: la ripropone la volta
+successiva e la scrive anche nei repo clonati dopo nel workspace (con **Clona i mancanti** o aggiungendo URL).
+
+La stessa operazione si apre col tasto destro sul workspace → **Identità git** → **Imposta nei repo…**. Da lì si
+vede l'identità ricordata e con **Dimentica** la si toglie dal workspace; i repo dove era già scritta la
+mantengono.
+
 ## Esegui comando
 
 Esegue un comando nella cartella di ogni repository, per esempio `cargo build`, `mvn -q test` o `npm ci`, e ne

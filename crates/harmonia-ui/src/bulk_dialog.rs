@@ -15,6 +15,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::RepoEntry;
 use harmonia_workspace::bulk::RepoOp;
 use harmonia_workspace::coordinated::{self, MissingBranch};
+use harmonia_workspace::model::Identity;
 use harmonia_workspace::ops::RepoSnapshot;
 
 /// Operazioni disponibili.
@@ -31,10 +32,11 @@ pub enum BulkKind {
     Clone,
     Command,
     AddRemote,
+    Identity,
 }
 
 impl BulkKind {
-    pub const MENU: [BulkKind; 11] = [
+    pub const MENU: [BulkKind; 12] = [
         Self::CreateBranch,
         Self::Checkout,
         Self::DeleteBranch,
@@ -45,6 +47,7 @@ impl BulkKind {
         Self::DeleteTag,
         Self::Clone,
         Self::AddRemote,
+        Self::Identity,
         Self::Command,
     ];
 
@@ -61,6 +64,7 @@ impl BulkKind {
             Self::Clone => tr().bulk_clone_missing(),
             Self::Command => tr().bulk_run_command(),
             Self::AddRemote => tr().bulk_add_remote(),
+            Self::Identity => tr().bulk_identity(),
         }
     }
 
@@ -101,6 +105,11 @@ pub struct BulkDialog {
     fetch_after: bool,
     remote: Option<String>,
     remotes: Vec<String>,
+    /// Identità del workspace: proposta in «Imposta identità», scritta nei repo clonati.
+    identity: Option<Identity>,
+    identity_name: String,
+    identity_email: String,
+    remember_identity: bool,
 }
 
 /// Operazione pronta da avviare.
@@ -111,6 +120,8 @@ pub struct Launch {
     pub op: Arc<RepoOp<String>>,
     /// Comando da ricordare tra i recenti.
     pub command: Option<String>,
+    /// Identità da salvare nel workspace.
+    pub identity: Option<Identity>,
 }
 
 impl BulkDialog {
@@ -136,6 +147,27 @@ impl BulkDialog {
             fetch_after: true,
             remote: None,
             remotes: Vec::new(),
+            identity: None,
+            identity_name: String::new(),
+            identity_email: String::new(),
+            remember_identity: true,
+        }
+    }
+
+    /// Identità del workspace, proposta nei campi.
+    pub fn with_identity(mut self, workspace: Option<Identity>) -> Self {
+        if let Some(i) = &workspace {
+            self.identity_name.clone_from(&i.name);
+            self.identity_email.clone_from(&i.email);
+        }
+        self.identity = workspace;
+        self
+    }
+
+    fn typed_identity(&self) -> Identity {
+        Identity {
+            name: self.identity_name.trim().to_owned(),
+            email: self.identity_email.trim().to_owned(),
         }
     }
 
@@ -156,6 +188,7 @@ impl BulkDialog {
             BulkKind::Tag | BulkKind::DeleteTag => crate::repo_view::valid_branch_name(&self.name),
             BulkKind::Commit => !self.message.trim().is_empty(),
             BulkKind::Command => !self.command.trim().is_empty(),
+            BulkKind::Identity => self.typed_identity().is_valid(),
             BulkKind::AddRemote => {
                 let n = self.name.trim();
                 crate::repo_view::valid_branch_name(n)
@@ -173,6 +206,14 @@ impl BulkDialog {
                 (None, _) => Plan::Skip(tr().out_no_url().into()),
                 (Some(_), true) => Plan::Skip(tr().plan_already_present().into()),
                 (Some(url), false) => Plan::Run(tr().plan_clone_from(url)),
+            };
+        }
+        if self.kind == BulkKind::Identity {
+            // La configurazione dei repo non è nello stato letto dalla dashboard: lo dirà il report.
+            return if entry.path.is_dir() {
+                Plan::Run(tr().plan_identity_check().into())
+            } else {
+                Plan::Skip(tr().out_missing_folder().into())
             };
         }
         if self.kind == BulkKind::Command {
@@ -319,7 +360,7 @@ impl BulkDialog {
                     Plan::Run(coordinated::remote_url(&self.url_template, entry))
                 }
             }
-            BulkKind::Clone | BulkKind::Command => Plan::Unknown,
+            BulkKind::Clone | BulkKind::Command | BulkKind::Identity => Plan::Unknown,
         }
     }
 
@@ -479,6 +520,28 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_remote_template_note()).small());
                 ui.checkbox(&mut self.fetch_after, tr().remote_fetch_after());
             }
+            BulkKind::Identity => {
+                egui::Grid::new("bulk-identity").num_columns(2).show(ui, |ui| {
+                    ui.label(tr().bulk_identity_name());
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.identity_name)
+                            .hint_text("Ada Lovelace")
+                            .desired_width(320.0),
+                    )
+                    .text_menu();
+                    ui.end_row();
+                    ui.label(tr().bulk_identity_email());
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.identity_email)
+                            .hint_text("ada@example.com")
+                            .desired_width(320.0),
+                    )
+                    .text_menu();
+                    ui.end_row();
+                });
+                ui.label(RichText::new(tr().bulk_identity_note()).small());
+                ui.checkbox(&mut self.remember_identity, tr().bulk_identity_remember());
+            }
             BulkKind::Command => {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.command)
@@ -550,7 +613,12 @@ impl BulkDialog {
             ),
             BulkKind::Clone => (
                 tr().clone_label().to_owned(),
-                coordinated::clone_op(backend),
+                coordinated::clone_op(backend, self.identity.clone()),
+                None,
+            ),
+            BulkKind::Identity => (
+                tr().bulk_identity().to_owned(),
+                coordinated::identity_op(backend, self.typed_identity()),
                 None,
             ),
             BulkKind::AddRemote => (
@@ -578,6 +646,8 @@ impl BulkDialog {
             exclusive: self.kind.exclusive(),
             op,
             command,
+            identity: (self.kind == BulkKind::Identity && self.remember_identity)
+                .then(|| self.typed_identity()),
         }
     }
 

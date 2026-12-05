@@ -186,7 +186,7 @@ fn coordinated_tag_delete_local_and_remote() {
 fn batch_clone() {
     let fx = Fixture::new();
     cloned(&fx, "src");
-    let op = coordinated::clone_op(backend());
+    let op = coordinated::clone_op(backend(), None);
     let mut entry = RepoEntry::new(fx.path("out/copia"));
     entry.url = Some(fx.path("src.git").to_string_lossy().into_owned());
     assert!(matches!(

@@ -31,6 +31,10 @@ pub enum PanelAction {
     SetTheme(WorkspaceId, Option<String>),
     /// Aprire un repo singolo della barra laterale.
     OpenSingle(PathBuf),
+    /// Aprire «Imposta identità git» sui repo del workspace.
+    Identity(WorkspaceId),
+    /// Togliere l'identità ricordata dal workspace.
+    ForgetIdentity(WorkspaceId),
 }
 
 #[derive(Debug)]
@@ -375,6 +379,27 @@ impl WorkspacePanel {
                             }
                             if let Some(t) = chosen {
                                 actions.push(PanelAction::SetTheme(ws.id.clone(), t));
+                                ui.close();
+                            }
+                        });
+                        ui.menu_button(tr().ws_identity(), |ui| {
+                            let current = ws
+                                .identity
+                                .as_ref()
+                                .map_or_else(|| tr().ws_identity_none().to_owned(), ToString::to_string);
+                            ui.label(RichText::new(current).small().color(muted));
+                            ui.separator();
+                            if ui.button(tr().ws_identity_apply()).clicked() {
+                                actions.push(PanelAction::Identity(ws.id.clone()));
+                                ui.close();
+                            }
+                            if ws.identity.is_some()
+                                && ui
+                                    .button(tr().ws_identity_forget())
+                                    .on_hover_text(tr().ws_identity_forget_help())
+                                    .clicked()
+                            {
+                                actions.push(PanelAction::ForgetIdentity(ws.id.clone()));
                                 ui.close();
                             }
                         });

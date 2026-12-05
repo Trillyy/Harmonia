@@ -405,11 +405,13 @@ impl HarmoniaApp {
                     self.leave_workspace(ctx);
                     self.open_repo(&path, ctx);
                 }
-                PanelAction::Clone(_, entries) => {
+                PanelAction::Clone(id, entries) => {
                     if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
                         tracing::warn!("operazione in corso: clone rimandato (usa \"Clona i mancanti\")");
                     } else {
-                        let op = harmonia_workspace::coordinated::clone_op(Arc::clone(&self.backend));
+                        let identity = self.workspaces.get(&id).and_then(|w| w.identity.clone());
+                        let op =
+                            harmonia_workspace::coordinated::clone_op(Arc::clone(&self.backend), identity);
                         self.fetch = Some(BulkRun::start(
                             &self.runner,
                             tr().clone_label().into(),
@@ -419,6 +421,16 @@ impl HarmoniaApp {
                             ctx,
                         ));
                     }
+                }
+                PanelAction::Identity(id) => {
+                    self.select_workspace(&id, ctx);
+                    self.open_bulk(bulk_dialog::BulkKind::Identity);
+                }
+                PanelAction::ForgetIdentity(id) => {
+                    if let Some(ws) = self.workspaces.get_mut(&id) {
+                        ws.identity = None;
+                    }
+                    self.save_workspaces();
                 }
                 PanelAction::SetTheme(id, theme) => {
                     if let Some(ws) = self.workspaces.get_mut(&id) {
@@ -497,8 +509,16 @@ impl HarmoniaApp {
             bulk_dialog::BulkKind::PullAll | bulk_dialog::BulkKind::PushAll => d.remote_names(),
             _ => Vec::new(),
         };
-        self.bulk_dialog =
-            Some(bulk_dialog::BulkDialog::new(kind, targets, scope, recent).with_remotes(remotes));
+        let identity = self
+            .active_ws
+            .as_ref()
+            .and_then(|id| self.workspaces.get(id))
+            .and_then(|w| w.identity.clone());
+        self.bulk_dialog = Some(
+            bulk_dialog::BulkDialog::new(kind, targets, scope, recent)
+                .with_remotes(remotes)
+                .with_identity(identity),
+        );
     }
 
     fn show_bulk_dialog(&mut self, ctx: &egui::Context, theme: &harmonia_theme::Theme) {
@@ -512,6 +532,12 @@ impl HarmoniaApp {
         };
         self.bulk_dialog = None;
         let Some(launch) = result else { return };
+        if let Some(identity) = launch.identity
+            && let Some(ws) = self.active_ws.clone().and_then(|id| self.workspaces.get_mut(&id))
+        {
+            ws.identity = Some(identity);
+            self.save_workspaces();
+        }
         if let Some(cmd) = launch.command {
             self.settings.recent_commands.retain(|c| c != &cmd);
             self.settings.recent_commands.insert(0, cmd);

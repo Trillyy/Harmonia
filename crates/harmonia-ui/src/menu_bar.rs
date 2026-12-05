@@ -509,7 +509,7 @@ impl HarmoniaApp {
             self.open_repo(&path, ctx);
         }
         if let Some(entry) = clone {
-            let op = harmonia_workspace::coordinated::clone_op(std::sync::Arc::clone(&self.backend));
+            let op = harmonia_workspace::coordinated::clone_op(std::sync::Arc::clone(&self.backend), None);
             self.open_after_clone = Some(entry.path.clone());
             self.fetch = Some(crate::bulk_view::BulkRun::start(
                 &self.runner,

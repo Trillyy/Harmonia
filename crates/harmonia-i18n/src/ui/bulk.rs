@@ -12,6 +12,12 @@ strings! {
     bulk_clone_missing => "Clona i mancanti", "Clone missing";
     bulk_run_command => "Esegui comando", "Run command";
     bulk_add_remote => "Aggiungi remote", "Add remote";
+    bulk_identity => "Imposta identità git", "Set git identity";
+    bulk_identity_name => "Nome", "Name";
+    bulk_identity_email => "Email", "Email";
+    bulk_identity_note => "Scrive user.name e user.email nella configurazione di ogni repo (.git/config): valgono per i commit fatti da Harmonia e da terminale, al posto dell'identità globale. I repo che hanno già questa identità vengono saltati.", "Writes user.name and user.email into each repo's configuration (.git/config): they apply to commits made from Harmonia and from the terminal, instead of the global identity. Repos that already have this identity are skipped.";
+    bulk_identity_remember => "Ricorda come identità del workspace (anche per i repo clonati in seguito)", "Remember as the workspace identity (also for repos cloned later)";
+    plan_identity_check => "imposta, se diversa", "set, if different";
     bulk_remote_upstream => "Upstream di ogni repo", "Each repo's upstream";
     bulk_remote_note => "Con un remote scelto si usa il branch con lo stesso nome di quello corrente; i repo senza quel remote vengono saltati.", "With a chosen remote the branch with the same name as the current one is used; repos without that remote are skipped.";
     bulk_remote_template_note => "Nome del remote e URL. Nell'URL, {repo} diventa il nome della cartella di ogni repo e {name} il suo nome nel workspace. I repo che hanno già un remote con questo nome vengono saltati.", "Remote name and URL. In the URL, {repo} becomes each repo's folder name and {name} its name in the workspace. Repos that already have a remote with this name are skipped.";

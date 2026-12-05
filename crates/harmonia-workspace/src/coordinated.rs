@@ -14,11 +14,11 @@ use harmonia_core::repo::{
     Cancel, CommitOptions, Head, Progress, PullMode, PullOptions, PushOptions, RemoteTarget, RepoHandle,
     RepoStatus,
 };
-use harmonia_git::{GitBackend, GitError};
+use harmonia_git::{ConfigScope, GitBackend, GitError};
 
 use crate::bulk::{Outcome, RepoOp};
 use crate::command::{self, CommandError};
-use crate::model::RepoEntry;
+use crate::model::{Identity, RepoEntry};
 use crate::ops::network_timeout;
 
 /// Timeout dei comandi personalizzati (build e test possono essere lunghi).
@@ -348,8 +348,41 @@ pub fn delete_tag_op(backend: Arc<dyn GitBackend>, name: String, remote: bool) -
     })
 }
 
-/// Clona i repo che hanno un URL e una cartella mancante (o vuota).
-pub fn clone_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
+/// Scrive l'identità nella configurazione locale di ogni repo; salta quelli che ce l'hanno già.
+pub fn identity_op(backend: Arc<dyn GitBackend>, identity: Identity) -> Arc<RepoOp<String>> {
+    with_repo(backend, move |b, repo, _, _, _| {
+        let get = |key: &str| b.config_get(Some(repo), ConfigScope::Local, key).ok().flatten();
+        let (name, email) = (get("user.name"), get("user.email"));
+        if name.as_deref() == Some(identity.name.as_str())
+            && email.as_deref() == Some(identity.email.as_str())
+        {
+            return Ok(Outcome::Skipped(tr().out_identity_same().into()));
+        }
+        if let Err(e) = set_identity(b, repo, &identity) {
+            return Ok(Outcome::Failed(e.to_string()));
+        }
+        Ok(Outcome::Ok(match (name, email) {
+            (None, None) => tr().out_identity_set(&identity.to_string()),
+            (n, e) => {
+                tr().out_identity_replaced(&format!("{} <{}>", n.unwrap_or_default(), e.unwrap_or_default()))
+            }
+        }))
+    })
+}
+
+fn set_identity(b: &dyn GitBackend, repo: &RepoHandle, identity: &Identity) -> Result<(), GitError> {
+    b.config_set(Some(repo), ConfigScope::Local, "user.name", identity.name.trim())?;
+    b.config_set(
+        Some(repo),
+        ConfigScope::Local,
+        "user.email",
+        identity.email.trim(),
+    )
+}
+
+/// Clona i repo che hanno un URL e una cartella mancante (o vuota). Con `identity` (quella del workspace) la
+/// scrive nella configurazione del repo appena clonato.
+pub fn clone_op(backend: Arc<dyn GitBackend>, identity: Option<Identity>) -> Arc<RepoOp<String>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
             let Some(url) = &entry.url else {
@@ -359,18 +392,28 @@ pub fn clone_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
             if non_empty {
                 return Outcome::Skipped(tr().out_folder_exists().into());
             }
-            outcome(
-                backend
-                    .clone_repo(
-                        url,
-                        &entry.path,
-                        entry.branch.as_deref(),
-                        network_timeout(),
-                        cancel,
-                        progress,
-                    )
-                    .map(|()| tr().out_cloned().into()),
-            )
+            let cloned = backend.clone_repo(
+                url,
+                &entry.path,
+                entry.branch.as_deref(),
+                network_timeout(),
+                cancel,
+                progress,
+            );
+            if let Err(e) = cloned {
+                return outcome(Err(e));
+            }
+            let Some(identity) = &identity else {
+                return Outcome::Ok(tr().out_cloned().into());
+            };
+            // Il clone è riuscito comunque: un'identità non scritta è solo una nota.
+            match backend
+                .open(&entry.path)
+                .and_then(|repo| set_identity(backend.as_ref(), &repo, identity))
+            {
+                Ok(()) => Outcome::Ok(tr().out_cloned_identity(&identity.to_string())),
+                Err(e) => Outcome::Ok(tr().out_cloned_identity_failed(e)),
+            }
         },
     )
 }

@@ -39,6 +39,11 @@ strings! {
     ws_rename_menu => "Rinomina…", "Rename…";
     ws_theme => "Tema del workspace", "Workspace theme";
     ws_global_theme => "Tema globale", "Global theme";
+    ws_identity => "Identità git", "Git identity";
+    ws_identity_none => "Nessuna: si usa l'identità globale o quella di ogni repo", "None: the global identity or each repo's own is used";
+    ws_identity_apply => "Imposta nei repo…", "Set in the repos…";
+    ws_identity_forget => "Dimentica", "Forget";
+    ws_identity_forget_help => "Il workspace non la ricorda più e non la scrive nei repo clonati in seguito. I repo dove è già impostata la mantengono.", "The workspace no longer remembers it and won't write it into repos cloned later. Repos where it's already set keep it.";
     ws_delete_menu => "Elimina workspace…", "Delete workspace…";
     ws_empty_hint => "vuoto: tasto destro sul nome", "empty: right-click the name";
     ws_remove_repo => "Rimuovi dal workspace", "Remove from workspace";
