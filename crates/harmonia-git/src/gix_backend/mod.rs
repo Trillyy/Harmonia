@@ -856,6 +856,39 @@ impl GitBackend for GixBackend {
         crate::write::push(handle, options, timeout, cancel, progress)
     }
 
+    fn push_branches(
+        &self,
+        handle: &RepoHandle,
+        remote: &str,
+        branches: &[harmonia_core::repo::BranchPair],
+        force_with_lease: bool,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError> {
+        crate::write::push_branches(
+            handle,
+            remote,
+            branches,
+            force_with_lease,
+            timeout,
+            cancel,
+            progress,
+        )
+    }
+
+    fn fast_forward_branches(
+        &self,
+        handle: &RepoHandle,
+        remote: &str,
+        branches: &[harmonia_core::repo::BranchPair],
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError> {
+        crate::write::fast_forward_branches(handle, remote, branches, timeout, cancel, progress)
+    }
+
     fn ignored(&self, handle: &RepoHandle, paths: &[std::path::PathBuf]) -> Result<Vec<bool>, GitError> {
         let repo = Self::repo(handle)?;
         let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());

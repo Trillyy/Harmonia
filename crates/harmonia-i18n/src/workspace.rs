@@ -112,6 +112,14 @@ impl Tr {
         )
     }
 
+    pub fn out_branches_published(self, names: &str) -> String {
+        choose!(self, format!("pubblicati: {names}"), format!("pushed: {names}"))
+    }
+
+    pub fn out_branches_updated(self, names: &str) -> String {
+        choose!(self, format!("aggiornati: {names}"), format!("updated: {names}"))
+    }
+
     pub fn out_published_as(self, remote: &str, branch: &str) -> String {
         choose!(
             self,

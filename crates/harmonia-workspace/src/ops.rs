@@ -5,7 +5,9 @@ use harmonia_i18n::tr;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use harmonia_core::repo::{Cancel, CommitSummary, FetchSummary, Head, Progress, RepoHandle, RepoStatus};
+use harmonia_core::repo::{
+    BranchPair, Cancel, CommitSummary, FetchSummary, Head, Progress, RepoHandle, RepoStatus,
+};
 use harmonia_git::{GitBackend, GitError};
 
 use crate::bulk::{Outcome, RepoOp};
@@ -221,4 +223,89 @@ pub fn push_op(
             )
         },
     )
+}
+
+/// Push di più branch locali sullo stesso remote, in un solo `git push`.
+pub fn push_branches_op(
+    backend: Arc<dyn GitBackend>,
+    remote: String,
+    branches: Vec<BranchPair>,
+    force_with_lease: bool,
+) -> Arc<RepoOp<String>> {
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
+            let handle = match open(backend.as_ref(), entry) {
+                Ok(h) => h,
+                Err(o) => return retype(o),
+            };
+            let names = branch_list(&branches);
+            network_outcome(
+                backend
+                    .push_branches(
+                        &handle,
+                        &remote,
+                        &branches,
+                        force_with_lease,
+                        network_timeout(),
+                        cancel,
+                        progress,
+                    )
+                    .map(|()| tr().out_branches_published(&names)),
+            )
+        },
+    )
+}
+
+/// Pull del branch corrente (se `current`) e avanzamento in fast-forward degli altri branch `others` dal
+/// `remote`. Si ferma al primo errore.
+pub fn pull_branches_op(
+    backend: Arc<dyn GitBackend>,
+    current: Option<(String, harmonia_core::repo::PullOptions)>,
+    remote: String,
+    others: Vec<BranchPair>,
+) -> Arc<RepoOp<String>> {
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
+            let handle = match open(backend.as_ref(), entry) {
+                Ok(h) => h,
+                Err(o) => return retype(o),
+            };
+            let mut updated: Vec<&str> = Vec::new();
+            if let Some((name, options)) = &current {
+                if let Err(e) = backend.pull(&handle, options, network_timeout(), cancel, progress) {
+                    return network_outcome(Err(e));
+                }
+                updated.push(name);
+            }
+            if !others.is_empty() {
+                if let Err(e) = backend.fast_forward_branches(
+                    &handle,
+                    &remote,
+                    &others,
+                    network_timeout(),
+                    cancel,
+                    progress,
+                ) {
+                    return match network_outcome(Err(e)) {
+                        Outcome::Failed(msg) if !updated.is_empty() => Outcome::Failed(format!(
+                            "{}
+{msg}",
+                            tr().out_branches_updated(&updated.join(", "))
+                        )),
+                        other => other,
+                    };
+                }
+                updated.extend(others.iter().map(|b| b.local.as_str()));
+            }
+            Outcome::Ok(tr().out_branches_updated(&updated.join(", ")))
+        },
+    )
+}
+
+fn branch_list(branches: &[BranchPair]) -> String {
+    branches
+        .iter()
+        .map(|b| b.local.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }

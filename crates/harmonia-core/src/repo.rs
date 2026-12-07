@@ -341,6 +341,17 @@ pub struct PushOptions {
     pub set_upstream: bool,
 }
 
+/// Un branch locale e il suo corrispondente sul remote, per push e pull di più branch insieme.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct BranchPair {
+    /// Branch locale (`feature/x`).
+    pub local: String,
+    /// Branch sul remote, senza il nome del remote.
+    pub remote_branch: String,
+    /// Dopo l'operazione imposta `remote/remote_branch` come upstream di `local`.
+    pub set_upstream: bool,
+}
+
 pub fn preferred_remote<'a, I>(names: I) -> Option<&'a str>
 where
     I: IntoIterator<Item = &'a str>,

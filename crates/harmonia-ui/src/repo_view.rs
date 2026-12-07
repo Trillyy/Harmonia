@@ -475,6 +475,12 @@ impl RepoView {
             remotes: info.refs.remotes.iter().map(|r| r.name.clone()).collect(),
             remote_branches,
             preferred: preferred_remote(Some(info)),
+            locals: info
+                .refs
+                .local
+                .iter()
+                .map(|b| (b.name.clone(), b.upstream.clone()))
+                .collect(),
         })
     }
 

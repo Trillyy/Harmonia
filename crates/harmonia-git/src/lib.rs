@@ -17,9 +17,10 @@ use harmonia_core::diff::{CommitDetail, Comparison, DiffOptions, FileChange, Fil
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
-    BisectMark, BisectStep, BlameLine, Cancel, CommitOptions, CommitSummary, Divergence, FetchSummary,
-    FileCommit, GitPath, Head, InProgress, Integration, PatchTarget, Progress, PullOptions, PushOptions,
-    RebaseCommit, RebaseStep, ReflogEntry, Refs, RepoHandle, RepoStatus, ResetMode, Sequence, Submodule,
+    BisectMark, BisectStep, BlameLine, BranchPair, Cancel, CommitOptions, CommitSummary, Divergence,
+    FetchSummary, FileCommit, GitPath, Head, InProgress, Integration, PatchTarget, Progress, PullOptions,
+    PushOptions, RebaseCommit, RebaseStep, ReflogEntry, Refs, RepoHandle, RepoStatus, ResetMode, Sequence,
+    Submodule,
 };
 
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
@@ -427,6 +428,32 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         &self,
         repo: &RepoHandle,
         options: &PushOptions,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError>;
+
+    /// Pubblica più branch locali su `remote` con un solo `git push`; quelli con `set_upstream` diventano tracciati.
+    #[allow(clippy::too_many_arguments)]
+    fn push_branches(
+        &self,
+        repo: &RepoHandle,
+        remote: &str,
+        branches: &[BranchPair],
+        force_with_lease: bool,
+        timeout: std::time::Duration,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<(), GitError>;
+
+    /// Aggiorna in solo fast-forward branch locali **non estratti** dai loro branch su `remote`, con un solo
+    /// `git fetch remote b:refs/heads/l…`. Un branch che non avanza in fast-forward resta invariato e fa fallire
+    /// l'operazione (gli altri vengono comunque aggiornati).
+    fn fast_forward_branches(
+        &self,
+        repo: &RepoHandle,
+        remote: &str,
+        branches: &[BranchPair],
         timeout: std::time::Duration,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Progress),
