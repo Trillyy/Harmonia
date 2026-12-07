@@ -48,7 +48,40 @@ pub struct FilePatch {
     /// Righe d'intestazione da `diff --git` fino al primo `@@` (escluso).
     pub header: Vec<Vec<u8>>,
     pub hunks: Vec<PatchHunk>,
-    pub binary: bool,
+    /// Il file non ha un diff per righe: si gestisce solo per intero, per questo motivo.
+    pub whole: Option<Whole>,
+}
+
+/// Perché un elemento della working copy si gestisce solo per intero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whole {
+    Binary,
+    /// Oltre [`FileDiff::MAX_BYTES`].
+    TooLarge {
+        size: u64,
+    },
+    /// Cartella non tracciata: i primi [`Whole::FOLDER_LIMIT`] file non ignorati che contiene, `more` gli altri.
+    Folder {
+        files: Vec<FolderEntry>,
+        more: usize,
+    },
+    /// Cartella non tracciata che è a sua volta un repository: va aggiunta come submodule, non con `git add`.
+    NestedRepo,
+}
+
+impl Whole {
+    /// File elencati al massimo per una cartella non tracciata.
+    pub const FOLDER_LIMIT: usize = 500;
+}
+
+/// File non tracciato dentro una cartella non tracciata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderEntry {
+    /// Dalla radice del repository.
+    pub path: GitPath,
+    pub size: Option<u64>,
+    /// Repository annidato (`path` è la sua cartella).
+    pub repo: bool,
 }
 
 /// Errore di lettura dell'output di `git diff`.
@@ -93,7 +126,7 @@ pub fn parse_git_diff(output: &[u8]) -> Result<FilePatch, PatchParseError> {
             break;
         }
         if line.starts_with(b"Binary files") || line.starts_with(b"GIT binary patch") {
-            patch.binary = true;
+            patch.whole = Some(Whole::Binary);
         }
         if patch.header.len() > 1 && line.starts_with(b"diff --git") {
             return Err(PatchParseError("più file nello stesso output".into()));
@@ -163,7 +196,7 @@ pub fn new_file_patch(path: &GitPath, data: &[u8]) -> FilePatch {
         return FilePatch {
             header,
             hunks: Vec::new(),
-            binary: false,
+            whole: None,
         };
     }
     let ends_with_newline = data.ends_with(b"\n");
@@ -195,7 +228,7 @@ pub fn new_file_patch(path: &GitPath, data: &[u8]) -> FilePatch {
     FilePatch {
         header,
         hunks: vec![hunk],
-        binary: false,
+        whole: None,
     }
 }
 
@@ -224,8 +257,16 @@ fn range(start: u32, len: u32) -> String {
 }
 
 impl FilePatch {
+    /// Elemento senza diff per righe.
+    pub fn whole(whole: Whole) -> Self {
+        Self {
+            whole: Some(whole),
+            ..Self::default()
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.hunks.is_empty() && !self.binary
+        self.hunks.is_empty() && self.whole.is_none()
     }
 
     /// Costruisce la patch con le sole parti scelte. `None` se la selezione non contiene modifiche.
@@ -331,13 +372,17 @@ impl FilePatch {
 
     /// Righe per la vista del diff, con i numeri di riga dei due lati.
     pub fn to_file_diff(&self, path: GitPath) -> FileDiff {
-        if self.binary {
-            return FileDiff {
-                path,
-                content: DiffContent::Binary {
+        if let Some(whole) = &self.whole {
+            let content = match whole {
+                Whole::TooLarge { size } => DiffContent::TooLarge { size: *size },
+                Whole::Binary | Whole::Folder { .. } | Whole::NestedRepo => DiffContent::Binary {
                     old_size: None,
                     new_size: None,
                 },
+            };
+            return FileDiff {
+                path,
+                content,
                 old_text: None,
                 new_text: None,
             };

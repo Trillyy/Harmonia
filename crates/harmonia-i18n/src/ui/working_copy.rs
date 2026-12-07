@@ -43,7 +43,12 @@ strings! {
     wc_stage_lines => "Stage righe", "Stage lines";
     wc_discard_lines => "Scarta righe…", "Discard lines…";
     wc_deselect => "Deseleziona", "Deselect";
-    wc_whole_file_only => "File binario, troppo grande o cartella: si gestisce solo per intero", "Binary file, too large or folder: it can only be handled as a whole";
+    wc_whole_binary => "File binario: si mette in stage o si scarta solo per intero", "Binary file: it can only be staged or discarded as a whole";
+    wc_nested_repo => "Questa cartella è a sua volta un repository git: con Stage git registrerebbe solo il commit a cui punta, non i suoi file. Per includerlo aggiungilo come submodule (git submodule add <url> <percorso>), oppure ignoralo.", "This folder is itself a git repository: Stage would only record the commit it points to, not its files. To include it, add it as a submodule (git submodule add <url> <path>), or ignore it.";
+    wc_nested_repo_entry => "repository annidato", "nested repository";
+    wc_folder_empty => "Nessun file da aggiungere: la cartella è vuota o contiene solo file ignorati", "Nothing to add: the folder is empty or contains only ignored files";
+    wc_folder_help => "Clic su un file per vederne il contenuto", "Click a file to see its contents";
+    wc_stage_folder => "Stage cartella", "Stage folder";
     wc_no_content_diff => "Nessuna differenza di contenuto (solo modalità)", "No content differences (mode only)";
     wc_line_help => "Clic su una riga per sceglierla, Maiusc+clic per un intervallo", "Click a line to choose it, Shift+click for a range";
     wc_whitespace_whole_file => "«Ignora gli spazi» è attivo: si mettono in stage solo file interi (Impostazioni → Diff).", "“Ignore whitespace” is on: only whole files can be staged (Settings → Diff).";
@@ -118,6 +123,30 @@ impl Tr {
             format!("Oggetto lungo {len} caratteri: meglio restare sotto 72"),
             format!("Subject is {len} characters long: better stay under 72")
         )
+    }
+
+    pub fn wc_whole_too_large(self, size: &str) -> String {
+        choose!(
+            self,
+            format!("File troppo grande per il diff ({size}): si mette in stage o si scarta solo per intero"),
+            format!("File too large to diff ({size}): it can only be staged or discarded as a whole")
+        )
+    }
+
+    pub fn wc_folder_header(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Cartella non tracciata: {}", self.n_files(n)),
+            format!("Untracked folder: {}", self.n_files(n))
+        )
+    }
+
+    pub fn wc_folder_more(self, n: usize) -> String {
+        choose!(self, format!("…e altri {n}"), format!("…and {n} more"))
+    }
+
+    pub fn wc_back_to_folder(self, folder: &str) -> String {
+        choose!(self, format!("← {folder}/"), format!("← {folder}/"))
     }
 
     pub fn wc_chosen_lines(self, n: usize) -> String {

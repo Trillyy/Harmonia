@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use harmonia_core::diff::LineKind;
-use harmonia_core::patch::{Direction, HunkSelection, new_file_patch, parse_git_diff};
+use harmonia_core::patch::{Direction, HunkSelection, Whole, new_file_patch, parse_git_diff};
 use harmonia_core::repo::GitPath;
 
 const DIFF: &str = "diff --git a/f.txt b/f.txt
@@ -67,7 +67,7 @@ fn parses_hunks_markers_and_crlf() {
     assert!(parse_git_diff(b"").unwrap().is_empty(), "nessuna differenza");
     let bin =
         parse_git_diff(b"diff --git a/x b/x\nindex 1..2 100644\nBinary files a/x and b/x differ\n").unwrap();
-    assert!(bin.binary && bin.hunks.is_empty());
+    assert!(bin.whole == Some(Whole::Binary) && bin.hunks.is_empty());
     assert!(parse_git_diff(b"@@ rotto @@\n").is_err());
 }
 

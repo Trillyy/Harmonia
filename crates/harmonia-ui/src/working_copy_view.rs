@@ -11,7 +11,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, RichText, Sense, Stroke, vec2};
 use harmonia_core::conflict::{Choice, Segment, conflict_count, parse as parse_conflicts};
 use harmonia_core::diff::{DiffContent, DiffRow, LineKind};
-use harmonia_core::patch::{Direction, FilePatch, HunkSelection};
+use harmonia_core::patch::{Direction, FilePatch, FolderEntry, HunkSelection, Whole};
 use harmonia_core::repo::{
     Change, CommitOptions, FileStatus, GitPath, Head, PatchTarget, RepoHandle, RepoStatus,
 };
@@ -62,6 +62,14 @@ struct Selected {
     conflicted: bool,
 }
 
+/// `path` è la cartella `folder` o sta dentro di lei.
+fn in_folder(path: &GitPath, folder: &GitPath) -> bool {
+    let f = folder.as_bytes();
+    let f = f.strip_suffix(b"/").unwrap_or(f);
+    let p = path.as_bytes();
+    p.strip_suffix(b"/").unwrap_or(p) == f || (p.starts_with(f) && p.get(f.len()) == Some(&b'/'))
+}
+
 /// File in conflitto aperto nella vista di risoluzione.
 #[derive(Debug)]
 struct ConflictState {
@@ -108,6 +116,9 @@ pub struct WorkingCopyView {
     runner: Arc<JobRunner>,
     repo: RepoHandle,
     selected: Option<Selected>,
+    /// Cartella non tracciata da cui si è aperto il file mostrato (che nello status non compare da solo): resta
+    /// evidenziata nella lista e il diff offre di tornarci.
+    folder_back: Option<GitPath>,
     /// File scelti con Ctrl/Maiusc+clic o Maiusc+frecce, tutti nella stessa lista (`marked_staged`). Vuoto: solo
     /// `selected`. Stage, unstage e scarta della lista agiscono su questi quando sono più di uno.
     marked: Vec<GitPath>,
@@ -158,6 +169,7 @@ impl WorkingCopyView {
             runner,
             repo,
             selected: None,
+            folder_back: None,
             marked: Vec::new(),
             marked_staged: false,
             file_anchor: None,
@@ -208,6 +220,13 @@ impl WorkingCopyView {
     }
 
     fn select(&mut self, sel: Selected, ctx: &egui::Context) {
+        if self
+            .folder_back
+            .as_ref()
+            .is_some_and(|f| !in_folder(&sel.path, f))
+        {
+            self.folder_back = None;
+        }
         if sel.conflicted {
             // Il file con i marcatori si legge in background (nessuna I/O sul thread UI).
             let full = self
@@ -259,17 +278,28 @@ impl WorkingCopyView {
     /// Ricarica il diff del file selezionato (dopo una scrittura o un cambiamento esterno).
     pub fn reload(&mut self, status: &RepoStatus, ctx: &egui::Context) {
         let Some(sel) = self.selected.clone() else { return };
+        if let Some(folder) = &self.folder_back
+            && !status
+                .files
+                .iter()
+                .any(|f| &f.path == folder && matches!(f.unstaged, Some(Change::Untracked)))
+        {
+            self.folder_back = None;
+        }
         // Il file potrebbe essere passato all'altro lato o sparito.
         let file = status.files.iter().find(|f| f.path == sel.path);
-        let still_there = file.is_some_and(|f| {
-            if sel.conflicted {
-                f.conflicted
-            } else if sel.staged {
-                f.staged.is_some()
-            } else {
-                f.unstaged.is_some()
-            }
-        });
+        // Un file aperto dall'elenco di una cartella non tracciata non ha una voce sua nello status.
+        let inside_folder = file.is_none() && sel.untracked && self.folder_back.is_some();
+        let still_there = inside_folder
+            || file.is_some_and(|f| {
+                if sel.conflicted {
+                    f.conflicted
+                } else if sel.staged {
+                    f.staged.is_some()
+                } else {
+                    f.unstaged.is_some()
+                }
+            });
         if still_there {
             // Un conflitto già aperto non va riletto: si perderebbero le scelte fatte.
             if !(sel.conflicted && self.conflict.is_some()) {
@@ -1055,7 +1085,8 @@ impl WorkingCopyView {
         let showing = self
             .selected
             .as_ref()
-            .is_some_and(|s| s.path == f.path && s.staged == staged);
+            .is_some_and(|s| s.path == f.path && s.staged == staged)
+            || (!staged && self.folder_back.as_ref() == Some(&f.path));
         let is_selected = showing || self.is_marked(&f.path, staged);
         let mut action = None;
         ui.horizontal(|ui| {
@@ -1285,8 +1316,16 @@ impl WorkingCopyView {
             Some(Ok(p)) => Arc::clone(p),
         };
         let busy = self.is_busy();
+        let mut back = None;
         ui.horizontal(|ui| {
             ui.add_space(8.0);
+            if let Some(folder) = self.folder_back.as_ref().filter(|f| **f != sel.path)
+                && ui
+                    .small_button(tr().wc_back_to_folder(folder.display().trim_end_matches('/')))
+                    .clicked()
+            {
+                back = Some(folder.clone());
+            }
             let side = if sel.staged {
                 tr().wc_staged()
             } else {
@@ -1329,9 +1368,37 @@ impl WorkingCopyView {
                 }
             }
         });
-        if patch.binary {
-            pane_note(ui, RichText::new(tr().wc_whole_file_only()).color(muted));
+        if let Some(folder) = back {
+            self.select(
+                Selected {
+                    path: folder,
+                    staged: false,
+                    untracked: true,
+                    conflicted: false,
+                },
+                ctx,
+            );
             return;
+        }
+        match &patch.whole {
+            None => {}
+            Some(Whole::Binary) => {
+                pane_note(ui, RichText::new(tr().wc_whole_binary()).color(muted));
+                return;
+            }
+            Some(Whole::TooLarge { size }) => {
+                let size = tr().detail_bytes(*size);
+                pane_note(ui, RichText::new(tr().wc_whole_too_large(&size)).color(muted));
+                return;
+            }
+            Some(Whole::NestedRepo) => {
+                pane_note(ui, RichText::new(tr().wc_nested_repo()).color(theme.ui.warning));
+                return;
+            }
+            Some(Whole::Folder { files, more }) => {
+                self.folder_panel(ui, theme, &sel.path, files, *more, busy, ctx);
+                return;
+            }
         }
         if patch.hunks.is_empty() {
             pane_note(ui, RichText::new(tr().wc_no_content_diff()).color(muted));
@@ -1348,6 +1415,96 @@ impl WorkingCopyView {
             ui.label(RichText::new(tr().wc_line_help()).small().color(muted));
         }
         self.patch_rows(ui, theme, &patch, &sel, busy, ctx);
+    }
+
+    /// Cartella non tracciata: i file che `git add` aggiungerebbe, ognuno apribile per vederne il contenuto.
+    #[allow(clippy::too_many_arguments)]
+    fn folder_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        folder: &GitPath,
+        files: &[FolderEntry],
+        more: usize,
+        busy: bool,
+        ctx: &egui::Context,
+    ) {
+        let muted = theme.ui.text_muted;
+        let mut stage = false;
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new(tr().wc_folder_header(files.len() + more)).color(theme.ui.text_strong));
+            stage = ui
+                .add_enabled(
+                    !busy && !files.is_empty(),
+                    egui::Button::new(tr().wc_stage_folder()),
+                )
+                .clicked();
+        });
+        if stage {
+            let p = folder.clone();
+            self.submit("Stage", false, ctx, move |b, r| b.stage(r, &[p]));
+        }
+        if files.is_empty() {
+            pane_note(ui, RichText::new(tr().wc_folder_empty()).color(muted));
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new(tr().wc_folder_help()).small().color(muted));
+        });
+        // I percorsi si mostrano relativi alla cartella.
+        let base = folder.as_bytes();
+        let skip = base.strip_suffix(b"/").unwrap_or(base).len() + 1;
+        let row_h = ui.spacing().interact_size.y;
+        let rows = files.len() + usize::from(more > 0);
+        let mut open = None;
+        egui::ScrollArea::vertical()
+            .id_salt("wc_folder")
+            .auto_shrink(false)
+            .show_rows(ui, row_h, rows, |ui, range| {
+                for i in range {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        let Some(entry) = files.get(i) else {
+                            ui.label(RichText::new(tr().wc_folder_more(more)).small().color(muted));
+                            return;
+                        };
+                        let bytes = entry.path.as_bytes();
+                        let name = String::from_utf8_lossy(bytes.get(skip..).unwrap_or(bytes));
+                        if entry.repo {
+                            ui.label(RichText::new(format!("{name}/")).color(muted));
+                            ui.label(
+                                RichText::new(tr().wc_nested_repo_entry())
+                                    .small()
+                                    .color(theme.ui.warning),
+                            );
+                            return;
+                        }
+                        if ui
+                            .add(egui::Button::selectable(false, name.as_ref()).truncate())
+                            .clicked()
+                        {
+                            open = Some(entry.path.clone());
+                        }
+                        if let Some(size) = entry.size {
+                            ui.label(RichText::new(tr().detail_bytes(size)).small().color(muted));
+                        }
+                    });
+                }
+            });
+        if let Some(path) = open {
+            self.folder_back = Some(folder.clone());
+            self.select(
+                Selected {
+                    path,
+                    staged: false,
+                    untracked: true,
+                    conflicted: false,
+                },
+                ctx,
+            );
+        }
     }
 
     fn line_selection(&self) -> Vec<(usize, HunkSelection)> {
