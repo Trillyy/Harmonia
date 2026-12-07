@@ -30,6 +30,7 @@ counts! {
     n_changed_lines => ("riga modificata", "righe modificate"), ("changed line", "changed lines");
     n_selected_repos => ("repo selezionato", "repo selezionati"), ("repo selected", "repos selected");
     n_staged_files => ("file in stage", "file in stage"), ("staged file", "staged files");
+    n_files_to_stage => ("file da mettere in stage", "file da mettere in stage"), ("file to stage", "files to stage");
     n_repos_run => ("repo eseguito", "repo eseguiti"), ("repo will run", "repos will run");
     n_skipped => ("saltato", "saltati"), ("skipped", "skipped");
 }

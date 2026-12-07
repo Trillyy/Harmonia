@@ -6,6 +6,8 @@ strings! {
     bulk_create_branch => "Crea branch", "Create branch";
     bulk_checkout_branch => "Checkout branch", "Checkout branch";
     bulk_delete_branch => "Elimina branch", "Delete branch";
+    bulk_stage_all => "Stage di tutte le modifiche", "Stage all changes";
+    bulk_stage_all_note => "Mette in stage tutte le modifiche di ogni repo, compresi i file nuovi e quelli eliminati (come «Stage tutto» nella working copy). Saltati i repo senza modifiche e quelli con un merge, un rebase o dei conflitti in corso.", "Stages every change in each repo, including new and deleted files (like \"Stage all\" in the working copy). Repos without changes and those with a merge, rebase or conflicts in progress are skipped.";
     bulk_commit => "Commit coordinato", "Coordinated commit";
     bulk_tag => "Tag coordinato", "Coordinated tag";
     bulk_delete_tag => "Elimina tag", "Delete tag";

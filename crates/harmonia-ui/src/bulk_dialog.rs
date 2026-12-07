@@ -26,6 +26,7 @@ pub enum BulkKind {
     DeleteBranch,
     PullAll,
     PushAll,
+    StageAll,
     Commit,
     Tag,
     DeleteTag,
@@ -36,12 +37,13 @@ pub enum BulkKind {
 }
 
 impl BulkKind {
-    pub const MENU: [BulkKind; 12] = [
+    pub const MENU: [BulkKind; 13] = [
         Self::CreateBranch,
         Self::Checkout,
         Self::DeleteBranch,
         Self::PullAll,
         Self::PushAll,
+        Self::StageAll,
         Self::Commit,
         Self::Tag,
         Self::DeleteTag,
@@ -58,6 +60,7 @@ impl BulkKind {
             Self::DeleteBranch => tr().bulk_delete_branch(),
             Self::PullAll => "Pull",
             Self::PushAll => "Push",
+            Self::StageAll => tr().bulk_stage_all(),
             Self::Commit => tr().bulk_commit(),
             Self::Tag => tr().bulk_tag(),
             Self::DeleteTag => tr().bulk_delete_tag(),
@@ -195,7 +198,7 @@ impl BulkDialog {
                     && !n.contains('/')
                     && !self.url_template.trim().is_empty()
             }
-            BulkKind::PullAll | BulkKind::PushAll | BulkKind::Clone => true,
+            BulkKind::PullAll | BulkKind::PushAll | BulkKind::StageAll | BulkKind::Clone => true,
         }
     }
 
@@ -320,6 +323,16 @@ impl BulkDialog {
                     None => Plan::Skip(tr().plan_no_remote().into()),
                 },
             },
+            BulkKind::StageAll => {
+                let unstaged = st.files.iter().filter(|f| f.unstaged.is_some()).count();
+                if busy {
+                    Plan::Skip(tr().out_operation_or_conflicts().into())
+                } else if unstaged == 0 {
+                    Plan::Skip(tr().out_nothing_to_stage().into())
+                } else {
+                    Plan::Run(tr().n_files_to_stage(unstaged))
+                }
+            }
             BulkKind::Commit => {
                 let staged = st.files.iter().filter(|f| f.staged.is_some()).count();
                 if st.conflicts() > 0 {
@@ -458,6 +471,9 @@ impl BulkDialog {
                     .on_hover_text(tr().help_set_upstream());
                 ui.label(RichText::new(tr().bulk_push_never_forced()).small());
             }
+            BulkKind::StageAll => {
+                ui.label(RichText::new(tr().bulk_stage_all_note()).small());
+            }
             BulkKind::Commit => {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
@@ -591,6 +607,11 @@ impl BulkDialog {
             BulkKind::PushAll => (
                 "Push".to_owned(),
                 coordinated::push_all_op(backend, self.set_upstream, self.remote.clone()),
+                None,
+            ),
+            BulkKind::StageAll => (
+                tr().bulk_stage_all().to_owned(),
+                coordinated::stage_all_op(backend),
                 None,
             ),
             BulkKind::Commit => (

@@ -53,11 +53,18 @@ pubblicati (su `origin` o sul primo remote configurato).
   Di default elimina solo i branch già uniti; *Elimina anche se non unito* forza l'eliminazione (i commit
   presenti solo su quel branch restano recuperabili per un po' dal reflog).
 
+## Stage di tutte le modifiche
+
+Mette in stage tutte le modifiche di ogni repository, compresi i file nuovi e quelli eliminati: è lo stesso
+**Stage tutto** della working copy, su più repository in una volta. L'anteprima indica quanti file verranno messi
+in stage. Vengono saltati i repository senza modifiche e quelli con un merge, un rebase o dei conflitti in corso
+(lì lo stage segnerebbe i conflitti come risolti).
+
 ## Commit coordinato
 
 Crea un commit con lo stesso messaggio in tutti i repository che hanno qualcosa in stage: ogni repository
-committa ciò che ha in stage. Prepara lo stage nella working copy di ciascun repository, poi avvia il commit
-coordinato. Disponibile anche il *Sign-off*.
+committa ciò che ha in stage. Prepara lo stage nella working copy di ciascun repository, oppure con **Stage di
+tutte le modifiche**, poi avvia il commit coordinato. Disponibile anche il *Sign-off*.
 
 ## Tag coordinato
 

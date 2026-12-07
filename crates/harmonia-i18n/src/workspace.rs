@@ -29,6 +29,7 @@ strings! {
     out_published => "pubblicato", "pushed";
     out_conflicts_to_resolve => "conflitti da risolvere", "conflicts to resolve";
     out_nothing_staged => "niente in stage", "nothing staged";
+    out_nothing_to_stage => "nessuna modifica da mettere in stage", "no changes to stage";
     out_tag_exists => "tag già presente", "tag already exists";
     out_tag_missing => "tag assente", "tag missing";
     out_deleted_no_remote => "eliminato (nessun remote: solo in locale)", "deleted (no remote: local only)";
@@ -113,6 +114,14 @@ impl Tr {
             self,
             format!("pubblicato come {remote}/{branch}"),
             format!("pushed as {remote}/{branch}")
+        )
+    }
+
+    pub fn out_staged_files(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("{n} file messi in stage"),
+            format!("staged {}", self.count(n, "file", "files"))
         )
     }
 

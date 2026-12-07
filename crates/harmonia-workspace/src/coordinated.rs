@@ -271,6 +271,29 @@ pub fn push_all_op(
 }
 
 /// Stesso messaggio in ogni repo, con ciò che ognuno ha in stage.
+/// Mette in stage tutte le modifiche della working tree (anche i file nuovi e quelli eliminati), come «Stage
+/// tutto» nella working copy. Salta i repo con un merge, un rebase o dei conflitti in corso: lì lo stage
+/// segnerebbe i conflitti come risolti.
+pub fn stage_all_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
+    with_repo(backend, move |b, repo, _, _, _| {
+        let st = status(b, repo)?;
+        if st.in_progress.is_some() || st.conflicts() > 0 {
+            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
+        }
+        let paths: Vec<_> = st
+            .files
+            .into_iter()
+            .filter(|f| f.unstaged.is_some())
+            .map(|f| f.path)
+            .collect();
+        if paths.is_empty() {
+            return Ok(Outcome::Skipped(tr().out_nothing_to_stage().into()));
+        }
+        let text = tr().out_staged_files(paths.len());
+        Ok(outcome(b.stage(repo, &paths).map(|()| text)))
+    })
+}
+
 pub fn commit_op(backend: Arc<dyn GitBackend>, message: String, signoff: bool) -> Arc<RepoOp<String>> {
     with_repo(backend, move |b, repo, _, _, _| {
         let st = status(b, repo)?;
