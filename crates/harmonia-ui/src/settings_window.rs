@@ -192,6 +192,8 @@ impl SettingsWindow {
     ) -> bool {
         self.poll_git(ctx, env);
         let mut open = true;
+        // Mai più grande dello schermo (finestre piccole, zoom alto): il contenuto scorre.
+        let screen = ctx.content_rect().size() - egui::vec2(16.0, 16.0);
         egui::Window::new(tr().settings_title())
             .id(egui::Id::unique("settings-window"))
             .open(&mut open)
@@ -200,7 +202,8 @@ impl SettingsWindow {
             .default_size([760.0, 520.0])
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
-            .min_size([600.0, 360.0])
+            .min_size([600.0_f32.min(screen.x), 360.0_f32.min(screen.y)])
+            .max_size(screen)
             .show(ctx, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {

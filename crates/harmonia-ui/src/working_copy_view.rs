@@ -735,9 +735,9 @@ impl WorkingCopyView {
                 );
             }
         }
-        let wc_files_panel = crate::layout::left(ui.ctx(), "wc_files", 340.0)
+        let wc_files_panel = crate::layout::left(ui, "wc_files", 340.0)
             .resizable(true)
-            .size_range(240.0..=640.0)
+            .size_range(crate::layout::side_range(ui.available_width(), 200.0, 640.0, 0.5))
             .frame(
                 egui::Frame::new()
                     .fill(theme.ui.panel_bg)
@@ -784,19 +784,23 @@ impl WorkingCopyView {
             .id_salt("wc_lists")
             .auto_shrink(false)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(tr().wc_staged_header(staged.len()))
-                            .small()
-                            .strong()
-                            .color(muted),
-                    )
-                    .on_hover_text(format!(
-                        "{}\n\n{}",
-                        tr().help_staged(),
-                        tr().wc_files_help()
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::layout::header_row(
+                    ui,
+                    "wc_staged",
+                    |ui| {
+                        ui.label(
+                            RichText::new(tr().wc_staged_header(staged.len()))
+                                .small()
+                                .strong()
+                                .color(muted),
+                        )
+                        .on_hover_text(format!(
+                            "{}\n\n{}",
+                            tr().help_staged(),
+                            tr().wc_files_help()
+                        ));
+                    },
+                    |ui| {
                         let (label, files) = match &marked_staged {
                             Some(m) => (tr().wc_unstage_selected(m.len()), m.clone()),
                             None => (tr().wc_unstage_all().to_owned(), staged.clone()),
@@ -808,27 +812,31 @@ impl WorkingCopyView {
                             let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
                             self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths));
                         }
-                    });
-                });
+                    },
+                );
                 for f in &staged {
                     if let Some(action) = self.file_row(ui, theme, f, true, busy, scroll) {
                         self.handle_row(action, f, &staged, ctx);
                     }
                 }
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(tr().wc_unstaged_header(unstaged.len()))
-                            .small()
-                            .strong()
-                            .color(muted),
-                    )
-                    .on_hover_text(format!(
-                        "{}\n\n{}",
-                        tr().help_unstaged(),
-                        tr().wc_files_help()
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::layout::header_row(
+                    ui,
+                    "wc_unstaged",
+                    |ui| {
+                        ui.label(
+                            RichText::new(tr().wc_unstaged_header(unstaged.len()))
+                                .small()
+                                .strong()
+                                .color(muted),
+                        )
+                        .on_hover_text(format!(
+                            "{}\n\n{}",
+                            tr().help_unstaged(),
+                            tr().wc_files_help()
+                        ));
+                    },
+                    |ui| {
                         let (stage_label, discard_label, files) = match &marked_unstaged {
                             Some(m) => (
                                 tr().wc_stage_selected(m.len()),
@@ -857,8 +865,8 @@ impl WorkingCopyView {
                             let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
                             self.submit("Stage", false, ctx, move |b, r| b.stage(r, &paths));
                         }
-                    });
-                });
+                    },
+                );
                 for f in &unstaged {
                     if let Some(action) = self.file_row(ui, theme, f, false, busy, scroll) {
                         self.handle_row(action, f, &unstaged, ctx);
@@ -1195,17 +1203,19 @@ impl WorkingCopyView {
         let staged = status.files.iter().filter(|f| f.staged.is_some()).count();
         self.poll_helpers(ctx);
         self.co_author_dialog(ctx, theme);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("COMMIT")
-                    .small()
-                    .strong()
-                    .color(theme.ui.text_muted),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.message_helpers(ui);
-            });
-        });
+        crate::layout::header_row(
+            ui,
+            "wc_commit",
+            |ui| {
+                ui.label(
+                    RichText::new("COMMIT")
+                        .small()
+                        .strong()
+                        .color(theme.ui.text_muted),
+                );
+            },
+            |ui| self.message_helpers(ui),
+        );
         ui.add(
             egui::TextEdit::singleline(&mut self.subject)
                 .hint_text(tr().wc_subject_hint())

@@ -2,10 +2,13 @@
 //!
 //! egui tiene la dimensione di un pannello in memoria, legata al suo `Id`. Qui l'`Id` include la chiave del
 //! layout (il workspace attivo) e la dimensione salvata diventa il `default_size`: cambiando workspace ogni pannello
-//! riparte dalla dimensione che aveva lì. Le misure si registrano a ogni frame (confronto di pochi numeri) e l'app
-//! le salva su disco solo a mouse rilasciato, mai durante un trascinamento.
+//! riparte dalla dimensione che aveva lì. Le misure di un pannello si registrano mentre l'utente ne trascina il
+//! bordo (confronto di pochi numeri) e l'app le salva su disco solo a mouse rilasciato, mai durante un
+//! trascinamento. Fuori dal trascinamento il pannello riparte a ogni frame dalla misura ricordata, limitata al suo
+//! intervallo: nelle finestre strette si restringe senza perdere la misura scelta.
 
-use egui::{Context, Id, InnerResponse, Panel};
+use egui::containers::panel::PanelState;
+use egui::{Context, Id, InnerResponse, Panel, Ui};
 use harmonia_store::PanelLayout;
 
 /// Chiave del layout fuori da un workspace.
@@ -16,6 +19,8 @@ struct State {
     key: String,
     layout: PanelLayout,
     dirty: bool,
+    /// Pannello di cui l'utente sta trascinando il bordo.
+    resizing: Option<String>,
 }
 
 fn state_id() -> Id {
@@ -33,6 +38,7 @@ pub fn load(ctx: &Context, key: &str, layout: PanelLayout) {
             key: key.to_owned(),
             layout,
             dirty: false,
+            resizing: None,
         };
     });
 }
@@ -87,24 +93,137 @@ pub fn set_hidden(ctx: &Context, column: &str, hide: bool) {
 }
 
 /// Pannello sinistro con larghezza ricordata (registrarla con [`remember_width`] sulla risposta).
-pub fn left(ctx: &Context, name: &str, default: f32) -> Panel {
-    Panel::left(salt(ctx, name)).default_size(size(ctx, name).unwrap_or(default))
+pub fn left(ui: &Ui, name: &str, default: f32) -> Panel {
+    Panel::left(follow_remembered(ui, name)).default_size(size(ui.ctx(), name).unwrap_or(default))
 }
 
 /// Pannello superiore con altezza ricordata (registrarla con [`remember_height`] sulla risposta).
-pub fn top(ctx: &Context, name: &str, default: f32) -> Panel {
-    Panel::top(salt(ctx, name)).default_size(size(ctx, name).unwrap_or(default))
+pub fn top(ui: &Ui, name: &str, default: f32) -> Panel {
+    Panel::top(follow_remembered(ui, name)).default_size(size(ui.ctx(), name).unwrap_or(default))
 }
 
 /// Pannello inferiore con altezza ricordata (registrarla con [`remember_height`] sulla risposta).
-pub fn bottom(ctx: &Context, name: &str, default: f32) -> Panel {
-    Panel::bottom(salt(ctx, name)).default_size(size(ctx, name).unwrap_or(default))
+pub fn bottom(ui: &Ui, name: &str, default: f32) -> Panel {
+    Panel::bottom(follow_remembered(ui, name)).default_size(size(ui.ctx(), name).unwrap_or(default))
 }
 
+/// Salt del pannello `name`. Fuori da un trascinamento dimentica la misura che egui conserva dall'ultimo frame,
+/// così il pannello riparte ogni volta dalla dimensione ricordata, limitata al suo intervallo: stretto da una
+/// finestra piccola (o da uno zoom alto), torna com'era appena c'è di nuovo spazio.
+fn follow_remembered(ui: &Ui, name: &str) -> (String, String) {
+    let salt = salt(ui.ctx(), name);
+    let id = ui.scope_id().with(&salt);
+    // Stesso `Id` che egui dà alla maniglia di ridimensionamento del pannello.
+    let dragging = ui.ctx().is_being_dragged(id.with("__resize"));
+    with(ui.ctx(), |s| {
+        if dragging {
+            s.resizing = Some(name.to_owned());
+        } else if s.resizing.as_deref() == Some(name) {
+            s.resizing = None;
+        }
+    });
+    if !dragging {
+        ui.data_mut(|d| d.remove::<PanelState>(id));
+    }
+    salt
+}
+
+fn resizing(ctx: &Context, name: &str) -> bool {
+    with(ctx, |s| s.resizing.as_deref() == Some(name))
+}
+
+/// Intervallo di larghezza di un pannello laterale dentro uno spazio largo `available`: al massimo `share` dello
+/// spazio (e mai oltre `max`), così nelle finestre strette e con lo zoom alto il contenuto accanto resta usabile.
+/// Il pannello si restringe da solo con la finestra e torna alla larghezza ricordata quando c'è di nuovo spazio.
+pub fn side_range(available: f32, min: f32, max: f32, share: f32) -> std::ops::RangeInclusive<f32> {
+    let cap = (available * share).clamp(min, max);
+    min..=cap
+}
+
+/// Registra la larghezza di un pannello, solo mentre l'utente ne trascina il bordo: un pannello ristretto dalla
+/// finestra non deve cambiare la misura scelta.
 pub fn remember_width<R>(ctx: &Context, name: &str, response: &InnerResponse<R>) {
-    remember(ctx, name, response.response.rect.width());
+    if resizing(ctx, name) {
+        remember(ctx, name, response.response.rect.width());
+    }
 }
 
+/// Come [`remember_width`], per l'altezza.
 pub fn remember_height<R>(ctx: &Context, name: &str, response: &InnerResponse<R>) {
-    remember(ctx, name, response.response.rect.height());
+    if resizing(ctx, name) {
+        remember(ctx, name, response.response.rect.height());
+    }
+}
+
+/// Colonna di una tabella da adattare alla larghezza disponibile ([`fit_columns`]).
+#[derive(Debug, Clone, Copy)]
+pub struct FitColumn {
+    /// Larghezza scelta (ricordata o iniziale).
+    pub want: f32,
+    /// Larghezza sotto cui la colonna non è più leggibile: piuttosto si nasconde.
+    pub floor: f32,
+    /// Le colonne con priorità più bassa si nascondono per prime.
+    pub priority: u8,
+}
+
+/// Adatta le colonne a `budget` punti, per le finestre strette e lo zoom alto: se le larghezze scelte non ci
+/// stanno, le stringe in proporzione fino al loro minimo; se neanche i minimi ci stanno, nasconde le colonne meno
+/// importanti. La colonna con priorità più alta resta sempre. Restituisce per ogni colonna la larghezza da usare
+/// (`None`: nascosta). Le larghezze ricordate non cambiano: allargando la finestra le colonne tornano come prima.
+pub fn fit_columns(cols: &[FitColumn], budget: f32) -> Vec<Option<f32>> {
+    let floor = |c: &FitColumn| c.floor.min(c.want);
+    let mut keep = vec![true; cols.len()];
+    loop {
+        let kept: Vec<usize> = (0..cols.len()).filter(|&i| keep[i]).collect();
+        if kept.len() <= 1 || kept.iter().map(|&i| floor(&cols[i])).sum::<f32>() <= budget {
+            break;
+        }
+        if let Some(&i) = kept.iter().min_by_key(|&&i| cols[i].priority) {
+            keep[i] = false;
+        }
+    }
+    let kept = cols.iter().zip(&keep).filter(|(_, k)| **k).map(|(c, _)| c);
+    let want: f32 = kept.clone().map(|c| c.want).sum();
+    let slack: f32 = kept.map(|c| c.want - floor(c)).sum();
+    // Quanto togliere a ogni colonna, in proporzione al margine che ha sopra il suo minimo.
+    let shrink = if want <= budget || slack <= 0.0 {
+        0.0
+    } else {
+        ((want - budget) / slack).min(1.0)
+    };
+    cols.iter()
+        .zip(&keep)
+        .map(|(c, &k)| k.then(|| (c.want - (c.want - floor(c)) * shrink).round()))
+        .collect()
+}
+
+/// Riga con un'intestazione a sinistra e dei pulsanti allineati a destra. Se i pulsanti non ci stanno accanto
+/// all'intestazione (pannello stretto, zoom alto) vanno a capo, sempre a destra, invece di coprirla. Per saperlo
+/// si usa la loro larghezza misurata al frame precedente (un numero in memoria per riga).
+pub fn header_row(ui: &mut Ui, id_salt: &str, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    let id = ui.scope_id().with(("header_row", id_salt));
+    let needed: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+    let mut right = Some(right);
+    let trailing = |ui: &mut Ui, right: Box<dyn FnOnce(&mut Ui) + '_>| {
+        // Alta una riga: a capo, in un `Ui` verticale, `with_layout` prenderebbe tutta l'altezza rimasta.
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let width = ui
+            .allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                right(ui);
+                ui.min_rect().width()
+            })
+            .inner;
+        ui.data_mut(|d| d.insert_temp(id, width));
+    };
+    ui.horizontal(|ui| {
+        left(ui);
+        if ui.available_width() >= needed + ui.spacing().item_spacing.x
+            && let Some(right) = right.take()
+        {
+            trailing(ui, Box::new(right));
+        }
+    });
+    if let Some(right) = right {
+        trailing(ui, Box::new(right));
+    }
 }

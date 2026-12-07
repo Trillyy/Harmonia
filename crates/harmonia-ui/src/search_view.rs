@@ -366,7 +366,7 @@ impl SearchView {
         let ctx = ui.ctx().clone();
         self.ensure_index(&ctx);
         let muted = theme.ui.text_muted;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let edit = ui
                 .add(
                     egui::TextEdit::singleline(&mut self.query)
@@ -443,7 +443,7 @@ impl SearchView {
     pub fn show_timeline(&mut self, ui: &mut egui::Ui, theme: &Theme) -> Option<OpenCommit> {
         let ctx = ui.ctx().clone();
         let mut changed = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr().timeline_from());
             if crate::date_picker::date_picker(ui, theme, "timeline-from", &mut self.timeline_from) {
                 changed = true;
@@ -480,7 +480,7 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
     let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
     let font = FontId::proportional(theme.typography.size);
     let mono = FontId::monospace(theme.typography.size);
-    let columns = Column::visible(ui.ctx(), &Column::WORKSPACE);
+    let columns = Column::visible(ui.ctx(), &Column::WORKSPACE, ui.available_width());
     ui.push_id(id, |ui| {
         let selected_id = ui.scope_id().with("selected");
         let mut selected: Option<usize> = ui.data(|d| d.get_temp(selected_id));

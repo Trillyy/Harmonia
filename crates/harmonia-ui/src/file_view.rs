@@ -184,8 +184,9 @@ impl FileView {
             Some(Ok(h)) => h.clone(),
         };
         let mut clicked = None;
-        let file_history_list_panel = crate::layout::left(ui.ctx(), "file_history_list", 380.0)
+        let file_history_list_panel = crate::layout::left(ui, "file_history_list", 380.0)
             .resizable(true)
+            .size_range(crate::layout::side_range(ui.available_width(), 200.0, 700.0, 0.5))
             .frame(
                 egui::Frame::new()
                     .fill(theme.ui.panel_bg)

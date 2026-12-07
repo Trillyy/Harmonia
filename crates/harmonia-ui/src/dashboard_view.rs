@@ -696,18 +696,38 @@ impl DashboardView {
 const COL_MAX_WIDTH: f32 = 600.0;
 
 /// Posiziona le colonne da sinistra a destra tra `left` e `right`: (colonna, x di inizio, larghezza). L'ultima
-/// occupa lo spazio rimasto.
+/// occupa lo spazio rimasto. Se non ci stanno tutte (finestra stretta, zoom alto) si stringono e poi si
+/// nascondono le meno importanti ([`crate::layout::fit_columns`]).
 fn place(ctx: &egui::Context, cols: &[Col], left: f32, right: f32) -> Vec<(Col, f32, f32)> {
-    let mut x = left;
-    cols.iter()
+    let fit: Vec<_> = cols
+        .iter()
         .enumerate()
-        .map(|(i, &c)| {
-            let w = if i + 1 == cols.len() {
-                (right - x).max(c.min_width())
+        .map(|(i, &c)| crate::layout::FitColumn {
+            // L'ultima prende lo spazio rimasto: le basta il suo minimo.
+            want: if i + 1 == cols.len() {
+                c.min_width()
             } else {
                 crate::layout::size(ctx, &c.size_key())
                     .unwrap_or_else(|| c.default_width())
                     .clamp(c.min_width(), COL_MAX_WIDTH)
+            },
+            floor: c.floor(),
+            priority: c.priority(),
+        })
+        .collect();
+    let kept: Vec<(Col, f32)> = cols
+        .iter()
+        .zip(crate::layout::fit_columns(&fit, right - left))
+        .filter_map(|(&c, w)| w.map(|w| (c, w)))
+        .collect();
+    let mut x = left;
+    kept.iter()
+        .enumerate()
+        .map(|(i, &(c, w))| {
+            let w = if i + 1 == kept.len() {
+                (right - x).max(w)
+            } else {
+                w
             };
             let out = (c, x, w);
             x += w;
@@ -887,6 +907,30 @@ impl Col {
             Self::Status => 140.0,
             Self::LastFetch => 110.0,
             Self::LastCommit => 300.0,
+        }
+    }
+
+    /// Sotto questa larghezza, nelle finestre strette, la colonna si nasconde invece di stringersi ancora.
+    fn floor(self) -> f32 {
+        match self {
+            Self::Repo => 100.0,
+            Self::Branch => 80.0,
+            Self::Sync => 50.0,
+            Self::Status => 80.0,
+            Self::LastFetch => 70.0,
+            Self::LastCommit => 140.0,
+        }
+    }
+
+    /// Ordine in cui si nascondono quando la lista è stretta (prima il più basso). `Repo` resta sempre.
+    fn priority(self) -> u8 {
+        match self {
+            Self::LastFetch => 0,
+            Self::LastCommit => 1,
+            Self::Sync => 2,
+            Self::Branch => 3,
+            Self::Status => 4,
+            Self::Repo => 5,
         }
     }
 

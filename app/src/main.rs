@@ -22,7 +22,7 @@ use std::time::Instant;
 
 use anyhow::{Context as _, anyhow};
 use harmonia_store::AppDirs;
-use harmonia_ui::{HarmoniaApp, LaunchOptions};
+use harmonia_ui::{HarmoniaApp, LaunchOptions, MIN_WINDOW_SIZE};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -48,7 +48,7 @@ fn main() -> anyhow::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Harmonia")
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([720.0, 480.0])
+            .with_min_inner_size(MIN_WINDOW_SIZE)
             .with_icon(window_icon()),
         ..Default::default()
     };

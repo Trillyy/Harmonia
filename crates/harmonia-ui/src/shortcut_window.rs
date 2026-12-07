@@ -28,7 +28,13 @@ impl ShortcutWindow {
             .collapsible(false)
             .resizable(false)
             .default_width(560.0)
-            .show(ctx, |ui| self.contents(ui, theme, settings));
+            // Schermi bassi e zoom alto: l'elenco scorre invece di uscire dalla finestra.
+            .max_height(ctx.content_rect().height() - 16.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.contents(ui, theme, settings));
+            });
         if !open {
             self.capturing = None;
         }

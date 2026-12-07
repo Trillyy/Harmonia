@@ -237,7 +237,7 @@ impl HistoryView {
             return;
         }
 
-        let columns = Column::visible(ui.ctx(), &Column::HISTORY);
+        let columns = Column::visible(ui.ctx(), &Column::HISTORY, ui.available_width());
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             header(ui, theme, &Column::HISTORY, &columns);
@@ -597,6 +597,9 @@ impl HistoryView {
     }
 }
 
+/// Spazio minimo del messaggio (grafo compreso) prima che le altre colonne si stringano.
+const MESSAGE_MIN_WIDTH: f32 = 200.0;
+
 /// Colonne a destra del messaggio, nell'ordine in cui compaiono. Larghezza e visibilità stanno nel layout del
 /// workspace ([`crate::layout`]). Le liste di commit del workspace (ricerca, timeline) usano le stesse colonne,
 /// più quella del repo.
@@ -643,15 +646,52 @@ impl Column {
         }
     }
 
-    /// Colonne visibili con la loro larghezza.
-    pub(crate) fn visible(ctx: &egui::Context, set: &[Self]) -> Vec<(Self, f32)> {
-        set.iter()
+    /// Sotto questa larghezza la colonna si nasconde invece di stringersi ancora.
+    fn floor(self) -> f32 {
+        match self {
+            Self::Repo => 90.0,
+            Self::Author => 90.0,
+            Self::Date => 120.0,
+            Self::Sha => 72.0,
+        }
+    }
+
+    /// Ordine in cui si nascondono quando la lista è stretta: prima lo SHA, poi l'autore.
+    fn priority(self) -> u8 {
+        match self {
+            Self::Sha => 0,
+            Self::Author => 1,
+            Self::Date => 2,
+            Self::Repo => 3,
+        }
+    }
+
+    /// Colonne visibili con la loro larghezza, adattate a una lista larga `width`: il messaggio tiene almeno
+    /// [`MESSAGE_MIN_WIDTH`], le altre si stringono o si nascondono ([`crate::layout::fit_columns`]).
+    pub(crate) fn visible(ctx: &egui::Context, set: &[Self], width: f32) -> Vec<(Self, f32)> {
+        let columns: Vec<(Self, f32)> = set
+            .iter()
             .copied()
             .filter(|c| !crate::layout::hidden(ctx, c.key()))
             .map(|c| {
                 let w = crate::layout::size(ctx, c.key()).unwrap_or_else(|| c.default_width());
                 (c, w.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH))
             })
+            .collect();
+        let fit: Vec<_> = columns
+            .iter()
+            .map(|&(c, want)| crate::layout::FitColumn {
+                want,
+                floor: c.floor(),
+                priority: c.priority(),
+            })
+            .collect();
+        // Margini della riga (8 + 8) e distacco tra il messaggio e la prima colonna (12).
+        let budget = width - MESSAGE_MIN_WIDTH - 28.0;
+        columns
+            .iter()
+            .zip(crate::layout::fit_columns(&fit, budget))
+            .filter_map(|(&(c, _), w)| w.map(|w| (c, w)))
             .collect()
     }
 }

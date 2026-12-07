@@ -238,7 +238,7 @@ impl HistoryFilter {
     /// Barra dei filtri sopra la lista.
     pub fn bar(&mut self, ui: &mut egui::Ui, theme: &Theme, h: &History) -> BarOutcome {
         let mut out = BarOutcome::default();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if Icon::Search.is_shown() {
                 ui.label(Icon::Search.rich().color(theme.ui.text_muted));
             }

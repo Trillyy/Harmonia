@@ -523,9 +523,13 @@ impl RepoView {
         }
         let history = open.mode == Mode::History;
         let height = ui.available_height();
-        let commit_detail_panel = crate::layout::bottom(ui.ctx(), "commit_detail", height * 0.5)
+        // Sopra il pannello la lista deve restare usabile: schede, filtri (anche su due righe), intestazione,
+        // margini e qualche riga. Nelle finestre basse il pannello si accorcia invece di coprirla.
+        const LIST_MIN_HEIGHT: f32 = 240.0;
+        let max = (height * 0.85).min(height - LIST_MIN_HEIGHT).max(120.0);
+        let commit_detail_panel = crate::layout::bottom(ui, "commit_detail", height * 0.5)
             .resizable(true)
-            .size_range(120.0..=height * 0.85)
+            .size_range(120.0_f32.min(max)..=max)
             .frame(egui::Frame::new().fill(theme.ui.window_bg))
             .show(ui, |ui| {
                 // Il contenuto (pannelli annidati) non chiede altezza: senza questo il pannello si

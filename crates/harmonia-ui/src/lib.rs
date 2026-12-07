@@ -68,6 +68,9 @@ enum Center {
     Repo,
 }
 
+/// Dimensione minima della finestra in punti (pixel logici a zoom 100%); con lo zoom cresce in proporzione.
+pub const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 480.0];
+
 /// Opzioni di avvio passate dal binario.
 #[derive(Debug, Clone)]
 pub struct LaunchOptions {
@@ -107,6 +110,8 @@ pub struct HarmoniaApp {
     sidebar_visible: bool,
     /// Zoom applicato al contesto (per riconoscere quello cambiato da tastiera).
     zoom_applied: f32,
+    /// Dimensione minima della finestra chiesta al sistema e zoom di allora ([`Self::sync_min_size`]).
+    min_size_sent: Option<(egui::Vec2, f32)>,
     palette: Option<command_palette::CommandPalette>,
     /// Etichette dei comandi usati di recente dalla palette (solo per la sessione).
     palette_recent: Vec<String>,
@@ -203,6 +208,7 @@ impl HarmoniaApp {
             open_after_clone: None,
             sidebar_visible: true,
             zoom_applied: 1.0,
+            min_size_sent: None,
             palette: None,
             palette_recent: Vec::new(),
             palette_preview: None,
@@ -629,7 +635,6 @@ impl HarmoniaApp {
             .theme_editor
             .as_ref()
             .and_then(theme_editor::ThemeEditor::preview);
-        let previewing = preview.is_some();
         let (mut light, mut dark, preference) = if let Some(t) = preview {
             fixed(t)
         } else if let Some(id) = self.palette_preview.clone().or(ws_theme) {
@@ -648,8 +653,8 @@ impl HarmoniaApp {
             };
             (light, dark, preference)
         };
-        // Densità personale (non durante l'anteprima: l'editor deve mostrare quella del tema).
-        if !previewing && let Some(d) = a.density.as_deref().and_then(harmonia_theme::Density::parse) {
+        // Densità personale: vale anche nell'anteprima dell'editor (che lo segnala), come per i font.
+        if let Some(d) = a.density.as_deref().and_then(harmonia_theme::Density::parse) {
             for t in [&mut light, &mut dark] {
                 if t.typography.density != d {
                     Arc::make_mut(t).typography.density = d;
@@ -713,6 +718,22 @@ impl HarmoniaApp {
             self.zoom_applied = current;
             self.settings.appearance.zoom = current;
             self.save_settings();
+        }
+    }
+
+    /// La dimensione minima della finestra segue lo zoom, così l'interfaccia ha sempre almeno
+    /// [`MIN_WINDOW_SIZE`] punti; mai oltre il 90% del monitor, che con lo zoom alto su uno schermo piccolo non
+    /// basterebbe. Il comando è in punti (egui lo converte con lo zoom corrente): si ripete solo quando cambiano
+    /// lo zoom o il monitor.
+    fn sync_min_size(&mut self, ctx: &egui::Context) {
+        let mut size = egui::Vec2::from(MIN_WINDOW_SIZE);
+        if let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) {
+            size = size.min(monitor * 0.9);
+        }
+        let now = (size.round(), ctx.zoom_factor());
+        if self.min_size_sent != Some(now) {
+            self.min_size_sent = Some(now);
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(now.0));
         }
     }
 
@@ -1334,6 +1355,7 @@ impl HarmoniaApp {
         let theme = harmonia_theme::current(ctx);
         let a = &self.settings.appearance;
         editor.set_fonts_overridden(a.ui_font.is_some() || a.mono_font.is_some());
+        editor.set_density_overridden(a.density.is_some());
         match editor.show(ctx, &self.themes, &theme) {
             None => {}
             Some(theme_editor::EditorEvent::PreviewChanged) => self.apply_theme(ctx),
@@ -1470,6 +1492,7 @@ impl eframe::App for HarmoniaApp {
             self.toasts.push(kind, title, detail);
         }
         self.sync_zoom(ctx);
+        self.sync_min_size(ctx);
         for path in fetched {
             if self
                 .open_after_clone
@@ -1565,10 +1588,10 @@ impl eframe::App for HarmoniaApp {
             });
 
         let mut sidebar_visible = self.sidebar_visible;
-        let sidebar_panel = crate::layout::left(ui.ctx(), "sidebar", 220.0)
+        let sidebar_panel = crate::layout::left(ui, "sidebar", 220.0)
             .frame(panel_frame)
             .resizable(true)
-            .size_range(160.0..=480.0)
+            .size_range(crate::layout::side_range(ui.available_width(), 160.0, 480.0, 0.3))
             .show_collapsible(ui, &mut sidebar_visible, |ui| {
                 let active_repo = if self.center == Center::Repo {
                     self.repo.as_ref().map(|r| r.path().to_path_buf())
@@ -1578,7 +1601,7 @@ impl eframe::App for HarmoniaApp {
                 let split = self.center == Center::Repo && self.repo.is_some();
                 let actions = if split {
                     let max = (ui.available_height() - 80.0).max(60.0);
-                    let top = crate::layout::top(ui.ctx(), "sidebar_ws", 220.0)
+                    let top = crate::layout::top(ui, "sidebar_ws", 220.0)
                         .frame(Frame::new())
                         .resizable(true)
                         .size_range(60.0..=max)
@@ -1633,7 +1656,7 @@ impl eframe::App for HarmoniaApp {
                 if let Some(run) = &mut self.fetch
                     && run.visible
                 {
-                    let bulk_report_panel = crate::layout::bottom(ui.ctx(), "bulk_report", 180.0)
+                    let bulk_report_panel = crate::layout::bottom(ui, "bulk_report", 180.0)
                         .resizable(true)
                         .frame(Frame::new().fill(tokens.panel_bg).inner_margin(Margin::same(8)))
                         .show(ui, |ui| {

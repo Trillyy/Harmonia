@@ -21,6 +21,8 @@ use crate::theme_preview;
 
 /// Larghezza della colonna di anteprima.
 const PREVIEW_W: f32 = 300.0;
+/// Larghezza minima dell'editor accanto all'anteprima; sotto, l'anteprima va sotto l'editor.
+const EDITOR_MIN_W: f32 = 360.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -55,6 +57,8 @@ pub struct ThemeEditor {
     font_list: Option<Vec<String>>,
     /// Font personali scelti nelle impostazioni di Aspetto: coprono quelli del tema.
     fonts_overridden: bool,
+    /// Densità personale scelta nelle impostazioni di Aspetto: copre quella del tema.
+    density_overridden: bool,
     selected: String,
     /// Bozza del tema utente selezionato (`None` per un tema integrato).
     draft: Option<ThemeDraft>,
@@ -80,6 +84,7 @@ impl ThemeEditor {
             fonts_dir,
             font_list: None,
             fonts_overridden: false,
+            density_overridden: false,
             selected: String::new(),
             draft: None,
             saved: None,
@@ -99,6 +104,10 @@ impl ThemeEditor {
 
     pub fn set_fonts_overridden(&mut self, overridden: bool) {
         self.fonts_overridden = overridden;
+    }
+
+    pub fn set_density_overridden(&mut self, overridden: bool) {
+        self.density_overridden = overridden;
     }
 
     /// Apre una scheda per nome (sviluppo: `HARMONIA_START_VIEW=theme-editor:contrast`).
@@ -154,6 +163,24 @@ impl ThemeEditor {
         self.preview_set = Some(preview_set);
     }
 
+    /// Anteprima del tema e avvisi della risoluzione.
+    fn preview_column(&self, ui: &mut egui::Ui, theme: &Theme) {
+        if let Some(p) = &self.preview {
+            theme_preview::show(ui, p);
+        }
+        if !self.diagnostics.is_empty() {
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .id_salt("theme-editor-diags")
+                .max_height(140.0)
+                .show(ui, |ui| {
+                    for d in &self.diagnostics {
+                        ui.label(RichText::new(&d.message).small().color(theme.ui.warning));
+                    }
+                });
+        }
+    }
+
     /// Una frame della finestra. `set` è l'insieme di temi caricato dall'app.
     pub fn show(&mut self, ctx: &egui::Context, set: &ThemeSet, theme: &Theme) -> Option<EditorEvent> {
         let mut open = true;
@@ -162,8 +189,8 @@ impl ThemeEditor {
             .id(egui::Id::unique("theme-editor-window"))
             .open(&mut open)
             .default_size([900.0, 640.0])
-            .max_width((ctx.content_rect().width() - 40.0).max(600.0))
-            .max_height((ctx.content_rect().height() - 40.0).max(400.0))
+            .max_width(ctx.content_rect().width() - 40.0)
+            .max_height(ctx.content_rect().height() - 40.0)
             .resizable(true)
             .collapsible(false)
             .show(ctx, |ui| event = self.contents(ui, set, theme));
@@ -319,37 +346,46 @@ impl ThemeEditor {
         ui.separator();
 
         let footer_h = 40.0;
-        let body_h = (ui.available_height() - footer_h).clamp(260.0, 560.0);
-        ui.horizontal_top(|ui| {
-            let top_down = egui::Layout::top_down(egui::Align::Min);
-            let editor_w = (ui.available_width() - PREVIEW_W - 16.0).max(360.0);
-            ui.allocate_ui_with_layout(egui::vec2(editor_w, body_h), top_down, |ui| {
+        let body_h = (ui.available_height() - footer_h).clamp(160.0, 560.0);
+        let top_down = egui::Layout::top_down(egui::Align::Min);
+        if ui.available_width() < EDITOR_MIN_W + PREVIEW_W + 16.0 {
+            // Finestra stretta (schermo piccolo o zoom alto): l'anteprima va sotto l'editor invece che accanto.
+            let editor_h = (body_h * 0.6).round();
+            let width = ui.available_width();
+            ui.allocate_ui_with_layout(egui::vec2(width, editor_h), top_down, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("theme-editor-body")
                     .show(ui, |ui| {
-                        ui.set_min_width(editor_w - 16.0);
+                        ui.set_min_width(width - 16.0);
                         self.tab_contents(ui, theme);
                     });
             });
             ui.separator();
-            ui.allocate_ui_with_layout(egui::vec2(PREVIEW_W, body_h), top_down, |ui| {
-                ui.set_max_width(PREVIEW_W);
-                if let Some(p) = &self.preview {
-                    theme_preview::show(ui, p);
-                }
-                if !self.diagnostics.is_empty() {
-                    ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .id_salt("theme-editor-preview")
+                .max_height(body_h - editor_h)
+                .show(ui, |ui| {
+                    ui.set_max_width(PREVIEW_W.min(width));
+                    self.preview_column(ui, theme);
+                });
+        } else {
+            ui.horizontal_top(|ui| {
+                let editor_w = ui.available_width() - PREVIEW_W - 16.0;
+                ui.allocate_ui_with_layout(egui::vec2(editor_w, body_h), top_down, |ui| {
                     egui::ScrollArea::vertical()
-                        .id_salt("theme-editor-diags")
-                        .max_height(140.0)
+                        .id_salt("theme-editor-body")
                         .show(ui, |ui| {
-                            for d in &self.diagnostics {
-                                ui.label(RichText::new(&d.message).small().color(theme.ui.warning));
-                            }
+                            ui.set_min_width(editor_w - 16.0);
+                            self.tab_contents(ui, theme);
                         });
-                }
+                });
+                ui.separator();
+                ui.allocate_ui_with_layout(egui::vec2(PREVIEW_W, body_h), top_down, |ui| {
+                    ui.set_max_width(PREVIEW_W);
+                    self.preview_column(ui, theme);
+                });
             });
-        });
+        }
 
         // --- Salvataggio ---
         ui.separator();
@@ -734,6 +770,14 @@ impl ThemeEditor {
             ui.add_space(6.0);
             ui.label(
                 RichText::new(tr().te_fonts_note())
+                    .small()
+                    .color(theme.ui.warning),
+            );
+        }
+        if self.density_overridden {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(tr().te_density_note())
                     .small()
                     .color(theme.ui.warning),
             );

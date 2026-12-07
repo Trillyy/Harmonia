@@ -329,9 +329,9 @@ impl DetailView {
 
         let mut clicked_file = None;
         let mut reveal = None;
-        let detail_meta_panel = crate::layout::left(ui.ctx(), "detail_meta", 340.0)
+        let detail_meta_panel = crate::layout::left(ui, "detail_meta", 340.0)
             .resizable(true)
-            .size_range(220.0..=700.0)
+            .size_range(crate::layout::side_range(ui.available_width(), 200.0, 700.0, 0.5))
             .frame(
                 egui::Frame::new()
                     .fill(theme.ui.panel_bg)
