@@ -2469,7 +2469,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2483,14 +2483,14 @@ dependencies = [
 
 [[package]]
 name = "harmonia-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "insta",
 ]
 
 [[package]]
 name = "harmonia-git"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "gix",
  "harmonia-core",
@@ -2502,14 +2502,14 @@ dependencies = [
 
 [[package]]
 name = "harmonia-i18n"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "sys-locale",
 ]
 
 [[package]]
 name = "harmonia-store"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "directories",
  "serde",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-syntax"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "egui",
  "harmonia-theme",
@@ -2532,7 +2532,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-theme"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "egui",
  "tempfile",
@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-ui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-watch"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "notify-debouncer-full",
  "tracing",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-workspace"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aho-corasick",
  "harmonia-core",
