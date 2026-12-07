@@ -131,6 +131,9 @@ pub struct DiffOptions {
     pub context: u32,
     /// Le righe che differiscono solo per spazi non contano come modificate (`git diff -w`).
     pub ignore_whitespace: bool,
+    /// Calcola il diff anche oltre [`FileDiff::MAX_BYTES`]: lo chiede l'utente per un singolo file, non è
+    /// un'impostazione.
+    pub ignore_size_limit: bool,
 }
 
 impl Default for DiffOptions {
@@ -138,6 +141,7 @@ impl Default for DiffOptions {
         Self {
             context: FileDiff::CONTEXT,
             ignore_whitespace: false,
+            ignore_size_limit: false,
         }
     }
 }

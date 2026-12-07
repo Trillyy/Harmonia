@@ -33,6 +33,7 @@ impl Prefs {
         harmonia_core::diff::DiffOptions {
             context: self.diff.context_lines.clamp(1, 10),
             ignore_whitespace: self.diff.ignore_whitespace,
+            ignore_size_limit: false,
         }
     }
 

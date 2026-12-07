@@ -79,6 +79,8 @@ strings! {
     detail_parents => "Genitori", "Parents";
     detail_merge_note => "Merge: i file sono confrontati con il primo genitore", "Merge: files are compared with the first parent";
     detail_file_history => "History del file", "File history";
+    detail_show_large => "Mostra comunque", "Show anyway";
+    detail_show_large_help => "Calcola il diff di questo file anche se è grande: può richiedere tempo e memoria", "Compute this file's diff even though it is large: it may take time and memory";
     detail_no_content_diff => "Nessuna differenza di contenuto (solo modalità o rename)", "No content differences (mode or rename only)";
 
     // Ricerca e timeline

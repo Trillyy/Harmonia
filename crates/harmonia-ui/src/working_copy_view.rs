@@ -160,6 +160,8 @@ pub struct WorkingCopyView {
     confirm: Option<Confirm>,
     /// Opzioni con cui è stata letta la patch mostrata.
     diff_options: harmonia_core::diff::DiffOptions,
+    /// File di cui l'utente ha chiesto il diff nonostante la dimensione.
+    show_large: Option<GitPath>,
 }
 
 impl WorkingCopyView {
@@ -188,6 +190,7 @@ impl WorkingCopyView {
             commit_requested: false,
             signoff: crate::prefs::get().signoff,
             diff_options: crate::prefs::get().diff_options(),
+            show_large: None,
             amend_task: None,
             helpers: None,
             helpers_task: None,
@@ -249,7 +252,10 @@ impl WorkingCopyView {
         }
         let (backend, repo, s) = (Arc::clone(&self.backend), self.repo.clone(), sel.clone());
         self.diff_options = crate::prefs::get().diff_options();
-        let options = self.diff_options;
+        let options = harmonia_core::diff::DiffOptions {
+            ignore_size_limit: self.show_large.as_ref() == Some(&sel.path),
+            ..self.diff_options
+        };
         let task = Task::spawn("working-patch", ctx, move || {
             backend
                 .working_patch_with(&repo, &s.path, s.staged, s.untracked, &options)
@@ -1388,7 +1394,11 @@ impl WorkingCopyView {
             }
             Some(Whole::TooLarge { size }) => {
                 let size = tr().detail_bytes(*size);
-                pane_note(ui, RichText::new(tr().wc_whole_too_large(&size)).color(muted));
+                let text = RichText::new(tr().wc_whole_too_large(&size)).color(muted);
+                if crate::detail_view::too_large_note(ui, text) {
+                    self.show_large = Some(sel.path.clone());
+                    self.select(sel.clone(), ctx);
+                }
                 return;
             }
             Some(Whole::NestedRepo) => {

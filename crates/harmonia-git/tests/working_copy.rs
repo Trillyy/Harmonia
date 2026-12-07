@@ -644,6 +644,7 @@ fn diff_options_context_and_whitespace() {
             &DiffOptions {
                 context,
                 ignore_whitespace,
+                ignore_size_limit: false,
             },
         )
         .unwrap()

@@ -92,6 +92,8 @@ pub struct DetailView {
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
     pub file_request: Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
     diff_options: harmonia_core::diff::DiffOptions,
+    /// File (generazione, indice) di cui l'utente ha chiesto il diff nonostante la dimensione.
+    show_large: Option<(u64, usize)>,
 }
 
 impl DetailView {
@@ -112,6 +114,7 @@ impl DetailView {
             cache: VecDeque::new(),
             file_request: None,
             diff_options: crate::prefs::get().diff_options(),
+            show_large: None,
         }
     }
 
@@ -182,7 +185,10 @@ impl DetailView {
         self.highlights = (None, None);
         self.highlight_task = None;
         let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
-        let options = self.diff_options;
+        let options = harmonia_core::diff::DiffOptions {
+            ignore_size_limit: self.show_large == Some((id, index)),
+            ..self.diff_options
+        };
         let task = Task::spawn("file-diff", ctx, move || {
             backend
                 .file_diff_with(&repo, &change, &options)
@@ -359,7 +365,7 @@ impl DetailView {
             self.select_file(i, ui.ctx());
         }
 
-        egui::CentralPanel::default()
+        let show_large = egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(theme.ui.window_bg)
@@ -368,15 +374,23 @@ impl DetailView {
             .show(ui, |ui| match &self.diff {
                 None if self.file.is_some() => {
                     pane_note(ui, RichText::new(tr().detail_computing_diff()).color(muted));
+                    false
                 }
                 None => {
                     pane_note(ui, RichText::new(tr().detail_no_files()).color(muted));
+                    false
                 }
                 Some(Err(e)) => {
                     pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
+                    false
                 }
                 Some(Ok(diff)) => diff_view(ui, theme, diff, &self.highlights),
-            });
+            })
+            .inner;
+        if show_large && let Some(key) = self.current_key() {
+            self.show_large = Some(key);
+            self.select_file(key.1, ui.ctx());
+        }
     }
 }
 
@@ -754,7 +768,21 @@ pub(crate) fn pane_note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
         .show(ui, |ui| ui.label(text));
 }
 
-pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) {
+/// Nota per un file oltre [`FileDiff::MAX_BYTES`] con il pulsante per calcolarne comunque il diff: `true` se premuto.
+pub(crate) fn too_large_note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> bool {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.label(text);
+            ui.button(tr().detail_show_large())
+                .on_hover_text(tr().detail_show_large_help())
+                .clicked()
+        })
+        .inner
+}
+
+/// Disegna il diff; `true` se l'utente chiede di calcolarlo comunque per un file troppo grande.
+pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) -> bool {
     let muted = theme.ui.text_muted;
     let rows = match &diff.content {
         DiffContent::Text {
@@ -794,14 +822,13 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
                 ui,
                 RichText::new(tr().detail_binary(&size(old_size), &size(new_size))).color(muted),
             );
-            return;
+            return false;
         }
         DiffContent::TooLarge { size } => {
-            pane_note(
+            return too_large_note(
                 ui,
                 RichText::new(tr().detail_too_large(size / (1024 * 1024))).color(muted),
             );
-            return;
         }
         DiffContent::Submodule { old, new } => {
             let id = |o: &Option<Oid>| o.map_or("—".to_owned(), |o| o.short(10));
@@ -811,12 +838,12 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
                     .monospace()
                     .color(theme.ui.text),
             );
-            return;
+            return false;
         }
     };
     if rows.is_empty() {
         pane_note(ui, RichText::new(tr().detail_no_content_diff()).color(muted));
-        return;
+        return false;
     }
 
     let font = FontId::monospace(theme.typography.size);
@@ -911,4 +938,5 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
                 }
             });
     });
+    false
 }

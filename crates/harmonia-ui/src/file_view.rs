@@ -37,6 +37,8 @@ pub struct FileView {
     blame_task: Option<Task<Result<Vec<BlameLine>, String>>>,
     cancel: Cancel,
     diff_options: harmonia_core::diff::DiffOptions,
+    /// Commit (indice) di cui l'utente ha chiesto il diff nonostante la dimensione del file.
+    show_large: Option<usize>,
 }
 
 impl Drop for FileView {
@@ -62,6 +64,7 @@ impl FileView {
             blame_task: None,
             cancel: Cancel::default(),
             diff_options: crate::prefs::get().diff_options(),
+            show_large: None,
         }
     }
 
@@ -127,7 +130,10 @@ impl FileView {
         self.selected = Some(index);
         self.diff = None;
         let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
-        let options = self.diff_options;
+        let options = harmonia_core::diff::DiffOptions {
+            ignore_size_limit: self.show_large == Some(index),
+            ..self.diff_options
+        };
         let task = Task::spawn("file-commit-diff", ctx, move || {
             let detail = backend.commit(&repo, &fc.commit.id).map_err(|e| e.to_string())?;
             let change = detail
@@ -243,22 +249,31 @@ impl FileView {
             });
         crate::layout::remember_width(ui.ctx(), "file_history_list", &file_history_list_panel);
         if let Some(i) = clicked {
+            self.show_large = None;
             self.select_commit(i, ctx);
         }
-        egui::CentralPanel::default()
+        let show_large = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme.ui.window_bg))
             .show(ui, |ui| match &self.diff {
                 None if self.selected.is_some() => {
                     crate::detail_view::pane_note(ui, RichText::new(tr().file_computing_diff()).color(muted));
+                    false
                 }
                 None => {
                     crate::detail_view::pane_note(ui, RichText::new(tr().file_select_commit()).color(muted));
+                    false
                 }
                 Some(Err(e)) => {
                     crate::detail_view::pane_note(ui, RichText::new(e.as_str()).color(theme.ui.warning));
+                    false
                 }
                 Some(Ok(diff)) => crate::detail_view::diff_view(ui, theme, diff, &(None, None)),
-            });
+            })
+            .inner;
+        if show_large && let Some(i) = self.selected {
+            self.show_large = Some(i);
+            self.select_commit(i, ctx);
+        }
     }
 
     fn blame_view(&mut self, ui: &mut egui::Ui, theme: &Theme) {

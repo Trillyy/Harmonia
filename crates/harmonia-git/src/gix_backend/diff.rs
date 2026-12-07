@@ -285,7 +285,7 @@ pub(super) fn file_diff(
         blob_size(repo, change.new.as_ref())?,
     );
     let largest = old_size.unwrap_or(0).max(new_size.unwrap_or(0));
-    if largest > FileDiff::MAX_BYTES {
+    if largest > FileDiff::MAX_BYTES && !options.ignore_size_limit {
         return done(DiffContent::TooLarge { size: largest });
     }
     let (old, new) = (blob(repo, change.old.as_ref())?, blob(repo, change.new.as_ref())?);
