@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use harmonia_core::repo::{
-    Cancel, CommitOptions, Head, Progress, PullMode, PullOptions, PushOptions, RemoteTarget, RepoHandle,
-    RepoStatus,
+    Cancel, CommitOptions, Head, InProgress, Integration, Progress, PullMode, PullOptions, PushOptions,
+    RemoteTarget, RepoHandle, RepoStatus, Sequence,
 };
 use harmonia_git::{ConfigScope, GitBackend, GitError};
 
@@ -271,6 +271,71 @@ pub fn push_all_op(
 }
 
 /// Stesso messaggio in ogni repo, con ciò che ognuno ha in stage.
+/// Il branch da cui fare merge: quello locale `name`, il branch remoto con nome completo `name` (`origin/main`)
+/// oppure, se `name` esiste solo sui remote, la sua copia sul remote preferito (`origin` o il primo).
+pub fn merge_source(n: &harmonia_git::BranchNames, name: &str) -> Option<String> {
+    if n.has_local(name) || n.remote.iter().any(|r| r == name) {
+        return Some(name.to_owned());
+    }
+    let on = |remote: &str| format!("{remote}/{name}");
+    n.preferred_remote()
+        .map(on)
+        .filter(|full| n.remote.contains(full))
+        .or_else(|| {
+            n.remotes
+                .iter()
+                .map(|r| on(r))
+                .find(|full| n.remote.contains(full))
+        })
+}
+
+/// Unisce `name` nel branch corrente di ogni repo. Se il merge si ferma sui conflitti, con `keep_conflicts` resta
+/// in corso da risolvere nel repo, altrimenti viene annullato e il repo torna com'era.
+pub fn merge_op(
+    backend: Arc<dyn GitBackend>,
+    name: String,
+    no_ff: bool,
+    skip_dirty: bool,
+    keep_conflicts: bool,
+) -> Arc<RepoOp<String>> {
+    with_repo(backend, move |b, repo, _, _, _| {
+        let st = status(b, repo)?;
+        let current = match &st.head {
+            Head::Detached(_) => return Ok(Outcome::Skipped(tr().out_detached_head().into())),
+            Head::Unborn { .. } => return Ok(Outcome::Skipped(tr().out_no_commits_repo().into())),
+            head => head.branch_name().unwrap_or_default().to_owned(),
+        };
+        let Some(source) = merge_source(&names(b, repo)?, &name) else {
+            return Ok(Outcome::Skipped(tr().out_branch_missing().into()));
+        };
+        if source == current {
+            return Ok(Outcome::Skipped(tr().out_current_branch().into()));
+        }
+        if st.in_progress.is_some() || st.conflicts() > 0 {
+            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
+        }
+        if skip_dirty && st.is_dirty() {
+            return Ok(Outcome::Skipped(tr().out_local_changes().into()));
+        }
+        if b.divergence_between(repo, "HEAD", &source)
+            .is_some_and(|d| d.behind == 0)
+        {
+            return Ok(Outcome::Ok(tr().out_already_up_to_date().into()));
+        }
+        Ok(match b.merge(repo, &source, no_ff) {
+            Ok(Integration::Done) => Outcome::Ok(tr().out_merged_into(&source, &current)),
+            Ok(Integration::Conflicts) if keep_conflicts => {
+                Outcome::Failed(tr().out_merge_conflicts_kept().into())
+            }
+            Ok(Integration::Conflicts) => match b.sequence(repo, InProgress::Merge, Sequence::Abort) {
+                Ok(_) => Outcome::Failed(tr().out_merge_conflicts_aborted().into()),
+                Err(e) => Outcome::Failed(tr().out_merge_abort_failed(&e.to_string())),
+            },
+            Err(e) => outcome(Err(e)),
+        })
+    })
+}
+
 /// Mette in stage tutte le modifiche della working tree (anche i file nuovi e quelli eliminati), come «Stage
 /// tutto» nella working copy. Salta i repo con un merge, un rebase o dei conflitti in corso: lì lo stage
 /// segnerebbe i conflitti come risolti.

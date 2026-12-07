@@ -24,6 +24,7 @@ pub enum BulkKind {
     CreateBranch,
     Checkout,
     DeleteBranch,
+    Merge,
     PullAll,
     PushAll,
     StageAll,
@@ -37,10 +38,11 @@ pub enum BulkKind {
 }
 
 impl BulkKind {
-    pub const MENU: [BulkKind; 13] = [
+    pub const MENU: [BulkKind; 14] = [
         Self::CreateBranch,
         Self::Checkout,
         Self::DeleteBranch,
+        Self::Merge,
         Self::PullAll,
         Self::PushAll,
         Self::StageAll,
@@ -58,6 +60,7 @@ impl BulkKind {
             Self::CreateBranch => tr().bulk_create_branch(),
             Self::Checkout => tr().bulk_checkout_branch(),
             Self::DeleteBranch => tr().bulk_delete_branch(),
+            Self::Merge => tr().bulk_merge(),
             Self::PullAll => "Pull",
             Self::PushAll => "Push",
             Self::StageAll => tr().bulk_stage_all(),
@@ -96,6 +99,9 @@ pub struct BulkDialog {
     missing: MissingBranch,
     skip_dirty: bool,
     force: bool,
+    no_ff: bool,
+    /// Merge: in caso di conflitti lascia il merge in corso invece di annullarlo.
+    keep_conflicts: bool,
     pull_mode: PullMode,
     set_upstream: bool,
     signoff: bool,
@@ -139,6 +145,8 @@ impl BulkDialog {
             missing: MissingBranch::Skip,
             skip_dirty: crate::prefs::get().skip_dirty,
             force: false,
+            no_ff: false,
+            keep_conflicts: false,
             pull_mode: crate::prefs::get().pull_mode,
             set_upstream: true,
             signoff: crate::prefs::get().signoff,
@@ -185,7 +193,7 @@ impl BulkDialog {
 
     fn valid(&self) -> bool {
         match self.kind {
-            BulkKind::CreateBranch | BulkKind::Checkout | BulkKind::DeleteBranch => {
+            BulkKind::CreateBranch | BulkKind::Checkout | BulkKind::DeleteBranch | BulkKind::Merge => {
                 crate::repo_view::valid_branch_name(&self.name)
             }
             BulkKind::Tag | BulkKind::DeleteTag => crate::repo_view::valid_branch_name(&self.name),
@@ -275,6 +283,17 @@ impl BulkDialog {
                     Plan::Run(tr().plan_deleted_if_merged().into())
                 }
             }
+            BulkKind::Merge => match (&st.head, coordinated::merge_source(&s.names, name)) {
+                (Head::Detached(_), _) => Plan::Skip(tr().out_detached_head().into()),
+                (Head::Unborn { .. }, _) => Plan::Skip(tr().out_no_commits_repo().into()),
+                (_, None) => Plan::Skip(tr().out_branch_missing().into()),
+                (_, Some(source)) if current == Some(source.as_str()) => {
+                    Plan::Skip(tr().out_current_branch().into())
+                }
+                _ if busy => Plan::Skip(tr().out_operation_or_conflicts().into()),
+                _ if self.skip_dirty && st.is_dirty() => Plan::Skip(tr().out_local_changes().into()),
+                (_, Some(source)) => Plan::Run(tr().plan_merge_into(&source, &s.branch(), self.no_ff)),
+            },
             BulkKind::PullAll => {
                 let missing = self.remote.as_ref().filter(|r| !s.names.remotes.contains(r));
                 if matches!(st.head, Head::Detached(_)) {
@@ -446,6 +465,24 @@ impl BulkDialog {
                     warn(ui, tr().bulk_force_delete_warning());
                 }
             }
+            BulkKind::Merge => {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.name)
+                        .hint_text("develop")
+                        .desired_width(400.0),
+                )
+                .text_menu();
+                ui.label(RichText::new(tr().bulk_merge_note()).small());
+                ui.checkbox(&mut self.no_ff, tr().bulk_merge_no_ff())
+                    .on_hover_text(tr().help_merge());
+                ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
+                ui.checkbox(&mut self.keep_conflicts, tr().bulk_merge_keep_conflicts());
+                if self.keep_conflicts {
+                    warn(ui, tr().bulk_merge_keep_warning());
+                } else {
+                    ui.label(RichText::new(tr().bulk_merge_conflicts_note()).small());
+                }
+            }
             BulkKind::PullAll => {
                 ui.radio_value(&mut self.pull_mode, PullMode::Merge, "Merge")
                     .on_hover_text(tr().help_merge());
@@ -597,6 +634,11 @@ impl BulkDialog {
             BulkKind::DeleteBranch => (
                 tr().bulk_label_delete(&name),
                 coordinated::delete_branch_op(backend, name, self.force),
+                None,
+            ),
+            BulkKind::Merge => (
+                tr().bulk_label_merge(&name),
+                coordinated::merge_op(backend, name, self.no_ff, self.skip_dirty, self.keep_conflicts),
                 None,
             ),
             BulkKind::PullAll => (

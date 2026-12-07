@@ -53,6 +53,20 @@ pubblicati (su `origin` o sul primo remote configurato).
   Di default elimina solo i branch già uniti; *Elimina anche se non unito* forza l'eliminazione (i commit
   presenti solo su quel branch restano recuperabili per un po' dal reflog).
 
+## Merge da un branch
+
+Unisce lo stesso branch nel branch corrente di ogni repository, per esempio `develop` nei branch di feature. Vale
+il branch locale con quel nome; se manca, quello su `origin` (o sul primo remote). Si può indicare anche un branch
+remoto per esteso, come `origin/main`. L'anteprima mostra, per ogni repository, cosa viene unito e dove.
+
+Vengono saltati i repository in cui il branch non esiste, quelli in cui è il branch corrente, quelli con HEAD
+staccato e, di default, quelli con modifiche locali. I repository già aggiornati risultano riusciti senza fare
+nulla. Con **Crea sempre un commit di merge** il merge non è mai fast-forward (`--no-ff`).
+
+Se un repository va in conflitto, di default il suo merge viene annullato e il repository torna com'era; il
+report lo segnala come errore. Con **In caso di conflitti, lascia il merge in corso da risolvere** il merge resta
+aperto in quei repository: si risolve poi dalla working copy di ciascuno.
+
 ## Stage di tutte le modifiche
 
 Mette in stage tutte le modifiche di ogni repository, compresi i file nuovi e quelli eliminati: è lo stesso

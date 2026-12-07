@@ -29,6 +29,9 @@ strings! {
     out_published => "pubblicato", "pushed";
     out_conflicts_to_resolve => "conflitti da risolvere", "conflicts to resolve";
     out_nothing_staged => "niente in stage", "nothing staged";
+    out_already_up_to_date => "già aggiornato", "already up to date";
+    out_merge_conflicts_kept => "conflitti: merge in corso, da risolvere nel repo", "conflicts: merge in progress, resolve it in the repo";
+    out_merge_conflicts_aborted => "conflitti: merge annullato, repo invariato", "conflicts: merge aborted, repo unchanged";
     out_nothing_to_stage => "nessuna modifica da mettere in stage", "no changes to stage";
     out_tag_exists => "tag già presente", "tag already exists";
     out_tag_missing => "tag assente", "tag missing";
@@ -114,6 +117,22 @@ impl Tr {
             self,
             format!("pubblicato come {remote}/{branch}"),
             format!("pushed as {remote}/{branch}")
+        )
+    }
+
+    pub fn out_merged_into(self, source: &str, branch: &str) -> String {
+        choose!(
+            self,
+            format!("{source} unito in {branch}"),
+            format!("{source} merged into {branch}")
+        )
+    }
+
+    pub fn out_merge_abort_failed(self, error: &str) -> String {
+        choose!(
+            self,
+            format!("conflitti, e l'annullamento del merge non è riuscito: {error}"),
+            format!("conflicts, and aborting the merge failed: {error}")
         )
     }
 

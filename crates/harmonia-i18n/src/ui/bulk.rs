@@ -6,6 +6,12 @@ strings! {
     bulk_create_branch => "Crea branch", "Create branch";
     bulk_checkout_branch => "Checkout branch", "Checkout branch";
     bulk_delete_branch => "Elimina branch", "Delete branch";
+    bulk_merge => "Merge da un branch", "Merge from a branch";
+    bulk_merge_note => "Unisce il branch indicato nel branch corrente di ogni repo. Vale il branch locale con quel nome; se manca, quello su origin (o sul primo remote). Si può indicare anche un branch remoto, es. origin/main. I repo già aggiornati e quelli dove il branch non esiste vengono saltati.", "Merges the given branch into each repo's current branch. The local branch with that name is used; if missing, the one on origin (or the first remote). A remote branch can also be given, e.g. origin/main. Repos already up to date and those where the branch doesn't exist are skipped.";
+    bulk_merge_no_ff => "Crea sempre un commit di merge (--no-ff)", "Always create a merge commit (--no-ff)";
+    bulk_merge_keep_conflicts => "In caso di conflitti, lascia il merge in corso da risolvere", "On conflicts, leave the merge in progress to resolve";
+    bulk_merge_conflicts_note => "Di default, se un repo va in conflitto il suo merge viene annullato e il repo torna com'era: il report lo segnala.", "By default, if a repo hits conflicts its merge is aborted and the repo goes back to how it was: the report flags it.";
+    bulk_merge_keep_warning => "I repo in conflitto resteranno con un merge in corso: andranno risolti uno per uno.", "Repos with conflicts will be left with a merge in progress: each must be resolved one by one.";
     bulk_stage_all => "Stage di tutte le modifiche", "Stage all changes";
     bulk_stage_all_note => "Mette in stage tutte le modifiche di ogni repo, compresi i file nuovi e quelli eliminati (come «Stage tutto» nella working copy). Saltati i repo senza modifiche e quelli con un merge, un rebase o dei conflitti in corso.", "Stages every change in each repo, including new and deleted files (like \"Stage all\" in the working copy). Repos without changes and those with a merge, rebase or conflicts in progress are skipped.";
     bulk_commit => "Commit coordinato", "Coordinated commit";
@@ -72,6 +78,19 @@ strings! {
 }
 
 impl Tr {
+    pub fn bulk_label_merge(self, name: &str) -> String {
+        choose!(self, format!("Merge di {name}"), format!("Merge {name}"))
+    }
+
+    pub fn plan_merge_into(self, source: &str, branch: &str, no_ff: bool) -> String {
+        let commit = if no_ff { " (--no-ff)" } else { "" };
+        choose!(
+            self,
+            format!("{source} → {branch}{commit}"),
+            format!("{source} → {branch}{commit}")
+        )
+    }
+
     pub fn bulk_label_add_remote(self, name: &str) -> String {
         choose!(
             self,
