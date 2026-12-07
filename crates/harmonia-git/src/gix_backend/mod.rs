@@ -627,8 +627,13 @@ impl GitBackend for GixBackend {
         crate::write::delete_tag(handle, name)
     }
 
-    fn checkout_remote_branch(&self, handle: &RepoHandle, remote_branch: &str) -> Result<(), GitError> {
-        crate::write::checkout_remote_branch(handle, remote_branch)
+    fn checkout_remote_branch(
+        &self,
+        handle: &RepoHandle,
+        remote_branch: &str,
+        local: &str,
+    ) -> Result<(), GitError> {
+        crate::write::checkout_remote_branch(handle, remote_branch, local)
     }
 
     fn add_remote(&self, handle: &RepoHandle, name: &str, url: &str) -> Result<(), GitError> {

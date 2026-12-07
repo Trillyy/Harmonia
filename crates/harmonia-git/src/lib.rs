@@ -211,9 +211,14 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Elimina il tag locale (sul remote resta: vedi [`Self::delete_remote_tag`]).
     fn delete_tag(&self, repo: &RepoHandle, name: &str) -> Result<(), GitError>;
 
-    /// Crea un branch locale che segue il branch remoto (`origin/x` → `x`) e ci passa. Con più remote che hanno
+    /// Crea il branch locale `local` che segue il branch remoto (`origin/x`) e ci passa. Con più remote che hanno
     /// lo stesso branch, `checkout x` sarebbe ambiguo: qui il remote è esplicito.
-    fn checkout_remote_branch(&self, repo: &RepoHandle, remote_branch: &str) -> Result<(), GitError>;
+    fn checkout_remote_branch(
+        &self,
+        repo: &RepoHandle,
+        remote_branch: &str,
+        local: &str,
+    ) -> Result<(), GitError>;
 
     // --- Remote e configurazione ---
 

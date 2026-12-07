@@ -19,7 +19,9 @@ strings! {
     remote_push_url_hint => "vuoto = uguale all'URL di fetch", "empty = same as the fetch URL";
     remote_remove => "Rimuovi…", "Remove…";
     remote_remove_warning => "Spariscono anche i branch remoti di questo remote; i branch locali che lo seguivano restano, ma senza upstream.", "Its remote branches disappear too; local branches tracking it stay, but without an upstream.";
-    remote_checkout => "Checkout (crea branch locale)", "Checkout (create local branch)";
+    remote_checkout => "Checkout (crea branch locale)…", "Checkout (create local branch)…";
+    remote_checkout_local_name => "Nome del branch locale", "Local branch name";
+    remote_checkout_exists => "Esiste già un branch locale con questo nome", "A local branch with this name already exists";
     remote_save => "Salva", "Save";
 }
 
@@ -61,6 +63,14 @@ impl Tr {
             self,
             format!("Rimozione del remote {name}"),
             format!("Removing remote {name}")
+        )
+    }
+
+    pub fn remote_checkout_title(self, remote_branch: &str) -> String {
+        choose!(
+            self,
+            format!("Checkout di {remote_branch}"),
+            format!("Checkout {remote_branch}")
         )
     }
 

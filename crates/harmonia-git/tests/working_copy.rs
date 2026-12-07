@@ -569,10 +569,12 @@ fn remote_lifecycle() {
             .contains(&"fork/feature".to_owned())
     );
     // Con due remote il checkout del branch remoto crea il locale che lo segue, senza ambiguità.
-    b.checkout_remote_branch(&h, "fork/feature").unwrap();
-    assert_eq!(fx.git("r", &["branch", "--show-current"]).trim(), "feature");
+    // Il nome locale è scelto da chi fa il checkout e può differire da quello remoto.
+    b.checkout_remote_branch(&h, "fork/feature", "fork-feature")
+        .unwrap();
+    assert_eq!(fx.git("r", &["branch", "--show-current"]).trim(), "fork-feature");
     assert_eq!(
-        fx.git("r", &["rev-parse", "--abbrev-ref", "feature@{upstream}"])
+        fx.git("r", &["rev-parse", "--abbrev-ref", "fork-feature@{upstream}"])
             .trim(),
         "fork/feature"
     );
@@ -598,7 +600,7 @@ fn remote_lifecycle() {
     b.rename_remote(&h, "fork", "mio").unwrap();
     assert_eq!(fx.git("r", &["remote"]), "mio\norigin\n");
     assert_eq!(
-        fx.git("r", &["rev-parse", "--abbrev-ref", "feature@{upstream}"])
+        fx.git("r", &["rev-parse", "--abbrev-ref", "fork-feature@{upstream}"])
             .trim(),
         "mio/feature",
         "il tracking segue la rinomina"

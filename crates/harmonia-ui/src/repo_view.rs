@@ -79,6 +79,12 @@ enum BranchDialog {
         /// Elimina anche sul remote preferito.
         remote: bool,
     },
+    /// Checkout di un branch remoto: crea il branch locale `name` che lo segue.
+    TrackRemote {
+        /// Nome completo del branch remoto (`origin/x`).
+        remote_branch: String,
+        name: String,
+    },
 }
 
 /// Azioni sui submodule raccolte durante il disegno della barra laterale.
@@ -954,15 +960,19 @@ impl RepoView {
                                             .sense(egui::Sense::click()),
                                     )
                                     .on_hover_text(tr().remote_checkout());
+                                let track = || BranchDialog::TrackRemote {
+                                    remote_branch: b.full_name(),
+                                    name: b.name.clone(),
+                                };
                                 if response.double_clicked() && !busy {
-                                    remote_action = Some(RemoteAction::Checkout(b.full_name()));
+                                    dialog = Some(track());
                                 }
                                 response.context_menu(|ui| {
                                     if ui
                                         .add_enabled(!busy, egui::Button::new(tr().remote_checkout()))
                                         .clicked()
                                     {
-                                        remote_action = Some(RemoteAction::Checkout(b.full_name()));
+                                        dialog = Some(track());
                                         ui.close();
                                     }
                                     compare_item(ui, b.full_name(), &mut history_action);
@@ -1260,11 +1270,6 @@ impl RepoView {
             let ctx = ui.ctx().clone();
             match action {
                 RemoteAction::Fetch(name) => open.fetch_remote(name, &ctx),
-                RemoteAction::Checkout(full) => {
-                    let label = tr().repo_checkout_of(&full);
-                    open.working
-                        .submit(label, true, &ctx, move |b, r| b.checkout_remote_branch(r, &full));
-                }
                 RemoteAction::Remove(name) => open.confirm = Some(RepoConfirm::RemoveRemote(name)),
             }
         }
@@ -1306,8 +1311,6 @@ impl RepoView {
 /// Azioni sui remote raccolte durante il disegno della barra laterale.
 enum RemoteAction {
     Fetch(String),
-    /// Nome completo del branch remoto (`origin/x`).
-    Checkout(String),
     Remove(String),
 }
 
@@ -1525,6 +1528,11 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
     let Some(dialog) = &mut open.branch_dialog else {
         return;
     };
+    let local_exists = |name: &str| {
+        open.info
+            .as_ref()
+            .is_some_and(|i| i.refs.local.iter().any(|b| b.name == name))
+    };
     let mut close = false;
     let mut submit: Option<BranchDialog> = None;
     let modal = egui::Modal::new(egui::Id::unique("branch-dialog")).show(ctx, |ui| {
@@ -1550,6 +1558,34 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() {
+                        submit = Some(dialog.clone());
+                        close = true;
+                    }
+                    if ui.button(tr().cancel()).clicked() {
+                        close = true;
+                    }
+                });
+            }
+            BranchDialog::TrackRemote { remote_branch, name } => {
+                ui.heading(tr().remote_checkout_title(remote_branch));
+                ui.label(tr().remote_checkout_local_name());
+                let edit = ui
+                    .add(egui::TextEdit::singleline(name).desired_width(400.0))
+                    .text_menu();
+                if ui.memory(|m| m.focused().is_none()) {
+                    edit.request_focus();
+                }
+                let n = name.trim();
+                let exists = local_exists(n);
+                let ok = valid_branch_name(n) && !exists;
+                if !n.is_empty() && !valid_branch_name(n) {
+                    ui.label(RichText::new(tr().branch_invalid_name()).small());
+                } else if exists {
+                    ui.label(RichText::new(tr().remote_checkout_exists()).small());
+                }
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(ok, egui::Button::new("Checkout")).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
                         close = true;
                     }
@@ -1676,6 +1712,13 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             open.working
                 .submit(tr().branch_new_label(&name), true, ctx, move |b, r| {
                     b.create_branch(r, &name, start.as_deref(), checkout)
+                });
+        }
+        BranchDialog::TrackRemote { remote_branch, name } => {
+            let name = name.trim().to_owned();
+            open.working
+                .submit(tr().repo_checkout_of(&remote_branch), true, ctx, move |b, r| {
+                    b.checkout_remote_branch(r, &remote_branch, &name)
                 });
         }
         BranchDialog::Rename { old, new } => {
