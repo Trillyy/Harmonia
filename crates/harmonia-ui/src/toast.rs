@@ -41,11 +41,23 @@ impl Toasts {
     const WIDTH: f32 = 360.0;
 
     pub fn push(&mut self, kind: Kind, title: impl Into<String>, detail: impl Into<String>) {
+        let (title, detail) = (title.into(), detail.into());
+        // La notifica sparisce dopo pochi secondi: il log ne conserva traccia per le segnalazioni.
+        // Il dettaglio può riportare lo stderr di git: le credenziali negli URL non vanno scritte su disco.
+        match kind {
+            Kind::Success => {}
+            Kind::Warning => {
+                tracing::warn!(%title, detail = %harmonia_git::redact_credentials(&detail), "notifica");
+            }
+            Kind::Error => {
+                tracing::error!(%title, detail = %harmonia_git::redact_credentials(&detail), "notifica");
+            }
+        }
         self.items.push(Toast {
             id: self.next_id,
             kind,
-            title: title.into(),
-            detail: detail.into(),
+            title,
+            detail,
             since: Instant::now(),
         });
         self.next_id += 1;

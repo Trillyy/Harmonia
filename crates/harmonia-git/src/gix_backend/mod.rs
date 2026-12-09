@@ -70,7 +70,7 @@ impl IndexRefresh {
                 let started = Instant::now();
                 // Con `-q` git aggiorna quello che può anche se alcuni file sono modificati; un errore (es. indice
                 // bloccato da un altro comando git) non è grave: si riproverà al prossimo status.
-                let result = cli::run_local(&work_dir, &["update-index", "-q", "--refresh"], None);
+                let result = cli::run_probe(&work_dir, &["update-index", "-q", "--refresh"]);
                 tracing::debug!(repo = %work_dir.display(), elapsed = ?started.elapsed(), ok = result.is_ok(), "indice aggiornato");
             });
         if let Err(error) = spawned {

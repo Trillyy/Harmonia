@@ -13,7 +13,7 @@ use harmonia_core::repo::{
 };
 
 use crate::GitError;
-use crate::cli::{run, run_local, run_local_env};
+use crate::cli::{run, run_local, run_local_env, run_probe};
 
 /// Limite di sicurezza per una ricerca nel corpo dei messaggi.
 const GREP_TIMEOUT: Duration = Duration::from_secs(600);
@@ -163,7 +163,7 @@ fn bisect_found_from_refs(repo: &RepoHandle) -> Result<Option<Oid>, GitError> {
         "--not",
         "--glob=refs/bisect/good-*",
     ];
-    let Ok(out) = run_local(dir(repo)?, &args, None) else {
+    let Ok(out) = run_probe(dir(repo)?, &args) else {
         return Ok(None);
     };
     let out = String::from_utf8_lossy(&out);

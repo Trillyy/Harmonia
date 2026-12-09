@@ -170,6 +170,7 @@ impl ScrollBench {
 
 impl HarmoniaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, dirs: AppDirs, launch: LaunchOptions) -> Self {
+        log_environment();
         let settings = Settings::load_or_default(&dirs.settings_file());
         let themes = ThemeSet::with_user_dir(&dirs.themes());
         log_diagnostics(themes.load_diagnostics());
@@ -413,7 +414,8 @@ impl HarmoniaApp {
                 }
                 PanelAction::Clone(id, entries) => {
                     if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
-                        tracing::warn!("operazione in corso: clone rimandato (usa \"Clona i mancanti\")");
+                        self.toasts
+                            .push(toast::Kind::Warning, tr().network_busy(), tr().clone_postponed());
                     } else {
                         let identity = self.workspaces.get(&id).and_then(|w| w.identity.clone());
                         let op =
@@ -1408,6 +1410,20 @@ pub(crate) fn open_in_file_manager(path: &std::path::Path) {
     };
     if let Err(error) = std::process::Command::new(program).arg(path).spawn() {
         tracing::warn!(%error, path = %path.display(), "impossibile aprire la cartella");
+    }
+}
+
+/// Sistema e versione di git nel log: le prime informazioni da chiedere in una segnalazione. `git --version` gira
+/// su un thread a parte per non ritardare il primo frame.
+fn log_environment() {
+    let spawned = std::thread::Builder::new()
+        .name("env-info".into())
+        .spawn(|| {
+            let git = harmonia_git::git_version().unwrap_or_else(|e| format!("non disponibile ({e})"));
+            tracing::info!(os = std::env::consts::OS, arch = std::env::consts::ARCH, %git, "ambiente");
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "impossibile leggere la versione di git");
     }
 }
 

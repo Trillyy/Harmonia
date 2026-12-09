@@ -40,6 +40,7 @@ strings! {
     fetch_pick_remote => "Fetch di un solo remote", "Fetch a single remote";
     fetch_from_menu => "Fetch da", "Fetch from";
     clone_missing_scope => "Repo del workspace non presenti sul disco", "Workspace repos missing from disk";
+    clone_postponed => "Clone non avviato: riprova con «Clona i mancanti» quando l'operazione è finita.", "Clone not started: retry with “Clone missing” once the operation is done.";
 
     // Toolbar
     network_busy => "Un'operazione di rete è già in corso", "A network operation is already running";

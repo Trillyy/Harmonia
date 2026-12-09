@@ -204,17 +204,29 @@ pub struct RepoView {
     open_request: Option<PathBuf>,
 }
 
+/// Oltre questa durata la lettura di status e riferimenti finisce nel log anche a livello info.
+const SLOW_INFO: Duration = Duration::from_millis(200);
+
 fn load_info(backend: &dyn GitBackend, repo: &RepoHandle) -> InfoResult {
     let started = Instant::now();
-    let status = backend.status(repo).map_err(|e| e.to_string())?;
-    let refs = backend.refs(repo).map_err(|e| e.to_string())?;
+    let failed = |error: harmonia_git::GitError| {
+        tracing::warn!(repo = %repo.display_name(), %error, "lettura di status e riferimenti fallita");
+        error.to_string()
+    };
+    let status = backend.status(repo).map_err(failed)?;
+    let refs = backend.refs(repo).map_err(failed)?;
     // Un `.gitmodules` rotto non deve impedire di vedere il resto.
     let submodules = backend
         .submodules(repo)
         .inspect_err(|error| tracing::warn!(%error, "lettura dei submodule"))
         .unwrap_or_default();
     let elapsed = started.elapsed();
-    tracing::info!(repo = %repo.display_name(), ?elapsed, files = status.files.len(), "status e riferimenti");
+    // Si rilegge a ogni refresh, anche automatico: nel log a livello info solo quando è lenta.
+    if elapsed >= SLOW_INFO {
+        tracing::info!(repo = %repo.display_name(), ?elapsed, files = status.files.len(), "status e riferimenti lenti");
+    } else {
+        tracing::debug!(repo = %repo.display_name(), ?elapsed, files = status.files.len(), "status e riferimenti");
+    }
     Ok(RepoInfo {
         status,
         refs,
@@ -238,7 +250,10 @@ impl RepoView {
         let task = {
             let (backend, path) = (Arc::clone(&backend), path.to_path_buf());
             Task::spawn("repo-open", ctx, move || {
-                backend.open(&path).map_err(|e| e.to_string())
+                backend.open(&path).map_err(|error| {
+                    tracing::warn!(path = %path.display(), %error, "apertura del repository fallita");
+                    error.to_string()
+                })
             })
         };
         Self {

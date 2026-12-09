@@ -59,34 +59,81 @@ pub(crate) fn run(
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<String, GitError> {
-    run_raw(dir, args, None, &[], timeout, cancel, progress)
+    run_raw(dir, args, Extra::default(), timeout, cancel, progress)
         .map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Comando locale breve (stage, commit, checkout…): nessun progresso, non annullabile.
 pub(crate) fn run_local(dir: &Path, args: &[&str], stdin: Option<Vec<u8>>) -> Result<Vec<u8>, GitError> {
-    run_raw(
-        dir,
-        args,
+    let extra = Extra {
         stdin,
-        &[],
-        LOCAL_TIMEOUT,
-        &Cancel::default(),
-        &mut |_| {},
-    )
+        ..Extra::default()
+    };
+    run_raw(dir, args, extra, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
 }
 
 /// Come [`run_local`], con variabili d'ambiente in più (o che sostituiscono quelle di [`command`]).
 pub(crate) fn run_local_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
-    run_raw(
-        dir,
-        args,
-        None,
+    let extra = Extra {
         env,
-        LOCAL_TIMEOUT,
-        &Cancel::default(),
-        &mut |_| {},
-    )
+        ..Extra::default()
+    };
+    run_raw(dir, args, extra, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
+}
+
+/// Come [`run_local`], per un comando che può fallire per scelta (una sonda, un aggiornamento opportunistico):
+/// il fallimento finisce nel log solo a livello debug.
+pub(crate) fn run_probe(dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let extra = Extra {
+        probe: true,
+        ..Extra::default()
+    };
+    run_raw(dir, args, extra, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
+}
+
+/// Opzioni meno comuni di [`run_raw`].
+#[derive(Default)]
+struct Extra<'a> {
+    stdin: Option<Vec<u8>>,
+    env: &'a [(&'a str, &'a str)],
+    /// Un fallimento è previsto: niente warning nel log.
+    probe: bool,
+}
+
+/// Sottocomando da mettere nei log (`fetch`, `commit`…): solo quello, perché gli altri argomenti possono contenere
+/// URL con credenziali, messaggi o percorsi. Salta le opzioni globali (`-c chiave=valore`, `--no-pager`…).
+fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut it = args.iter();
+    while let Some(&a) = it.next() {
+        if a == "-c" || a == "-C" {
+            it.next();
+        } else if !a.starts_with('-') {
+            return a;
+        }
+    }
+    "?"
+}
+
+/// Maschera le credenziali negli URL (`https://utente:token@host` → `https://***@host`) prima di scriverle nel log.
+pub fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"'))
+            .unwrap_or(tail.len());
+        match tail[..end].rfind('@') {
+            Some(at) => {
+                out.push_str("***");
+                rest = &tail[at..];
+            }
+            None => rest = tail,
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Riconosce gli errori di autenticazione (messaggi di git in inglese o tradotti, SSH, HTTPS).
@@ -109,12 +156,12 @@ fn is_auth_error(message: &str) -> bool {
 fn run_raw(
     dir: &Path,
     args: &[&str],
-    stdin: Option<Vec<u8>>,
-    env: &[(&str, &str)],
+    extra: Extra<'_>,
     timeout: Duration,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Vec<u8>, GitError> {
+    let Extra { stdin, env, probe } = extra;
     let mut cmd = command(dir);
     cmd.args(args)
         .envs(env.iter().copied())
@@ -123,7 +170,11 @@ fn run_raw(
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }
-    let mut child = cmd.spawn().map_err(|e| GitError::GitNotFound(e.to_string()))?;
+    let sub = subcommand(args);
+    let mut child = cmd.spawn().map_err(|error| {
+        tracing::error!(%error, cmd = sub, "impossibile avviare git");
+        GitError::GitNotFound(error.to_string())
+    })?;
     if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
         // Su un thread: con input grandi la scrittura si bloccherebbe finché git non legge.
         std::thread::spawn(move || {
@@ -180,9 +231,12 @@ fn run_raw(
         if cancel.is_cancelled() || started.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
+            let elapsed = started.elapsed();
             return Err(if cancel.is_cancelled() {
+                tracing::info!(cmd = sub, repo = %dir.display(), ?elapsed, "comando git annullato");
                 GitError::Cancelled
             } else {
+                tracing::warn!(cmd = sub, repo = %dir.display(), ?elapsed, "timeout del comando git");
                 GitError::Timeout(timeout.as_secs())
             });
         }
@@ -192,7 +246,9 @@ fn run_raw(
     lines.extend(rx.try_iter());
     let stdout = stdout_reader.join().unwrap_or_default();
 
+    let elapsed = started.elapsed();
     if status.success() {
+        tracing::debug!(cmd = sub, repo = %dir.display(), ?elapsed, "comando git");
         return Ok(stdout);
     }
     // Le righe di progresso non aiutano a capire l'errore: si tengono le ultime righe "vere".
@@ -211,6 +267,12 @@ fn run_raw(
     } else {
         tail.join("\n")
     };
+    let (code, stderr) = (status.code(), redact(&message));
+    if probe {
+        tracing::debug!(cmd = sub, repo = %dir.display(), ?code, ?elapsed, %stderr, "comando git fallito (previsto)");
+    } else {
+        tracing::warn!(cmd = sub, repo = %dir.display(), ?code, ?elapsed, %stderr, "comando git fallito");
+    }
     if is_auth_error(&message) {
         return Err(GitError::Auth(message));
     }

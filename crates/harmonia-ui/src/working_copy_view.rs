@@ -435,7 +435,10 @@ impl WorkingCopyView {
                     }
                     self.message = Some((format!("{}: {text}", job.label), false));
                 }
-                Err(e) => self.message = Some((format!("{}: {e}", job.label), true)),
+                Err(e) => {
+                    tracing::warn!(op = %job.label, error = %harmonia_git::redact_credentials(&e), "operazione fallita");
+                    self.message = Some((format!("{}: {e}", job.label), true));
+                }
             }
         }
         after

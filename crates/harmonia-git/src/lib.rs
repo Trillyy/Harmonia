@@ -23,8 +23,15 @@ use harmonia_core::repo::{
     Submodule,
 };
 
+pub use cli::redact as redact_credentials;
 pub use gix_backend::{DIVERGENCE_CAP, GixBackend};
 use harmonia_i18n::tr;
+
+/// Versione della CLI `git` installata (`git version 2.47.1.windows.1`). Avvia un processo: da non chiamare sul
+/// thread UI.
+pub fn git_version() -> Result<String, GitError> {
+    cli::run_local(Path::new("."), &["--version"], None).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+}
 
 /// Ambito della configurazione di git.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

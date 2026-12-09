@@ -18,6 +18,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context as _, anyhow};
@@ -33,6 +34,7 @@ fn main() -> anyhow::Result<()> {
     let dirs = AppDirs::discover()?;
     dirs.ensure()?;
     let _log_guard = init_logging(&dirs)?;
+    install_panic_hook(&dirs.logs);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), config = %dirs.config.display(), "avvio di Harmonia");
 
     let launch = LaunchOptions {
@@ -81,6 +83,50 @@ fn pick_renderer() -> anyhow::Result<eframe::Renderer> {
             "HARMONIA_RENDERER=`{other}` non supportato da questa build"
         )),
     }
+}
+
+/// Scrive i panic nel log: in release su Windows non c'è una console, e senza questo un crash non lascerebbe
+/// traccia. Il gestore predefinito resta attivo (stderr in sviluppo).
+///
+/// Oltre al log normale, il panic si scrive subito anche in `panic.log`: il writer del log è asincrono, e un panic
+/// dentro una callback del sistema (winit) termina il processo prima che la riga arrivi su disco. Il backtrace si
+/// cattura sempre, anche senza `RUST_BACKTRACE`: costa solo quando un panic avviene davvero.
+fn install_panic_hook(logs: &Path) {
+    let panic_file = logs.join("panic.log");
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let thread = thread.name().unwrap_or("<senza nome>");
+        let location = info.location().map(ToString::to_string).unwrap_or_default();
+        let message = panic_message(info);
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(thread, location, message, %backtrace, "panic");
+        let _ = append_panic(&panic_file, &format!("thread `{thread}` in {location}: {message}\n{backtrace}"));
+        default(info);
+    }));
+}
+
+fn append_panic(path: &Path, report: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(
+        file,
+        "=== Harmonia {} — unix {secs} ===\n{report}\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn panic_message<'a>(info: &'a std::panic::PanicHookInfo<'_>) -> &'a str {
+    let payload = info.payload();
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("<messaggio non testuale>")
 }
 
 /// Log su stderr e su file giornalieri rotanti (ultimi 7) nella cartella dei log.
