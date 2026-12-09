@@ -3002,6 +3002,14 @@ impl RepoView {
         self.open_request.take()
     }
 
+    /// Scrittura appena fallita (commit, stage, branch…), da mostrare nel report delle operazioni.
+    pub fn take_failed_write(&mut self) -> Option<crate::working_copy_view::FailedWrite> {
+        match &mut self.state {
+            State::Open(open) => open.working.take_failed(),
+            _ => None,
+        }
+    }
+
     /// Co-autore da salvare o dimenticare, chiesto dal riquadro di commit.
     pub fn take_co_author_change(&mut self) -> Option<crate::working_copy_view::CoAuthorChange> {
         match &mut self.state {

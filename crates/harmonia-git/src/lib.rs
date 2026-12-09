@@ -6,6 +6,7 @@
 
 mod advanced;
 mod cli;
+pub mod failures;
 mod gix_backend;
 pub mod history;
 mod write;

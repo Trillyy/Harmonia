@@ -12,6 +12,7 @@ mod compare_view;
 mod dashboard_view;
 mod date_picker;
 mod detail_view;
+mod failure_view;
 mod file_menu;
 mod file_view;
 mod fonts;
@@ -129,6 +130,8 @@ pub struct HarmoniaApp {
     center: Center,
     /// Ultima operazione di rete o di massa (fetch, pull, push): una alla volta.
     fetch: Option<BulkRun>,
+    /// Report di una scrittura fallita in attesa che l'operazione in corso nel report finisca.
+    pending_report: Option<BulkRun>,
     net_dialog: Option<net_dialog::NetDialog>,
     bulk_dialog: Option<bulk_dialog::BulkDialog>,
     toasts: toast::Toasts,
@@ -222,6 +225,7 @@ impl HarmoniaApp {
             dashboard: None,
             center: Center::Welcome,
             fetch: None,
+            pending_report: None,
             net_dialog: None,
             bulk_dialog: None,
             toasts: toast::Toasts::default(),
@@ -1492,6 +1496,13 @@ impl eframe::App for HarmoniaApp {
         }
         if let Some(repo) = &mut self.repo {
             repo.poll(ctx);
+            if let Some(f) = repo.take_failed_write() {
+                let entry = harmonia_workspace::RepoEntry::new(repo.path().to_owned());
+                self.pending_report = Some(BulkRun::failed(f.label, entry, f.error, f.failures, f.elapsed));
+            }
+        }
+        if self.pending_report.is_some() && !self.fetch.as_ref().is_some_and(BulkRun::is_running) {
+            self.fetch = self.pending_report.take();
         }
         let actions = self.panel.poll(&mut self.workspaces);
         self.handle_panel(actions, ctx);

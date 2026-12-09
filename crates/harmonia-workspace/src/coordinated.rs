@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use harmonia_core::repo::{
     Cancel, CommitOptions, Head, InProgress, Integration, Progress, PullMode, PullOptions, PushOptions,
-    RemoteTarget, RepoHandle, RepoStatus, Sequence,
+    RemoteTarget, RepoHandle, RepoStatus, Sequence, Upstream,
 };
 use harmonia_git::{ConfigScope, GitBackend, GitError};
 
@@ -257,7 +257,9 @@ pub fn push_all_op(
                 options.target = Some(RemoteTarget::new(r, branch.as_str()));
                 options.set_upstream = true;
             }
-            None => {}
+            // Verso l'upstream, in modo esplicito: `git push` senza argomenti con `push.default=simple` (il default)
+            // fallisce se l'upstream ha un nome diverso dal branch locale.
+            None => options.target = st.upstream.as_ref().and_then(Upstream::target),
         }
         let text = match &options.target {
             Some(t) => tr().out_published_as(&t.remote, &t.branch),

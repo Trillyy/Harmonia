@@ -484,15 +484,17 @@ impl NetDialog {
             }
             Kind::Push { force } => {
                 if only_current {
-                    // Un solo branch: `git push` come prima (rispetta upstream e `push.default`).
+                    // Un solo branch: destinazione sempre esplicita, anche quando è l'upstream. Un `git push`
+                    // senza argomenti dipende da `push.default`: con `simple` (il default) fallisce se l'upstream
+                    // ha un nome diverso dal branch locale.
                     let r = selected[0];
-                    let explicit = (!r.is_upstream(remote)).then(|| r.target(remote)).flatten();
+                    let target = r.target(remote);
                     return harmonia_workspace::ops::push_op(
                         backend,
                         PushOptions {
                             force_with_lease: force,
-                            set_upstream: explicit.is_some() && set_upstream(r),
-                            target: explicit,
+                            set_upstream: target.is_some() && set_upstream(r),
+                            target,
                         },
                     );
                 }

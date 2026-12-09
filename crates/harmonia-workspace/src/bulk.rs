@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use harmonia_core::repo::{Cancel, Progress};
+use harmonia_git::failures::{self, CommandFailure};
 
 use crate::jobs::{JobRunner, RunnerHandle};
 use crate::model::RepoEntry;
@@ -32,6 +33,8 @@ pub struct BulkItem<T> {
     pub repo: RepoEntry,
     pub state: ItemState<T>,
     pub elapsed: Option<Duration>,
+    /// Comandi `git` falliti durante l'operazione su questo repo (comando e output completo, a richiesta nella UI).
+    pub failures: Vec<Arc<CommandFailure>>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +115,7 @@ impl<T: Send + 'static> Bulk<T> {
                 repo: r.clone(),
                 state: ItemState::Queued,
                 elapsed: None,
+                failures: Vec::new(),
             })
             .collect();
         let finished = repos.is_empty().then_some(Duration::ZERO);
@@ -172,21 +176,27 @@ impl<T: Send + 'static> Lane<T> {
 
     fn run(&self, index: usize, repo: &RepoEntry) {
         let started = Instant::now();
-        let outcome = if self.cancel.is_cancelled() {
-            Outcome::Skipped(tr().out_cancelled().into())
+        let (outcome, failures) = if self.cancel.is_cancelled() {
+            (Outcome::Skipped(tr().out_cancelled().into()), Vec::new())
         } else {
             set(&self.state, index, ItemState::Running(None), None);
             (self.notify)();
             let mut last_notify = Instant::now();
-            (self.op)(repo, &self.cancel, &mut |p| {
-                set(&self.state, index, ItemState::Running(Some(p)), None);
-                // Il progresso arriva molto spesso: si limita il ritmo dei repaint.
-                if last_notify.elapsed() > Duration::from_millis(100) {
-                    last_notify = Instant::now();
-                    (self.notify)();
-                }
+            failures::capture(|| {
+                (self.op)(repo, &self.cancel, &mut |p| {
+                    set(&self.state, index, ItemState::Running(Some(p)), None);
+                    // Il progresso arriva molto spesso: si limita il ritmo dei repaint.
+                    if last_notify.elapsed() > Duration::from_millis(100) {
+                        last_notify = Instant::now();
+                        (self.notify)();
+                    }
+                })
             })
         };
+        // Prima dell'esito: quando il repo risulta finito i dettagli devono essere già disponibili.
+        if let Some(slot) = lock(&self.state).items.get_mut(index) {
+            slot.failures = failures;
+        }
         set(
             &self.state,
             index,
@@ -213,6 +223,32 @@ fn set<T>(state: &Mutex<BulkState<T>>, index: usize, item: ItemState<T>, elapsed
 }
 
 impl<T> Bulk<T> {
+    /// Operazione su un repo già conclusa altrove (es. una scrittura dalla working copy), per mostrarne l'esito
+    /// nello stesso report delle operazioni di massa.
+    pub fn completed(
+        label: impl Into<String>,
+        repo: RepoEntry,
+        outcome: Outcome<T>,
+        failures: Vec<Arc<CommandFailure>>,
+        elapsed: Duration,
+    ) -> Self {
+        let state = BulkState {
+            label: label.into(),
+            items: vec![BulkItem {
+                repo,
+                state: ItemState::Done(outcome),
+                elapsed: Some(elapsed),
+                failures,
+            }],
+            started: Instant::now(),
+            finished: Some(elapsed),
+        };
+        Self {
+            state: Arc::new(Mutex::new(state)),
+            cancel: Cancel::default(),
+        }
+    }
+
     /// Accesso allo stato corrente (il lock è tenuto solo durante `f`).
     pub fn with<R>(&self, f: impl FnOnce(&BulkState<T>) -> R) -> R {
         f(&lock(&self.state))

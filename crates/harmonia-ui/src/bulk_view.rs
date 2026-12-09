@@ -9,6 +9,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::bulk::RepoOp;
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
+use crate::failure_view::{FailureWindow, details_button};
 use crate::toast::Kind;
 
 #[derive(Debug)]
@@ -20,6 +21,7 @@ pub struct BulkRun {
     single: bool,
     /// Esito finale già consegnato (notifica o apertura del report).
     notified: bool,
+    details: Option<FailureWindow>,
 }
 
 impl BulkRun {
@@ -48,6 +50,26 @@ impl BulkRun {
             visible: n != 1,
             single: n == 1,
             notified: false,
+            details: None,
+        }
+    }
+
+    /// Report di un'operazione su un solo repo già fallita altrove (scritture della working copy e del repo):
+    /// si apre subito, con l'errore e i comandi `git` falliti. Lo stato del repo lo ricarica chi l'ha eseguita.
+    pub fn failed(
+        label: String,
+        repo: RepoEntry,
+        error: String,
+        failures: Vec<Arc<harmonia_git::failures::CommandFailure>>,
+        elapsed: std::time::Duration,
+    ) -> Self {
+        Self {
+            bulk: Bulk::completed(label, repo, Outcome::Failed(error), failures, elapsed),
+            applied: vec![true],
+            visible: true,
+            single: true,
+            notified: true,
+            details: None,
         }
     }
 
@@ -146,6 +168,7 @@ impl BulkRun {
         });
         ui.separator();
         let row_h = ui.spacing().interact_size.y;
+        let mut details = None;
         self.bulk.with(|s| {
             egui_extras::TableBuilder::new(ui)
                 .id_salt("bulk_report")
@@ -181,6 +204,12 @@ impl BulkRun {
                             ui.label(RichText::new(tag).small().strong().color(color));
                         });
                         row.col(|ui| {
+                            if let ItemState::Done(Outcome::Failed(e)) = &item.state {
+                                let what = format!("{} · {}", s.label, item.repo.name());
+                                if let Some(w) = details_button(ui, &what, e, &item.failures) {
+                                    details = Some(w);
+                                }
+                            }
                             let label = ui
                                 .add(egui::Label::new(RichText::new(detail).color(theme.ui.text)).truncate());
                             if let Some(t) = tooltip {
@@ -196,5 +225,13 @@ impl BulkRun {
                     });
                 });
         });
+        if details.is_some() {
+            self.details = details;
+        }
+        if let Some(window) = &mut self.details
+            && !window.show(ui.ctx(), theme)
+        {
+            self.details = None;
+        }
     }
 }

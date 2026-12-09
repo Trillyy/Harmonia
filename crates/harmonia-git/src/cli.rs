@@ -48,6 +48,24 @@ fn parse_progress(line: &str) -> Progress {
     }
 }
 
+/// Righe di stderr da riportare in caso di errore. Le righe di progresso e quelle vuote non aiutano a capire
+/// l'errore. Si tengono le ultime [`ERROR_TAIL_LINES`] righe, ma se la prima riga `fatal:`/`error:` cade prima di
+/// quella finestra si parte da lei: i messaggi lunghi di git (es. upstream con nome diverso) finiscono con
+/// consigli generici ("see … in 'git help config'") che, da soli, non dicono cosa è andato storto.
+fn error_tail(lines: &[String]) -> Vec<&str> {
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim_end())
+        .filter(|l| !l.is_empty() && !l.contains('%'))
+        .collect();
+    let last_window = lines.len().saturating_sub(ERROR_TAIL_LINES);
+    let start = lines
+        .iter()
+        .position(|l| l.starts_with("fatal:") || l.starts_with("error:"))
+        .map_or(last_window, |i| i.min(last_window));
+    lines.into_iter().skip(start).take(ERROR_TAIL_LINES).collect()
+}
+
 /// Timeout dei comandi locali (commit con hook lenti, checkout di working tree grandi).
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -237,6 +255,11 @@ fn run_raw(
                 GitError::Cancelled
             } else {
                 tracing::warn!(cmd = sub, repo = %dir.display(), ?elapsed, "timeout del comando git");
+                if !probe {
+                    lines.extend(rx.try_iter());
+                    let message = GitError::Timeout(timeout.as_secs()).to_string();
+                    crate::failures::record(args, &message, &lines, b"");
+                }
                 GitError::Timeout(timeout.as_secs())
             });
         }
@@ -251,17 +274,7 @@ fn run_raw(
         tracing::debug!(cmd = sub, repo = %dir.display(), ?elapsed, "comando git");
         return Ok(stdout);
     }
-    // Le righe di progresso non aiutano a capire l'errore: si tengono le ultime righe "vere".
-    let tail: Vec<&str> = lines
-        .iter()
-        .map(String::as_str)
-        .filter(|l| !l.contains('%'))
-        .rev()
-        .take(ERROR_TAIL_LINES)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+    let tail = error_tail(&lines);
     let message = if tail.is_empty() {
         harmonia_i18n::tr().err_git_exit(&args.join(" "), status)
     } else {
@@ -272,6 +285,7 @@ fn run_raw(
         tracing::debug!(cmd = sub, repo = %dir.display(), ?code, ?elapsed, %stderr, "comando git fallito (previsto)");
     } else {
         tracing::warn!(cmd = sub, repo = %dir.display(), ?code, ?elapsed, %stderr, "comando git fallito");
+        crate::failures::record(args, &message, &lines, &stdout);
     }
     if is_auth_error(&message) {
         return Err(GitError::Auth(message));

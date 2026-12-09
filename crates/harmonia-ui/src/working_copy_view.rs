@@ -15,6 +15,7 @@ use harmonia_core::patch::{Direction, FilePatch, FolderEntry, HunkSelection, Who
 use harmonia_core::repo::{
     Change, CommitOptions, FileStatus, GitPath, Head, PatchTarget, RepoHandle, RepoStatus,
 };
+use harmonia_git::failures::CommandFailure;
 use harmonia_git::{GitBackend, GitError};
 use harmonia_theme::Theme;
 use harmonia_workspace::JobRunner;
@@ -78,13 +79,28 @@ struct ConflictState {
     choices: Vec<Option<Choice>>,
 }
 
+type JobResult = (Result<String, String>, Vec<Arc<CommandFailure>>);
+
+/// Scrittura fallita: l'app la mostra nel report delle operazioni, come gli errori di push e pull.
+#[derive(Debug)]
+pub struct FailedWrite {
+    pub label: String,
+    pub error: String,
+    pub failures: Vec<Arc<CommandFailure>>,
+    pub elapsed: std::time::Duration,
+}
+
 /// Scrittura in corso o appena terminata.
 #[derive(Debug)]
 struct WriteJob {
     label: String,
-    slot: Arc<Mutex<Option<Result<String, String>>>>,
+    slot: Arc<Mutex<Option<JobResult>>>,
     /// Dopo il successo va ricaricata anche la history (nuovi commit, branch).
     refs_changed: bool,
+    started: std::time::Instant,
+    /// È un commit: a successo il messaggio scritto si svuota. Se fallisce (es. un hook lo blocca) resta, per
+    /// correggere e riprovare senza riscriverlo.
+    is_commit: bool,
 }
 
 /// Richiesta di conferma per un'operazione distruttiva.
@@ -157,6 +173,8 @@ pub struct WorkingCopyView {
     pub co_author_change: Option<CoAuthorChange>,
     job: Option<WriteJob>,
     message: Option<(String, bool)>,
+    /// Scrittura fallita da passare al report delle operazioni (la ritira l'app).
+    failed: Option<FailedWrite>,
     confirm: Option<Confirm>,
     /// Opzioni con cui è stata letta la patch mostrata.
     diff_options: harmonia_core::diff::DiffOptions,
@@ -201,6 +219,7 @@ impl WorkingCopyView {
             co_author_change: None,
             job: None,
             message: None,
+            failed: None,
             confirm: None,
         }
     }
@@ -211,6 +230,10 @@ impl WorkingCopyView {
             return Some((job.label.as_str(), false));
         }
         self.message.as_ref().map(|(t, e)| (t.as_str(), *e))
+    }
+
+    pub fn take_failed(&mut self) -> Option<FailedWrite> {
+        self.failed.take()
     }
 
     /// Commit da scorciatoia (stesse condizioni del pulsante).
@@ -359,8 +382,9 @@ impl WorkingCopyView {
             ctx.clone(),
         );
         self.runner.submit(self.repo.git_dir.clone(), true, move || {
-            let result = work(backend.as_ref(), &repo).map_err(|e| e.to_string());
-            *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
+            let (result, failures) =
+                harmonia_git::failures::capture(|| work(backend.as_ref(), &repo).map_err(|e| e.to_string()));
+            *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((result, failures));
             ctx.request_repaint();
         });
         self.message = None;
@@ -368,6 +392,8 @@ impl WorkingCopyView {
             label: label.into(),
             slot,
             refs_changed,
+            started: std::time::Instant::now(),
+            is_commit: false,
         });
     }
 
@@ -424,7 +450,11 @@ impl WorkingCopyView {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
         });
-        if let (Some(result), Some(job)) = (finished, self.job.take()) {
+        // `job` si toglie solo a esito arrivato: finché la scrittura gira deve restare (spinner, pulsanti
+        // disabilitati) e il suo esito va ritirato al frame in cui arriva.
+        if let Some((result, failures)) = finished
+            && let Some(job) = self.job.take()
+        {
             after.refresh_status = true;
             match result {
                 Ok(text) => {
@@ -433,11 +463,21 @@ impl WorkingCopyView {
                         // Nuovi commit: messaggi recenti e co-autori da rileggere.
                         self.helpers = None;
                     }
+                    if job.is_commit {
+                        self.subject.clear();
+                        self.body.clear();
+                        self.amend = false;
+                    }
                     self.message = Some((format!("{}: {text}", job.label), false));
                 }
                 Err(e) => {
                     tracing::warn!(op = %job.label, error = %harmonia_git::redact_credentials(&e), "operazione fallita");
-                    self.message = Some((format!("{}: {e}", job.label), true));
+                    self.failed = Some(FailedWrite {
+                        label: job.label,
+                        error: e,
+                        failures,
+                        elapsed: job.started.elapsed(),
+                    });
                 }
             }
         }
@@ -1286,9 +1326,9 @@ impl WorkingCopyView {
                 self.submit(label, true, ctx, move |b, r| {
                     b.create_commit(r, &message, options)
                 });
-                self.subject.clear();
-                self.body.clear();
-                self.amend = false;
+                if let Some(job) = &mut self.job {
+                    job.is_commit = true;
+                }
             }
             let note = if status.conflicts() > 0 {
                 tr().wc_resolve_conflicts_first().to_owned()

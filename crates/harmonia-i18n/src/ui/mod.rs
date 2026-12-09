@@ -5,6 +5,7 @@ mod bulk;
 mod common;
 mod compare;
 mod dashboard;
+mod failures;
 mod help;
 mod history;
 mod menu;
