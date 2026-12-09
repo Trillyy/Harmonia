@@ -155,6 +155,9 @@ jobs:
           jq -n --arg v "${GITHUB_REF_NAME#v}" --arg n "$notes" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --argjson p "$platforms" '{version: $v, notes: $n, pub_date: $d, platforms: $p}' > dist/latest.json
           cat dist/latest.json
+      # Le firme servono solo a comporre latest.json (che le contiene): non vanno tra gli allegati della release.
+      - name: Togli le firme dagli allegati
+        run: rm -f dist/*.sig
       - uses: softprops/action-gh-release@v3
         with:
           draft: true

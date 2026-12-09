@@ -89,7 +89,8 @@ Con il secret impostato, `cargo packager` scrive accanto a ogni pacchetto un `<f
 (`Harmonia_<versione>_arm64.app.tar.gz`, `..._x86_64.app.tar.gz`). Il job `release` compone `latest.json` con
 versione, note (gli oggetti dei commit dal tag precedente), data e, per `windows-x86_64` (setup NSIS),
 `macos-aarch64`, `macos-x86_64` (`.app.tar.gz`) e `linux-x86_64` (AppImage), l'URL del pacchetto e la sua firma.
-Senza il secret la release esce senza `latest.json` e con un avviso nel log.
+I file `.sig` restano negli artifact del workflow e non vanno tra gli allegati della release, perché le firme
+sono già dentro `latest.json`. Senza il secret la release esce senza `latest.json` e con un avviso nel log.
 
 ### Provare in locale
 
