@@ -157,6 +157,7 @@ pub struct Env<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     OpenThemeEditor,
+    CheckUpdates,
 }
 
 #[derive(Debug, Default)]
@@ -262,6 +263,15 @@ impl SettingsWindow {
                 ui.label(RichText::new(tr().set_dates()).strong());
                 ui.radio_value(&mut g.absolute_dates, false, tr().set_dates_relative());
                 ui.radio_value(&mut g.absolute_dates, true, tr().set_dates_absolute());
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr().set_updates()).strong());
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut settings.updates.check_automatically, tr().set_updates_auto());
+                    if ui.button(tr().set_updates_now()).clicked() {
+                        events.push(Event::CheckUpdates);
+                    }
+                });
+                note(ui, tr().set_updates_help());
             }
             Section::Appearance => self.appearance(ui, theme, settings, env, events),
             Section::Git => self.git_section(ui, theme, settings, env),

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "app"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -19,6 +19,7 @@ harmonia-syntax = { path = "crates/harmonia-syntax" }
 harmonia-theme = { path = "crates/harmonia-theme" }
 harmonia-ui = { path = "crates/harmonia-ui" }
 harmonia-i18n = { path = "crates/harmonia-i18n" }
+harmonia-update = { path = "crates/harmonia-update" }
 
 # Esterni
 anyhow = "1"

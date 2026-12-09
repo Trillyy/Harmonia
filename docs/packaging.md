@@ -56,4 +56,45 @@ Per ora `identifier` resta `dev.harmonia.desktop` e i pacchetti non sono firmati
   l'app scaricata. Servono un certificato Authenticode (`windows.certificate-thumbprint` o `sign-command`)
   e un Apple Developer ID con notarizzazione (`macos.signing-identity`).
 
-L'aggiornamento automatico non c'è: è nel backlog di PLAN.md, per ora si aggiorna reinstallando.
+## Aggiornamenti automatici
+
+L'app (crate `harmonia-update`, basato su `cargo-packager-updater`) legge
+`https://github.com/Trillyy/Harmonia/releases/latest/download/latest.json`. Le release in bozza non contano
+come «latest»: gli utenti vedono un aggiornamento solo quando la release viene pubblicata. Si aggiornano da sole
+le installazioni dal setup NSIS (riconosciuto da `uninstall.exe` accanto all'eseguibile), dal bundle `.app` e
+dall'AppImage. Con MSI e `.deb` l'app segnala la nuova versione e apre la pagina della release.
+
+Ogni pacchetto è firmato con una chiave minisign, diversa dalla firma del codice di Windows e macOS. L'app
+accetta solo pacchetti firmati con la chiave privata che corrisponde alla chiave pubblica compilata dentro di
+lei.
+
+### Chiave di firma (una volta sola)
+
+```sh
+cargo install cargo-packager --locked
+cargo packager signer generate --path ~/.harmonia/updater.key   # chiede una password
+```
+
+- Copia il contenuto di `updater.key.pub` in `crates/harmonia-update/updater.pub` e committalo. Se il file è
+  vuoto, gli aggiornamenti sono disattivati: l'app non controlla e la ricerca manuale lo dice.
+- In *Settings → Secrets and variables → Actions* del repository crea `CARGO_PACKAGER_SIGN_PRIVATE_KEY`, con il
+  contenuto di `updater.key`, e `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD`.
+- Conserva la chiave privata e la password fuori dal repository, con un backup. **Se le perdi, le installazioni
+  esistenti non accetteranno più aggiornamenti**: bisognerà reinstallare a mano una versione con la nuova chiave.
+
+### Cosa fa il workflow
+
+Con il secret impostato, `cargo packager` scrive accanto a ogni pacchetto un `<file>.sig` e comprime
+`Harmonia.app` in un `.tar.gz`, che il workflow rinomina per architettura
+(`Harmonia_<versione>_arm64.app.tar.gz`, `..._x86_64.app.tar.gz`). Il job `release` compone `latest.json` con
+versione, note (gli oggetti dei commit dal tag precedente), data e, per `windows-x86_64` (setup NSIS),
+`macos-aarch64`, `macos-x86_64` (`.app.tar.gz`) e `linux-x86_64` (AppImage), l'URL del pacchetto e la sua firma.
+Senza il secret la release esce senza `latest.json` e con un avviso nel log.
+
+### Provare in locale
+
+`HARMONIA_UPDATE_ENDPOINT=http://127.0.0.1:8000/latest.json` sostituisce l'indirizzo e abilita il controllo
+all'avvio anche nelle build di sviluppo, che altrimenti non controllano da sole. Per provare l'installazione
+serve una copia installata dal setup: una build di `cargo run` non si aggiorna da sola e propone solo la
+pagina della release. Ogni pacchetto si firma anche a mano con
+`cargo packager signer sign --private-key <chiave> <file>`.

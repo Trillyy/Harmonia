@@ -15,6 +15,7 @@
 //! - `HARMONIA_START_VIEW=settings[:sezione]` — apre le Impostazioni (`general`, `appearance`, `git`, `diff`,
 //!   `network`, `bulk`, `shortcuts`, `advanced`).
 //! - `HARMONIA_START_VIEW=bulk-checkout:<branch>` — apre l'anteprima del checkout coordinato sull'ultimo workspace.
+//! - `HARMONIA_UPDATE_ENDPOINT=<url>` — `latest.json` alternativo; abilita il controllo all'avvio anche in debug.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -101,7 +102,10 @@ fn install_panic_hook(logs: &Path) {
         let message = panic_message(info);
         let backtrace = std::backtrace::Backtrace::force_capture();
         tracing::error!(thread, location, message, %backtrace, "panic");
-        let _ = append_panic(&panic_file, &format!("thread `{thread}` in {location}: {message}\n{backtrace}"));
+        let _ = append_panic(
+            &panic_file,
+            &format!("thread `{thread}` in {location}: {message}\n{backtrace}"),
+        );
         default(info);
     }));
 }

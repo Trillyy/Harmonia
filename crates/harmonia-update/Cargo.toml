@@ -1,0 +1,18 @@
+[package]
+name = "harmonia-update"
+description = "Aggiornamento automatico di Harmonia dalle release GitHub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# Controllo, download, verifica della firma minisign e installazione dei pacchetti di cargo-packager.
+# Porta con sé reqwest (bloccante) e rustls: si usano solo sul thread del controllo, mai all'avvio.
+cargo-packager-updater = { version = "0.2", default-features = false, features = ["rustls-tls"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

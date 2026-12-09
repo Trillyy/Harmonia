@@ -17,6 +17,7 @@ harmonia-git.workspace = true
 harmonia-store.workspace = true
 harmonia-syntax.workspace = true
 harmonia-theme.workspace = true
+harmonia-update.workspace = true
 harmonia-workspace.workspace = true
 harmonia-watch.workspace = true
 rfd.workspace = true

@@ -38,6 +38,7 @@ mod text_menu;
 mod theme_editor;
 mod theme_preview;
 mod toast;
+mod updater;
 mod welcome;
 mod working_copy_view;
 mod workspace_panel;
@@ -135,6 +136,7 @@ pub struct HarmoniaApp {
     net_dialog: Option<net_dialog::NetDialog>,
     bulk_dialog: Option<bulk_dialog::BulkDialog>,
     toasts: toast::Toasts,
+    updater: updater::Updater,
     welcome: welcome::Welcome,
     bench: Option<ScrollBench>,
 }
@@ -229,6 +231,7 @@ impl HarmoniaApp {
             net_dialog: None,
             bulk_dialog: None,
             toasts: toast::Toasts::default(),
+            updater: updater::Updater::default(),
             welcome: welcome::Welcome::new(),
             bench: std::env::var_os("HARMONIA_BENCH_SCROLL").map(|_| ScrollBench::default()),
             launch,
@@ -774,6 +777,7 @@ impl HarmoniaApp {
         for event in events {
             match event {
                 settings_window::Event::OpenThemeEditor => self.open_theme_editor(ctx),
+                settings_window::Event::CheckUpdates => self.updater.check_now(ctx),
             }
         }
     }
@@ -796,6 +800,35 @@ impl HarmoniaApp {
         }
         self.apply_settings(ctx);
         self.save_settings();
+    }
+
+    /// Salva lo stato e installa l'aggiornamento scaricato. Su Windows il processo termina dentro
+    /// `install` (l'installer riapre l'app); altrove si riapre la nuova versione e si chiude questa.
+    fn install_update(&mut self, downloaded: harmonia_update::Downloaded, ctx: &egui::Context) {
+        if let Some((k, l)) = layout::take_dirty(ctx) {
+            self.settings.layouts.insert(k, l);
+        }
+        self.save_settings();
+        self.save_workspaces();
+        let installed = downloaded
+            .install()
+            .map_err(|e| e.to_string())
+            .and_then(|()| harmonia_update::relaunch().map_err(|e| format!("riavvio non riuscito: {e}")));
+        match installed {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(error) => self.updater.install_failed(error),
+        }
+    }
+
+    fn show_updater(&mut self, ctx: &egui::Context) {
+        let theme = harmonia_theme::current(ctx);
+        let (event, changed) = self.updater.show(ctx, &theme, &mut self.settings.updates);
+        if changed {
+            self.save_settings();
+        }
+        if let Some(updater::Event::Install(downloaded)) = event {
+            self.install_update(downloaded, ctx);
+        }
     }
 
     fn save_settings(&self) {
@@ -1187,6 +1220,7 @@ impl HarmoniaApp {
         items.push(Item::new(C::ThemeEditor, tr().palette_theme_editor(), ""));
         items.push(Item::new(C::ThemesFolder, tr().palette_open_themes_folder(), ""));
         items.push(Item::new(C::FontsFolder, tr().palette_open_fonts_folder(), ""));
+        items.push(Item::new(C::CheckUpdates, tr().menu_check_updates(), ""));
         items
     }
 
@@ -1308,6 +1342,7 @@ impl HarmoniaApp {
             }
             C::OpenLogs => open_in_file_manager(&self.dirs.logs),
             C::About => self.app_dialog = Some(menu_bar::AppDialog::About),
+            C::CheckUpdates => self.updater.check_now(ctx),
         }
     }
 
@@ -1420,12 +1455,10 @@ pub(crate) fn open_in_file_manager(path: &std::path::Path) {
 /// Sistema e versione di git nel log: le prime informazioni da chiedere in una segnalazione. `git --version` gira
 /// su un thread a parte per non ritardare il primo frame.
 fn log_environment() {
-    let spawned = std::thread::Builder::new()
-        .name("env-info".into())
-        .spawn(|| {
-            let git = harmonia_git::git_version().unwrap_or_else(|e| format!("non disponibile ({e})"));
-            tracing::info!(os = std::env::consts::OS, arch = std::env::consts::ARCH, %git, "ambiente");
-        });
+    let spawned = std::thread::Builder::new().name("env-info".into()).spawn(|| {
+        let git = harmonia_git::git_version().unwrap_or_else(|e| format!("non disponibile ({e})"));
+        tracing::info!(os = std::env::consts::OS, arch = std::env::consts::ARCH, %git, "ambiente");
+    });
     if let Err(error) = spawned {
         tracing::warn!(%error, "impossibile leggere la versione di git");
     }
@@ -1494,6 +1527,11 @@ impl eframe::App for HarmoniaApp {
         if self.themes_changed.swap(false, Ordering::AcqRel) {
             self.reload_themes(ctx);
         }
+        self.updater
+            .auto_check(ctx, &self.settings.updates, self.launch.started);
+        if self.updater.poll(&mut self.settings.updates, &mut self.toasts) {
+            self.save_settings();
+        }
         if let Some(repo) = &mut self.repo {
             repo.poll(ctx);
             if let Some(f) = repo.take_failed_write() {
@@ -1554,6 +1592,7 @@ impl eframe::App for HarmoniaApp {
         self.show_shortcut_window(&ui.ctx().clone());
         self.show_settings_window(&ui.ctx().clone());
         self.show_app_dialog(&ui.ctx().clone());
+        self.show_updater(&ui.ctx().clone());
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
@@ -1610,6 +1649,8 @@ impl eframe::App for HarmoniaApp {
                                 .color(tokens.text_muted)
                                 .small(),
                         );
+                        // Layout da destra: la voce degli aggiornamenti sta a sinistra del tema.
+                        self.updater.status_bar(ui, &theme);
                     });
                 });
             });

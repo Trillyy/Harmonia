@@ -416,6 +416,7 @@ impl HarmoniaApp {
                 item(ui, c, tr().palette_shortcuts(), "", true, C::ShortcutWindow);
                 item(ui, c, tr().menu_open_logs(), "", true, C::OpenLogs);
                 ui.separator();
+                item(ui, c, tr().menu_check_updates(), "", true, C::CheckUpdates);
                 item(ui, c, tr().menu_about(), "", true, C::About);
             });
         });

@@ -290,6 +290,28 @@ impl Default for BulkSettings {
     }
 }
 
+/// Aggiornamenti dell'app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// Cerca una nuova versione all'avvio (al più una volta al giorno).
+    pub check_automatically: bool,
+    /// Ultimo controllo riuscito, in secondi Unix.
+    pub last_check: Option<i64>,
+    /// Versione da non segnalare più nei controlli automatici («Salta questa versione»).
+    pub skipped_version: Option<String>,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            check_automatically: true,
+            last_check: None,
+            skipped_version: None,
+        }
+    }
+}
+
 /// Un repository aperto di recente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentRepo {
@@ -308,6 +330,7 @@ pub struct Settings {
     pub network: NetworkSettings,
     pub bulk: BulkSettings,
     pub jobs: JobSettings,
+    pub updates: UpdateSettings,
     /// Workspace aperto all'ultima chiusura (id).
     pub last_workspace: Option<String>,
     /// Comandi personalizzati usati di recente (il primo è il più recente).

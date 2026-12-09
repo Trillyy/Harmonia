@@ -32,8 +32,21 @@ Apri il `.dmg` (`aarch64` per i Mac con Apple Silicon, `x64` per quelli Intel) e
 
 ## Aggiornamenti
 
-Harmonia non si aggiorna da solo: per passare a una nuova versione installa il nuovo pacchetto sopra quello
-esistente. Impostazioni e workspace vengono mantenuti.
+All'avvio Harmonia controlla, al più una volta al giorno, se è uscita una nuova versione. Quando ne trova una
+mostra una notifica e una voce nella barra di stato: un clic apre la finestra con le novità. Puoi cercare anche
+a mano da *Aiuto → Cerca aggiornamenti…*, dalla command palette o da *Impostazioni → Generale*, dove si spegne
+anche il controllo all'avvio. Il controllo legge le release di Harmonia su GitHub: GitHub vede il tuo indirizzo
+IP e la versione in uso.
+
+- **Setup per Windows, macOS, AppImage**: *Scarica e installa* scarica l'aggiornamento e ne verifica la firma.
+  Poi *Riavvia e aggiorna* chiude Harmonia, installa e la riapre. Su Windows compare per qualche secondo la
+  barra di avanzamento del setup. Su macOS, se Harmonia sta in una cartella che richiede permessi, il sistema
+  chiede la password di amministratore.
+- **MSI e `.deb`**: Harmonia segnala la nuova versione e apre la pagina della release. Installa il nuovo
+  pacchetto sopra quello esistente (con il `.deb`, `sudo apt install ./harmonia_<versione>_amd64.deb`).
+
+*Salta questa versione* non la segnala più nei controlli automatici; quella successiva sì. Impostazioni e
+workspace restano in ogni caso.
 
 ## Installazione portable
 

@@ -13,4 +13,5 @@ mod remote;
 mod repo;
 mod settings;
 mod theme_editor;
+mod update;
 mod working_copy;

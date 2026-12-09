@@ -66,9 +66,26 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@${{ env.CARGO_PACKAGER_VERSION }}
+      # Con la chiave privata degli aggiornamenti (secret del repository) cargo-packager firma ogni pacchetto
+      # (`<file>.sig`) e comprime il bundle `.app` in `Harmonia.app.tar.gz`. Senza il secret i pacchetti escono
+      # senza firma e la release non avrà `latest.json`: le installazioni esistenti non vedranno l'aggiornamento.
       - name: Pacchetti
         working-directory: app
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
         run: cargo packager --release --formats ${{ matrix.formats }}
+      # I due runner macOS producono lo stesso nome: si aggiunge l'architettura prima di unire gli artifact.
+      - name: Archivio dell'app per architettura (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cd target/packages
+          [ -f Harmonia.app.tar.gz ] || exit 0
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../../Cargo.toml | tr -d '\r' | head -1)
+          arch=$(uname -m)
+          mv Harmonia.app.tar.gz "Harmonia_${version}_${arch}.app.tar.gz"
+          mv Harmonia.app.tar.gz.sig "Harmonia_${version}_${arch}.app.tar.gz.sig"
       - uses: actions/upload-artifact@v7
         with:
           name: harmonia-${{ matrix.name }}
@@ -78,6 +95,8 @@ jobs:
             target/packages/*.dmg
             target/packages/*.deb
             target/packages/*.AppImage
+            target/packages/*.app.tar.gz
+            target/packages/*.sig
           if-no-files-found: error
 
   release:
@@ -109,6 +128,33 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # Manifest letto dall'updater dell'app (`harmonia-update`) all'indirizzo
+      # releases/latest/download/latest.json: vale solo quando la release viene pubblicata.
+      - name: Manifest degli aggiornamenti (latest.json)
+        run: |
+          shopt -s nullglob
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          platforms='{}'
+          add() { # chiave updater, formato, file
+            local key=$1 format=$2 file=$3
+            [ -f "$file" ] && [ -f "$file.sig" ] || return 0
+            platforms=$(jq --arg k "$key" --arg f "$format" --arg u "$base/$(basename "$file")" \
+              --arg s "$(cat "$file.sig")" '. + {($k): {url: $u, signature: $s, format: $f}}' <<<"$platforms")
+          }
+          for f in dist/*-setup.exe; do add windows-x86_64 nsis "$f"; done
+          for f in dist/*_arm64.app.tar.gz; do add macos-aarch64 app "$f"; done
+          for f in dist/*_x86_64.app.tar.gz; do add macos-x86_64 app "$f"; done
+          for f in dist/*.AppImage; do add linux-x86_64 appimage "$f"; done
+          if [ "$platforms" = '{}' ]; then
+            echo "::warning::nessun pacchetto firmato (manca il secret CARGO_PACKAGER_SIGN_PRIVATE_KEY): niente latest.json"
+            exit 0
+          fi
+          # Note per la finestra dell'app: solo gli oggetti dei commit, senza link.
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          notes=$(git log --no-merges --format="- %s" "${prev:+$prev..}$GITHUB_REF_NAME")
+          jq -n --arg v "${GITHUB_REF_NAME#v}" --arg n "$notes" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson p "$platforms" '{version: $v, notes: $n, pub_date: $d, platforms: $p}' > dist/latest.json
+          cat dist/latest.json
       - uses: softprops/action-gh-release@v3
         with:
           draft: true
