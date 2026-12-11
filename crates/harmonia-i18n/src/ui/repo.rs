@@ -33,12 +33,15 @@ strings! {
     stash_pop => "Applica ed elimina", "Apply and delete";
     stash_apply_label => "Applica stash", "Apply stash";
     stash_pop_label => "Applica ed elimina stash", "Apply and delete stash";
+    stash_nothing => "Niente da mettere da parte: la working copy è pulita.", "Nothing to set aside: the working copy is clean.";
+    stash_moved => "La lista degli stash è cambiata nel frattempo: nessuna modifica. Riprova dalla barra laterale aggiornata.", "The stash list changed in the meantime: nothing was changed. Try again from the updated sidebar.";
 
     // Dialoghi dei branch
     branch_new => "Nuovo branch", "New branch";
     branch_switch => "Passa al nuovo branch", "Switch to the new branch";
     branch_force_delete_warning => "I commit che esistono solo su questo branch non saranno più raggiungibili (restano recuperabili per un po' dal reflog).", "Commits that exist only on this branch will no longer be reachable (they stay recoverable from the reflog for a while).";
     branch_exists => "Esiste già un branch con questo nome", "A branch with this name already exists";
+    tag_exists => "Esiste già un tag con questo nome", "A tag with this name already exists";
     branch_invalid_name => "Nome non valido per git (spazi, `..`, `~^:?*[\\`…)", "Invalid name for git (spaces, `..`, `~^:?*[\\`…)";
     create => "Crea", "Create";
     rename => "Rinomina", "Rename";

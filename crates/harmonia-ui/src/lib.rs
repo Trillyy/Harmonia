@@ -414,6 +414,11 @@ impl HarmoniaApp {
             match action {
                 PanelAction::Select(id) => self.select_workspace(&id, ctx),
                 PanelAction::OpenRepo(id, entry) => {
+                    // La dashboard di un altro workspace non vale più: tenerla farebbe agire ricerca, timeline e
+                    // operazioni di massa sui repo sbagliati. Si ricrea quando si torna in dashboard.
+                    if self.dashboard.as_ref().is_some_and(|d| d.workspace != id) {
+                        self.dashboard = None;
+                    }
                     self.set_workspace(Some(id), ctx);
                     self.open_repo(&entry.path, ctx);
                 }
@@ -981,7 +986,8 @@ impl HarmoniaApp {
                     self.open_net_dialog(net_dialog::Kind::Push { force: false });
                 }
             }
-            let can_stash = in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash);
+            // Come la voce del menu: niente stash mentre gira un'altra scrittura sul repo.
+            let can_stash = in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy());
             let r = ui
                 .add_enabled(
                     can_stash,
@@ -1063,6 +1069,17 @@ impl HarmoniaApp {
             A::Fetch | A::Pull | A::Push if self.net_busy() && self.center != Center::Welcome => {
                 self.warn_net_busy();
             }
+            // Il pulsante è disabilitato senza modifiche: senza avviso la scorciatoia non farebbe niente.
+            A::Stash
+                if self.center == Center::Repo
+                    && self
+                        .repo
+                        .as_ref()
+                        .is_some_and(|r| r.has_status() && !r.can_stash()) =>
+            {
+                self.toasts
+                    .push(toast::Kind::Warning, "Stash", tr().stash_nothing());
+            }
             // Azioni della toolbar: le esegue il pulsante, che conosce le condizioni per abilitarle.
             A::Refresh | A::Fetch | A::Pull | A::Push | A::Stash => self.fired = Some(action),
             A::Commit => {
@@ -1084,9 +1101,12 @@ impl HarmoniaApp {
                 }
             }
             A::Search | A::Timeline => {
-                if let Some(d) = &mut self.dashboard {
-                    d.show_tab(action == A::Search);
-                    self.center = Center::Dashboard;
+                // Sempre la dashboard del workspace attivo (ricreata se serve).
+                if let Some(id) = self.active_ws.clone() {
+                    self.select_workspace(&id, ctx);
+                    if let Some(d) = &mut self.dashboard {
+                        d.show_tab(action == A::Search);
+                    }
                 }
             }
             A::Palette => {
@@ -1136,11 +1156,11 @@ impl HarmoniaApp {
                 A::Refresh => self.center != Center::Welcome,
                 A::Fetch => self.fetch_targets().is_some(),
                 A::Pull | A::Push => in_dashboard || in_repo,
-                A::Stash => in_repo && self.repo.as_ref().is_some_and(repo_view::RepoView::can_stash),
+                A::Stash => in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy()),
                 A::Commit => in_repo,
                 A::Dashboard => self.active_ws.is_some(),
                 A::History | A::WorkingCopy | A::Undo | A::Reflog => self.repo.is_some(),
-                A::Search | A::Timeline => self.dashboard.is_some(),
+                A::Search | A::Timeline => self.active_ws.is_some(),
                 A::Palette => false,
                 A::Settings | A::OpenRepo | A::Quit => true,
             };

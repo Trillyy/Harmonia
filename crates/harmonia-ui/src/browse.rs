@@ -40,18 +40,30 @@ pub fn button(ui: &mut egui::Ui, value: &mut String, pick: Pick) -> bool {
     }
 }
 
+/// Esito di [`path_row`].
+#[derive(Debug, Clone, Copy)]
+pub struct PathRow {
+    /// Percorso cambiato (scritto o scelto con «Sfoglia…»).
+    pub changed: bool,
+    /// Invio premuto nel campo: conferma la finestra.
+    pub submitted: bool,
+}
+
 /// Riga "campo + Sfoglia…".
-pub fn path_row(ui: &mut egui::Ui, value: &mut String, hint: &str, pick: Pick, width: f32) -> bool {
+pub fn path_row(ui: &mut egui::Ui, value: &mut String, hint: &str, pick: Pick, width: f32) -> PathRow {
     ui.horizontal(|ui| {
-        let edited = ui
+        let field = ui
             .add(
                 egui::TextEdit::singleline(value)
                     .hint_text(hint)
                     .desired_width(width - 90.0),
             )
-            .text_menu()
-            .changed();
-        button(ui, value, pick) || edited
+            .text_menu();
+        let submitted = crate::text_menu::submitted(&field);
+        PathRow {
+            changed: button(ui, value, pick) || field.changed(),
+            submitted,
+        }
     })
     .inner
 }

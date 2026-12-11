@@ -26,7 +26,7 @@ use crate::reflog_view::{ReflogAction, ReflogView};
 use crate::repo_watch::{self, RepoWatch};
 use crate::reset_dialog::ResetDialog;
 use crate::task::Task;
-use crate::text_menu::TextMenuExt;
+use crate::text_menu::{TextMenuExt, submitted};
 use crate::working_copy_view::WorkingCopyView;
 
 #[derive(Debug)]
@@ -764,7 +764,8 @@ impl RepoView {
 
         // Azioni raccolte durante il disegno e applicate dopo: lo stato letto non può essere modificato mentre lo si mostra.
         let mut history_action: Option<HistoryAction> = None;
-        let mut stash_action: Option<(usize, StashAction)> = None;
+        let mut stash_action: Option<(usize, harmonia_core::Oid, StashAction)> = None;
+        let mut new_stash = false;
         let mut remote_dialog: Option<RemoteDialog> = None;
         let mut remote_action: Option<RemoteAction> = None;
         let mut tag_action: Option<TagAction> = None;
@@ -1227,7 +1228,7 @@ impl RepoView {
                         .on_hover_text(format!("{}\n\n{}", tr().repo_stash_hint(), tr().help_stash()))
                         .clicked()
                     {
-                        stash_action = Some((0, StashAction::New));
+                        new_stash = true;
                     }
                 })
                 .body(|ui| {
@@ -1268,7 +1269,7 @@ impl RepoView {
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(tr().stash_tooltip());
                         if response.clicked() {
-                            stash_action = Some((s.index, StashAction::Show(s.target)));
+                            stash_action = Some((s.index, s.target, StashAction::Show(s.target)));
                         }
                         response.context_menu(|ui| {
                             for (text, help, action) in [
@@ -1288,7 +1289,7 @@ impl RepoView {
                                     None => button,
                                 };
                                 if button.clicked() {
-                                    stash_action = Some((s.index, action));
+                                    stash_action = Some((s.index, s.target, action));
                                     ui.close();
                                 }
                             }
@@ -1347,8 +1348,11 @@ impl RepoView {
                 }
             }
         }
-        if let Some((index, action)) = stash_action {
-            open.stash_action(index, action, &ui.ctx().clone());
+        if new_stash {
+            open.open_stash_dialog();
+        }
+        if let Some((index, id, action)) = stash_action {
+            open.stash_action(index, id, action, &ui.ctx().clone());
         }
     }
 }
@@ -1388,27 +1392,30 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             RemoteDialog::Add { name, url, fetch } => {
                 ui.heading(tr().remote_add_title());
                 ui.label(tr().remote_name());
-                ui.add(
-                    egui::TextEdit::singleline(name)
-                        .hint_text("upstream")
-                        .desired_width(440.0),
-                )
-                .text_menu();
+                let name_edit = ui
+                    .add(
+                        egui::TextEdit::singleline(name)
+                            .hint_text("upstream")
+                            .desired_width(440.0),
+                    )
+                    .text_menu();
                 let problem = name_problem(name, None);
                 if let Some(p) = problem {
                     ui.label(RichText::new(p).small());
                 }
                 ui.label(tr().remote_url());
-                ui.add(
-                    egui::TextEdit::singleline(url)
-                        .hint_text(tr().remote_url_hint())
-                        .desired_width(440.0),
-                )
-                .text_menu();
+                let url_edit = ui
+                    .add(
+                        egui::TextEdit::singleline(url)
+                            .hint_text(tr().remote_url_hint())
+                            .desired_width(440.0),
+                    )
+                    .text_menu();
                 ui.checkbox(fetch, tr().remote_fetch_after());
                 let ok = problem.is_none() && !name.trim().is_empty() && !url.trim().is_empty();
+                let enter = submitted(&name_edit) || submitted(&url_edit);
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() {
+                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
                         close = true;
                     }
@@ -1419,15 +1426,17 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             }
             RemoteDialog::Rename { old, new } => {
                 ui.heading(tr().remote_rename_title(old));
-                ui.add(egui::TextEdit::singleline(new).desired_width(440.0))
+                let edit = ui
+                    .add(egui::TextEdit::singleline(new).desired_width(440.0))
                     .text_menu();
                 let problem = name_problem(new, Some(old.as_str()));
                 if let Some(p) = problem {
                     ui.label(RichText::new(p).small());
                 }
                 let ok = problem.is_none() && !new.trim().is_empty() && new.trim() != old.as_str();
+                let enter = submitted(&edit);
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() {
+                    if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
                         close = true;
                     }
@@ -1441,20 +1450,24 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             } => {
                 ui.heading(tr().remote_url_title(name));
                 ui.label(tr().remote_url());
-                ui.add(egui::TextEdit::singleline(url).desired_width(440.0))
+                let url_edit = ui
+                    .add(egui::TextEdit::singleline(url).desired_width(440.0))
                     .text_menu();
                 ui.label(tr().remote_push_url());
-                ui.add(
-                    egui::TextEdit::singleline(push_url)
-                        .hint_text(tr().remote_push_url_hint())
-                        .desired_width(440.0),
-                )
-                .text_menu();
+                let push_edit = ui
+                    .add(
+                        egui::TextEdit::singleline(push_url)
+                            .hint_text(tr().remote_push_url_hint())
+                            .desired_width(440.0),
+                    )
+                    .text_menu();
                 let ok = !url.trim().is_empty();
+                let enter = submitted(&url_edit) || submitted(&push_edit);
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(ok, egui::Button::new(tr().remote_save()))
                         .clicked()
+                        || (ok && enter)
                     {
                         submit = Some(dialog.clone());
                         close = true;
@@ -1578,6 +1591,11 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             .as_ref()
             .is_some_and(|i| i.refs.local.iter().any(|b| b.name == name))
     };
+    let tag_exists = |name: &str| {
+        open.info
+            .as_ref()
+            .is_some_and(|i| i.refs.tags.iter().any(|t| t.name == name))
+    };
     let mut close = false;
     let mut submit: Option<BranchDialog> = None;
     let modal = egui::Modal::new(egui::Id::unique("branch-dialog")).show(ctx, |ui| {
@@ -1665,12 +1683,13 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 ui.heading(tr().tag_title());
                 let from = target.as_deref().map_or("HEAD", |t| t.get(..8).unwrap_or(t));
                 ui.label(tr().branch_from(from));
-                ui.add(
-                    egui::TextEdit::singleline(name)
-                        .hint_text("v1.4.0")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(name)
+                            .hint_text("v1.4.0")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
                 ui.add(
                     egui::TextEdit::multiline(message)
                         .hint_text(tr().tag_message())
@@ -1680,12 +1699,19 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 .text_menu()
                 .on_hover_text(tr().help_tag_annotated());
                 ui.checkbox(push, tr().tag_push());
-                let ok = valid_branch_name(name);
-                if !name.is_empty() && !ok {
+                let n = name.trim();
+                let valid = valid_branch_name(n);
+                let exists = tag_exists(n);
+                if !n.is_empty() && !valid {
                     ui.label(RichText::new(tr().branch_invalid_name()).small());
+                } else if exists {
+                    ui.label(RichText::new(tr().tag_exists()).small());
                 }
+                let ok = valid && !exists;
+                // Invio solo dal nome: nel messaggio (più righe) va a capo.
+                let enter = crate::text_menu::submitted(&edit);
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() {
+                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
                         close = true;
                     }
@@ -2120,6 +2146,8 @@ enum RepoConfirm {
     Rebase(String),
     DropStash {
         index: usize,
+        /// Stash atteso in `stash@{index}`: se nel frattempo la lista è cambiata non si elimina niente.
+        id: harmonia_core::Oid,
         message: String,
     },
     RemoveRemote(String),
@@ -2508,13 +2536,16 @@ impl OpenRepo {
                     b.rebase(r, &target).map(integration_text)
                 });
             }
-            RepoConfirm::DropStash { index, message } => {
+            RepoConfirm::DropStash { index, id, message } => {
                 self.stash_shown = None;
                 self.working.submit(
                     tr().stash_drop_label(&stash_title(&message)),
                     true,
                     ctx,
-                    move |b, r| b.stash_drop(r, index),
+                    move |b, r| {
+                        check_stash(b, r, index, id)?;
+                        b.stash_drop(r, index)
+                    },
                 );
             }
             RepoConfirm::RemoveRemote(name) => {
@@ -2875,7 +2906,6 @@ impl OpenRepo {
 /// Azioni sugli stash dalla sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StashAction {
-    New,
     Show(harmonia_core::Oid),
     Apply,
     Pop,
@@ -2897,14 +2927,38 @@ fn stash_parts(message: &str) -> (Option<&str>, Option<&str>) {
     }
 }
 
+/// Gli stash si indicano a git per posizione (`stash@{n}`): prima di toccarne uno si controlla che in quella
+/// posizione ci sia ancora quello scelto (un `git stash` da terminale sposta tutti gli altri).
+fn check_stash(
+    b: &dyn GitBackend,
+    r: &RepoHandle,
+    index: usize,
+    id: harmonia_core::Oid,
+) -> Result<(), harmonia_git::GitError> {
+    if b.refs(r)?
+        .stashes
+        .iter()
+        .any(|s| s.index == index && s.target == id)
+    {
+        Ok(())
+    } else {
+        Err(harmonia_git::GitError::Command(tr().stash_moved().into()))
+    }
+}
+
 fn stash_title(message: &str) -> String {
     stash_parts(message).0.unwrap_or(tr().stash_untitled()).to_owned()
 }
 
 impl OpenRepo {
-    fn stash_action(&mut self, index: usize, action: StashAction, ctx: &egui::Context) {
+    fn stash_action(
+        &mut self,
+        index: usize,
+        id: harmonia_core::Oid,
+        action: StashAction,
+        ctx: &egui::Context,
+    ) {
         match action {
-            StashAction::New => self.open_stash_dialog(),
             StashAction::Show(id) => {
                 self.stash_shown = Some(id);
                 self.history.clear_selection();
@@ -2918,10 +2972,13 @@ impl OpenRepo {
                     tr().stash_apply_label()
                 };
                 self.working.submit_msg(label, true, ctx, move |b, r| {
+                    check_stash(b, r, index, id)?;
                     b.stash_apply(r, index, pop).map(integration_text)
                 });
             }
-            StashAction::Drop(message) => self.confirm = Some(RepoConfirm::DropStash { index, message }),
+            StashAction::Drop(message) => {
+                self.confirm = Some(RepoConfirm::DropStash { index, id, message });
+            }
         }
     }
 
@@ -2982,7 +3039,7 @@ impl OpenRepo {
                 });
             });
         if let Some(action) = action {
-            self.stash_action(stash.index, action, &ui.ctx().clone());
+            self.stash_action(stash.index, stash.target, action, &ui.ctx().clone());
         }
     }
 }
@@ -3024,6 +3081,11 @@ impl RepoView {
     /// C'è qualcosa da mettere da parte?
     pub fn can_stash(&self) -> bool {
         matches!(&self.state, State::Open(open) if open.info.as_ref().is_some_and(|i| i.status.is_dirty()))
+    }
+
+    /// Status già letto (prima, `can_stash` e simili non dicono ancora niente).
+    pub fn has_status(&self) -> bool {
+        matches!(&self.state, State::Open(open) if open.info.is_some())
     }
 
     /// Repository aperto (per la configurazione git del repo nelle Impostazioni).

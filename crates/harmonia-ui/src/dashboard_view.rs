@@ -163,6 +163,8 @@ impl DashboardView {
         self.search.set_entries(ws.repos.clone(), ctx);
         self.rows.retain(|r| ws.contains(&r.entry.path));
         self.watches.retain(|p, _| ws.contains(p));
+        // Anche quelli ancora in avvio: altrimenti il watcher di un repo appena tolto si installerebbe lo stesso.
+        self.watch_starting.retain(|(p, _)| ws.contains(p));
         let new: Vec<RepoEntry> = ws
             .repos
             .iter()

@@ -157,6 +157,9 @@ pub struct WorkingCopyView {
     subject: String,
     body: String,
     amend: bool,
+    /// Messaggio scritto prima di attivare Amend (che lo sostituisce con quello dell'ultimo commit): torna
+    /// disattivandolo.
+    draft_before_amend: Option<(String, String)>,
     signoff: bool,
     amend_task: Option<Task<Result<String, String>>>,
     /// Messaggi recenti e co-autori: letti in background alla prima apertura di uno dei due menu, di nuovo alla
@@ -205,6 +208,7 @@ impl WorkingCopyView {
             subject: String::new(),
             body: String::new(),
             amend: false,
+            draft_before_amend: None,
             commit_requested: false,
             signoff: crate::prefs::get().signoff,
             diff_options: crate::prefs::get().diff_options(),
@@ -474,6 +478,9 @@ impl WorkingCopyView {
                         self.subject.clear();
                         self.body.clear();
                         self.amend = false;
+                        self.draft_before_amend = None;
+                        // Come git, il modello si ripropone a ogni commit.
+                        self.fill_template();
                     }
                     self.message = Some((format!("{}: {text}", job.label), false));
                 }
@@ -507,22 +514,27 @@ impl WorkingCopyView {
                 tracing::warn!(%error, "modello di commit");
                 None
             });
-            if let Some(template) = &template
-                && !self.amend
-                && self.subject.is_empty()
-                && self.body.is_empty()
-            {
-                let (subject, body) = template.split_once('\n').unwrap_or((template, ""));
-                self.subject = subject.to_owned();
-                self.body = body.trim().to_owned();
-            }
             self.template = Some(template);
+            self.fill_template();
         }
         if self.template.is_none() && self.template_task.is_none() {
             let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
             self.template_task = Some(Task::spawn("commit-template", ctx, move || {
                 backend.commit_template(&repo).map_err(|e| e.to_string())
             }));
+        }
+    }
+
+    /// Mette il modello di commit (se c'è) nella casella vuota.
+    fn fill_template(&mut self) {
+        if let Some(Some(template)) = &self.template
+            && !self.amend
+            && self.subject.is_empty()
+            && self.body.is_empty()
+        {
+            let (subject, body) = template.split_once('\n').unwrap_or((template, ""));
+            self.subject = subject.to_owned();
+            self.body = body.trim().to_owned();
         }
     }
 
@@ -1294,9 +1306,18 @@ impl WorkingCopyView {
                 .checkbox(&mut self.amend, "Amend")
                 .on_hover_text(tr().help_amend())
                 .changed()
-                && self.amend
             {
-                self.load_amend_message(&status.head, ctx);
+                if self.amend {
+                    // Il messaggio scritto finora non si perde: torna se si toglie Amend.
+                    self.draft_before_amend = Some((self.subject.clone(), self.body.clone()));
+                    self.load_amend_message(&status.head, ctx);
+                } else {
+                    self.amend_task = None;
+                    if let Some((subject, body)) = self.draft_before_amend.take() {
+                        self.subject = subject;
+                        self.body = body;
+                    }
+                }
             }
             ui.checkbox(&mut self.signoff, "Sign-off")
                 .on_hover_text(tr().help_signoff());

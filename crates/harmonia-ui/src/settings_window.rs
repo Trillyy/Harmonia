@@ -322,7 +322,7 @@ impl SettingsWindow {
                 ui.add_space(6.0);
                 ui.label(tr().set_clone_dir());
                 let mut dir = b.clone_dir.clone().unwrap_or_default();
-                if browse::path_row(ui, &mut dir, tr().ws_destination_hint(), Pick::Folder, 520.0) {
+                if browse::path_row(ui, &mut dir, tr().ws_destination_hint(), Pick::Folder, 520.0).changed {
                     b.clone_dir = (!dir.trim().is_empty()).then(|| dir.trim().to_owned());
                 }
             }

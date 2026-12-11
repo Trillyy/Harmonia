@@ -211,3 +211,8 @@ pub fn deliver(ctx: &egui::Context) {
         ctx.input_mut(|i| i.events.push(event));
     }
 }
+
+/// Invio premuto in un campo a riga singola (che così perde il fuoco): conferma la finestra che lo contiene.
+pub(crate) fn submitted(field: &Response) -> bool {
+    field.lost_focus() && field.ctx.input(|i| i.key_pressed(egui::Key::Enter))
+}

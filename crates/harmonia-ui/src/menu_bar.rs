@@ -145,7 +145,7 @@ impl HarmoniaApp {
                     c,
                     tr().action_search(),
                     &hint(Action::Search),
-                    self.dashboard.is_some(),
+                    ws.is_some(),
                     C::Action(Action::Search),
                 );
                 item(
@@ -197,7 +197,7 @@ impl HarmoniaApp {
                     c,
                     "Timeline",
                     &hint(Action::Timeline),
-                    self.dashboard.is_some(),
+                    ws.is_some(),
                     C::Action(Action::Timeline),
                 );
                 ui.separator();
@@ -280,7 +280,11 @@ impl HarmoniaApp {
                     c,
                     "Stash…",
                     &hint(Action::Stash),
-                    ok,
+                    // Come il pulsante della toolbar, che esegue l'azione: serve qualcosa da mettere da parte.
+                    ok && self
+                        .repo
+                        .as_ref()
+                        .is_some_and(crate::repo_view::RepoView::can_stash),
                     C::Action(Action::Stash),
                 );
                 ui.separator();
@@ -448,13 +452,12 @@ impl HarmoniaApp {
                 AppDialog::OpenRepo { path } => {
                     ui.heading(tr().open_repo_title());
                     ui.label(tr().open_repo_path());
-                    browse::path_row(ui, path, tr().repo_path_hint(), Pick::Folder, 480.0);
+                    let enter =
+                        browse::path_row(ui, path, tr().repo_path_hint(), Pick::Folder, 480.0).submitted;
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(!path.trim().is_empty(), egui::Button::new(tr().open()))
-                            .clicked()
-                        {
+                        let ok = !path.trim().is_empty();
+                        if ui.add_enabled(ok, egui::Button::new(tr().open())).clicked() || (ok && enter) {
                             open_path = Some(PathBuf::from(path.trim()));
                             close = true;
                         }
@@ -466,14 +469,17 @@ impl HarmoniaApp {
                 AppDialog::Clone { url, parent } => {
                     ui.heading(tr().clone_title());
                     ui.label(tr().clone_url());
-                    ui.add(
-                        egui::TextEdit::singleline(url)
-                            .hint_text("git@github.com:acme/orders.git")
-                            .desired_width(470.0),
-                    )
-                    .text_menu();
+                    let url_edit = ui
+                        .add(
+                            egui::TextEdit::singleline(url)
+                                .hint_text("git@github.com:acme/orders.git")
+                                .desired_width(470.0),
+                        )
+                        .text_menu();
                     ui.label(tr().clone_parent());
-                    browse::path_row(ui, parent, tr().ws_destination_hint(), Pick::Folder, 480.0);
+                    let enter = crate::text_menu::submitted(&url_edit)
+                        | browse::path_row(ui, parent, tr().ws_destination_hint(), Pick::Folder, 480.0)
+                            .submitted;
                     let target = manifest::dir_from_url(url.trim())
                         .filter(|_| !parent.trim().is_empty())
                         .map(|name| PathBuf::from(parent.trim()).join(name));
@@ -482,9 +488,10 @@ impl HarmoniaApp {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui
+                        if (ui
                             .add_enabled(target.is_some(), egui::Button::new(tr().clone_button()))
                             .clicked()
+                            || enter)
                             && let Some(t) = target
                         {
                             if busy {

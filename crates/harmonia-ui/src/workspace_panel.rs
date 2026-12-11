@@ -533,18 +533,21 @@ impl WorkspacePanel {
         let mut close = false;
         let mut actions = Vec::new();
         let mut start: Option<(Target, String, String)> = None;
+        // Entrambi restituiscono `true` se nel campo si è premuto Invio (conferma della finestra).
         let text_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
             ui.label(label);
-            ui.add(
-                egui::TextEdit::singleline(value)
-                    .hint_text(hint)
-                    .desired_width(420.0),
-            )
-            .text_menu();
+            let field = ui
+                .add(
+                    egui::TextEdit::singleline(value)
+                        .hint_text(hint)
+                        .desired_width(420.0),
+                )
+                .text_menu();
+            crate::text_menu::submitted(&field)
         };
         let path_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, pick: Pick| {
             ui.label(label);
-            crate::browse::path_row(ui, value, hint, pick, 430.0);
+            crate::browse::path_row(ui, value, hint, pick, 430.0).submitted
         };
         let depth = self.scan_depth;
         let error_color = harmonia_theme::current(ctx).ui.error;
@@ -557,25 +560,27 @@ impl WorkspacePanel {
                     manifest,
                 } => {
                     ui.heading(tr().ws_new());
-                    text_field(ui, tr().ws_name(), name, tr().ws_name_hint());
-                    path_field(
-                        ui,
-                        tr().ws_scan_folder(),
-                        folder,
-                        tr().ws_scan_folder_hint(),
-                        Pick::Folder,
-                    );
-                    path_field(
-                        ui,
-                        tr().ws_manifest_optional(),
-                        manifest,
-                        tr().ws_manifest_hint(),
-                        Pick::Manifest,
-                    );
+                    // `|` e non `||`: tutti i campi vanno disegnati.
+                    let enter = text_field(ui, tr().ws_name(), name, tr().ws_name_hint())
+                        | path_field(
+                            ui,
+                            tr().ws_scan_folder(),
+                            folder,
+                            tr().ws_scan_folder_hint(),
+                            Pick::Folder,
+                        )
+                        | path_field(
+                            ui,
+                            tr().ws_manifest_optional(),
+                            manifest,
+                            tr().ws_manifest_hint(),
+                            Pick::Manifest,
+                        );
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let ok = !name.trim().is_empty() || !manifest.trim().is_empty();
-                        if ui.add_enabled(ok, egui::Button::new(tr().ws_create())).clicked() {
+                        if ui.add_enabled(ok, egui::Button::new(tr().ws_create())).clicked() || (ok && enter)
+                        {
                             if folder.trim().is_empty() && manifest.trim().is_empty() {
                                 let ws = Workspace::new(name.trim());
                                 actions.push(PanelAction::Select(ws.id.clone()));
@@ -598,14 +603,13 @@ impl WorkspacePanel {
                 Dialog::AddFolder { ws, folder } => {
                     ui.heading(tr().ws_add_folder_title());
                     ui.label(RichText::new(tr().ws_scan_depth(depth)).small());
-                    path_field(ui, tr().ws_folder(), folder, tr().ws_folder_hint(), Pick::Folder);
+                    let enter = path_field(ui, tr().ws_folder(), folder, tr().ws_folder_hint(), Pick::Folder);
                     ui.horizontal(|ui| {
+                        let ok = !folder.trim().is_empty();
                         if ui
-                            .add_enabled(
-                                !folder.trim().is_empty(),
-                                egui::Button::new(tr().ws_search_and_add()),
-                            )
+                            .add_enabled(ok, egui::Button::new(tr().ws_search_and_add()))
                             .clicked()
+                            || (ok && enter)
                         {
                             start = Some((Target::Existing(ws.clone()), folder.clone(), String::new()));
                             close = true;
@@ -617,7 +621,8 @@ impl WorkspacePanel {
                 }
                 Dialog::AddUrls { ws, folder, urls } => {
                     ui.heading(tr().ws_add_url_title());
-                    path_field(
+                    // Invio solo dalla destinazione: nell'elenco degli URL va a capo.
+                    let enter = path_field(
                         ui,
                         tr().ws_destination(),
                         folder,
@@ -647,9 +652,10 @@ impl WorkspacePanel {
                     ui.label(RichText::new(tr().ws_to_clone_into(entries.len(), folder.trim())).small());
                     ui.horizontal(|ui| {
                         let ok = !entries.is_empty() && !folder.trim().is_empty();
-                        if ui
+                        if (ui
                             .add_enabled(ok, egui::Button::new(tr().ws_add_and_clone()))
                             .clicked()
+                            || (ok && enter))
                             && let Some(w) = list.get_mut(ws)
                         {
                             w.add_repos(entries.clone());
@@ -665,7 +671,7 @@ impl WorkspacePanel {
                 }
                 Dialog::Import { ws, manifest } => {
                     ui.heading(tr().ws_import_title());
-                    path_field(
+                    let enter = path_field(
                         ui,
                         tr().ws_manifest_file(),
                         manifest,
@@ -673,9 +679,8 @@ impl WorkspacePanel {
                         Pick::Manifest,
                     );
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(!manifest.trim().is_empty(), egui::Button::new(tr().ws_import()))
-                            .clicked()
+                        let ok = !manifest.trim().is_empty();
+                        if ui.add_enabled(ok, egui::Button::new(tr().ws_import())).clicked() || (ok && enter)
                         {
                             start = Some((Target::Existing(ws.clone()), String::new(), manifest.clone()));
                             close = true;
@@ -690,12 +695,11 @@ impl WorkspacePanel {
                     let edit = ui
                         .add(egui::TextEdit::singleline(name).desired_width(420.0))
                         .text_menu();
-                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let enter = crate::text_menu::submitted(&edit);
                     ui.horizontal(|ui| {
-                        if (ui
-                            .add_enabled(!name.trim().is_empty(), egui::Button::new(tr().ws_rename()))
-                            .clicked()
-                            || enter)
+                        let ok = !name.trim().is_empty();
+                        if (ui.add_enabled(ok, egui::Button::new(tr().ws_rename())).clicked()
+                            || (ok && enter))
                             && let Some(w) = list.get_mut(ws)
                         {
                             w.name = name.trim().to_owned();
@@ -710,7 +714,7 @@ impl WorkspacePanel {
                 Dialog::AddSingle { path, error } => {
                     ui.heading(tr().single_add_title());
                     ui.label(RichText::new(tr().single_add_note()).small());
-                    path_field(
+                    let enter = path_field(
                         ui,
                         tr().single_path(),
                         path,
@@ -722,12 +726,11 @@ impl WorkspacePanel {
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
+                        let ok = !path.trim().is_empty();
                         if ui
-                            .add_enabled(
-                                !path.trim().is_empty(),
-                                egui::Button::new(tr().single_add_button()),
-                            )
+                            .add_enabled(ok, egui::Button::new(tr().single_add_button()))
                             .clicked()
+                            || (ok && enter)
                         {
                             let p = PathBuf::from(path.trim());
                             let p = std::path::absolute(&p).unwrap_or(p);
