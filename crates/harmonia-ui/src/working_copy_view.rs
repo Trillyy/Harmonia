@@ -700,9 +700,7 @@ impl WorkingCopyView {
                         .add(egui::TextEdit::singleline(name).desired_width(260.0))
                         .text_menu();
                     // Appena aperta, il cursore va nel nome.
-                    if ui.ctx().memory(|m| m.focused().is_none()) {
-                        first.request_focus();
-                    }
+                    crate::text_menu::focus_on_open(&first);
                     ui.end_row();
                     ui.label(tr().wc_co_author_email());
                     ui.add(egui::TextEdit::singleline(email).desired_width(260.0))
@@ -925,8 +923,7 @@ impl WorkingCopyView {
                             .add_enabled(!busy && !files.is_empty(), egui::Button::new(stage_label).small())
                             .clicked()
                         {
-                            let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
-                            self.submit("Stage", false, ctx, move |b, r| b.stage(r, &paths));
+                            self.stage_files(&files, ctx);
                         }
                     },
                 );
@@ -939,6 +936,26 @@ impl WorkingCopyView {
                     ui.label(RichText::new(tr().wc_no_changes()).color(muted));
                 }
             });
+    }
+
+    /// Mette in stage i file. Per quelli in conflitto `git add` vale come «risolto»: come con «Segna come
+    /// risolto», si rifiuta se nel file restano i marcatori di conflitto.
+    fn stage_files(&mut self, files: &[&FileStatus], ctx: &egui::Context) {
+        let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
+        let conflicted: Vec<std::path::PathBuf> = files
+            .iter()
+            .filter(|f| f.conflicted)
+            .map(|f| self.full_path(&f.path))
+            .collect();
+        self.submit("Stage", false, ctx, move |b, r| {
+            for full in &conflicted {
+                let text = std::fs::read_to_string(full).unwrap_or_default();
+                if harmonia_core::conflict::has_markers(&text) {
+                    return Err(GitError::Command(tr().conflict_markers_left().into()));
+                }
+            }
+            b.stage(r, &paths)
+        });
     }
 
     /// File scelti di una lista, se sono più di uno (altrimenti i bottoni della lista agiscono su tutti).
@@ -1125,7 +1142,7 @@ impl WorkingCopyView {
         let paths: Vec<GitPath> = group.iter().map(|x| x.path.clone()).collect();
         match action {
             RowAction::Select { staged, modifiers } => self.click_file(f, staged, modifiers, list, ctx),
-            RowAction::Stage => self.submit("Stage", false, ctx, move |b, r| b.stage(r, &paths)),
+            RowAction::Stage => self.stage_files(&group, ctx),
             RowAction::Unstage => self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths)),
             RowAction::Discard => self.confirm = Some(discard_files(group.into_iter())),
             RowAction::History => self.file_request = Some((path, crate::file_view::FileTab::History)),
@@ -1253,7 +1270,10 @@ impl WorkingCopyView {
                 }
                 if !staged {
                     ui.separator();
-                    if ui.button(tr().wc_discard_changes()).clicked() {
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(tr().wc_discard_changes()))
+                        .clicked()
+                    {
                         action = Some(RowAction::Discard);
                         ui.close();
                     }
@@ -1272,7 +1292,7 @@ impl WorkingCopyView {
             "wc_commit",
             |ui| {
                 ui.label(
-                    RichText::new("COMMIT")
+                    RichText::new(tr().sec_commit())
                         .small()
                         .strong()
                         .color(theme.ui.text_muted),
@@ -1302,8 +1322,17 @@ impl WorkingCopyView {
         )
         .text_menu();
         ui.horizontal(|ui| {
+            // Senza commit (repo appena creato) non c'è niente da correggere.
+            let unborn = matches!(status.head, Head::Unborn { .. });
+            if unborn && self.amend {
+                self.amend = false;
+                if let Some((subject, body)) = self.draft_before_amend.take() {
+                    self.subject = subject;
+                    self.body = body;
+                }
+            }
             if ui
-                .checkbox(&mut self.amend, "Amend")
+                .add_enabled(!unborn, egui::Checkbox::new(&mut self.amend, "Amend"))
                 .on_hover_text(tr().help_amend())
                 .changed()
             {
@@ -1870,6 +1899,7 @@ impl WorkingCopyView {
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(confirm) = &self.confirm else { return };
+        let busy = self.is_busy();
         let mut decision: Option<bool> = None;
         let modal = egui::Modal::new(egui::Id::unique("wc-confirm")).show(ctx, |ui| {
             ui.set_width(460.0);
@@ -1892,7 +1922,10 @@ impl WorkingCopyView {
             ui.label(RichText::new(tr().wc_cannot_undo()).strong());
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(tr().wc_discard()).clicked() {
+                if ui
+                    .add_enabled(!busy, egui::Button::new(tr().wc_discard()))
+                    .clicked()
+                {
                     decision = Some(true);
                 }
                 if ui.button(tr().cancel()).clicked() {
@@ -2273,9 +2306,9 @@ fn with_co_author(body: &str, author: &str) -> String {
         l.split_once(": ")
             .is_some_and(|(key, _)| !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '-'))
     };
-    let in_trailers = body
-        .rsplit_once("\n\n")
-        .is_some_and(|(_, last)| last.lines().all(is_trailer));
+    // Senza righe vuote il corpo intero è l'ultimo paragrafo (il soggetto ne è separato).
+    let last = body.rsplit_once("\n\n").map_or(body, |(_, last)| last);
+    let in_trailers = last.lines().all(is_trailer);
     match (body.is_empty(), in_trailers) {
         (true, _) => line,
         (false, true) => format!("{body}\n{line}"),

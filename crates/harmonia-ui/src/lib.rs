@@ -915,7 +915,11 @@ impl HarmoniaApp {
                                     ui.close();
                                 }
                                 ui.separator();
-                                for remote in self.fetch_remote_choices() {
+                                let remotes = self.fetch_remote_choices();
+                                if remotes.is_empty() {
+                                    ui.label(RichText::new(tr().push_no_remote()).small());
+                                }
+                                for remote in remotes {
                                     if ui.button(&remote).clicked() {
                                         fetch_remote = Some(remote);
                                         ui.close();
@@ -1150,6 +1154,9 @@ impl HarmoniaApp {
         use shortcuts::Action as A;
         let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
         let in_repo = self.center == Center::Repo && self.repo.is_some();
+        // Stesse condizioni delle voci del menu.
+        let repo_busy = self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy);
+        let can_write = in_repo && !repo_busy;
         let mut items = Vec::new();
         for action in A::ALL {
             let available = match action {
@@ -1159,7 +1166,8 @@ impl HarmoniaApp {
                 A::Stash => in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy()),
                 A::Commit => in_repo,
                 A::Dashboard => self.active_ws.is_some(),
-                A::History | A::WorkingCopy | A::Undo | A::Reflog => self.repo.is_some(),
+                A::History | A::WorkingCopy | A::Reflog => self.repo.is_some(),
+                A::Undo => self.repo.is_some() && !repo_busy,
                 A::Search | A::Timeline => self.active_ws.is_some(),
                 A::Palette => false,
                 A::Settings | A::OpenRepo | A::Quit => true,
@@ -1238,9 +1246,11 @@ impl HarmoniaApp {
                 hint,
             ));
         }
-        if in_repo {
+        if can_write {
             items.push(Item::new(C::NewBranch, tr().menu_new_branch(), ""));
-            items.push(Item::new(C::NewTag, tr().menu_new_tag(), ""));
+            if self.repo.as_ref().is_some_and(repo_view::RepoView::can_tag) {
+                items.push(Item::new(C::NewTag, tr().menu_new_tag(), ""));
+            }
             items.push(Item::new(C::AddRemote, tr().remote_add(), ""));
         }
         if in_repo || self.center == Center::Dashboard {
@@ -1252,9 +1262,13 @@ impl HarmoniaApp {
         if in_repo {
             items.push(Item::new(C::Compare, tr().menu_compare(), ""));
             items.push(Item::new(C::EditGitignore, tr().menu_edit_gitignore(), ""));
-            items.push(Item::new(C::ApplyPatch, tr().menu_apply_patch(), ""));
+            if can_write {
+                items.push(Item::new(C::ApplyPatch, tr().menu_apply_patch(), ""));
+            }
         }
-        items.push(Item::new(C::CloneDialog, tr().menu_clone_repo(), ""));
+        if !self.net_busy() {
+            items.push(Item::new(C::CloneDialog, tr().menu_clone_repo(), ""));
+        }
         items.push(Item::new(
             C::Panel(workspace_panel::PanelRequest::NewWorkspace),
             tr().menu_new_workspace(),

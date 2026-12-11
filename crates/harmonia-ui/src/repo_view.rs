@@ -26,7 +26,7 @@ use crate::reflog_view::{ReflogAction, ReflogView};
 use crate::repo_watch::{self, RepoWatch};
 use crate::reset_dialog::ResetDialog;
 use crate::task::Task;
-use crate::text_menu::{TextMenuExt, submitted};
+use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 use crate::working_copy_view::WorkingCopyView;
 
 #[derive(Debug)]
@@ -179,7 +179,10 @@ type BisectSlot = Arc<std::sync::Mutex<Option<BisectStep>>>;
 /// Checkout rifiutato da git (di solito: modifiche locali che verrebbero sovrascritte).
 #[derive(Debug, Clone)]
 struct CheckoutFailure {
+    /// Branch, tag o (con `track`) branch remoto da prendere.
     branch: String,
+    /// Checkout di un branch remoto: nome del branch locale da creare che lo segue.
+    track: Option<String>,
     error: String,
 }
 
@@ -795,7 +798,7 @@ impl RepoView {
                     ui.label(section_title(
                         ui.style(),
                         crate::icons::Icon::Branch,
-                        "BRANCHES",
+                        tr().sec_branches(),
                         refs.local.len(),
                         theme,
                     ));
@@ -954,7 +957,7 @@ impl RepoView {
                     ui.label(section_title(
                         ui.style(),
                         crate::icons::Icon::Remote,
-                        "REMOTES",
+                        tr().sec_remotes(),
                         refs.remotes.len(),
                         theme,
                     ));
@@ -1039,6 +1042,7 @@ impl RepoView {
                                     let response = ui
                                         .add(
                                             egui::Label::new(RichText::new(short).color(theme.ui.text))
+                                                .selectable(false)
                                                 .sense(egui::Sense::click()),
                                         )
                                         .on_hover_text(tr().remote_checkout());
@@ -1111,7 +1115,7 @@ impl RepoView {
                     ui.label(section_title(
                         ui.style(),
                         crate::icons::Icon::Tag,
-                        "TAGS",
+                        tr().sec_tags(),
                         refs.tags.len(),
                         theme,
                     ));
@@ -1217,7 +1221,7 @@ impl RepoView {
                     ui.label(section_title(
                         ui.style(),
                         crate::icons::Icon::Stash,
-                        "STASH",
+                        tr().sec_stash(),
                         refs.stashes.len(),
                         theme,
                     ))
@@ -1374,6 +1378,7 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
         .unwrap_or_default();
     let mut close = false;
     let mut submit: Option<RemoteDialog> = None;
+    let warning = harmonia_theme::current(ctx).ui.warning;
     let modal = egui::Modal::new(egui::Id::unique("remote-dialog")).show(ctx, |ui| {
         ui.set_width(460.0);
         let name_problem = |name: &str, current: Option<&str>| -> Option<&'static str> {
@@ -1401,7 +1406,7 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                     .text_menu();
                 let problem = name_problem(name, None);
                 if let Some(p) = problem {
-                    ui.label(RichText::new(p).small());
+                    ui.label(RichText::new(p).small().color(warning));
                 }
                 ui.label(tr().remote_url());
                 let url_edit = ui
@@ -1411,6 +1416,14 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                             .desired_width(440.0),
                     )
                     .text_menu();
+                // Al primo frame vince l'ultima richiesta: l'URL se il nome è già proposto ("origin").
+                let (first, last) = if name.is_empty() {
+                    (&url_edit, &name_edit)
+                } else {
+                    (&name_edit, &url_edit)
+                };
+                focus_on_open(first);
+                focus_on_open(last);
                 ui.checkbox(fetch, tr().remote_fetch_after());
                 let ok = problem.is_none() && !name.trim().is_empty() && !url.trim().is_empty();
                 let enter = submitted(&name_edit) || submitted(&url_edit);
@@ -1429,9 +1442,10 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                 let edit = ui
                     .add(egui::TextEdit::singleline(new).desired_width(440.0))
                     .text_menu();
+                focus_on_open(&edit);
                 let problem = name_problem(new, Some(old.as_str()));
                 if let Some(p) = problem {
-                    ui.label(RichText::new(p).small());
+                    ui.label(RichText::new(p).small().color(warning));
                 }
                 let ok = problem.is_none() && !new.trim().is_empty() && new.trim() != old.as_str();
                 let enter = submitted(&edit);
@@ -1453,6 +1467,7 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                 let url_edit = ui
                     .add(egui::TextEdit::singleline(url).desired_width(440.0))
                     .text_menu();
+                focus_on_open(&url_edit);
                 ui.label(tr().remote_push_url());
                 let push_edit = ui
                     .add(
@@ -1575,6 +1590,7 @@ fn submit_checkout(working: &mut WorkingCopyView, slot: &CheckoutSlot, name: Str
         b.checkout(r, &name).inspect_err(|e| {
             *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CheckoutFailure {
                 branch: name.clone(),
+                track: None,
                 error: e.to_string(),
             });
         })
@@ -1598,6 +1614,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
     };
     let mut close = false;
     let mut submit: Option<BranchDialog> = None;
+    let warning = harmonia_theme::current(ctx).ui.warning;
     let modal = egui::Modal::new(egui::Id::unique("branch-dialog")).show(ctx, |ui| {
         ui.set_width(420.0);
         match dialog {
@@ -1607,7 +1624,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 checkout,
             } => {
                 ui.heading(tr().branch_new());
-                ui.label(tr().branch_from(start.as_deref().unwrap_or("HEAD")));
+                ui.label(tr().branch_from(start.as_deref().map_or("HEAD", crate::compare_view::short)));
                 let edit = ui
                     .add(
                         egui::TextEdit::singleline(name)
@@ -1615,9 +1632,10 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                             .desired_width(400.0),
                     )
                     .text_menu();
+                focus_on_open(&edit);
                 ui.checkbox(checkout, tr().branch_switch());
-                let ok = name_feedback(ui, name, None, &local_exists);
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let ok = name_feedback(ui, name, None, &local_exists, warning);
+                let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
@@ -1634,18 +1652,20 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 let edit = ui
                     .add(egui::TextEdit::singleline(name).desired_width(400.0))
                     .text_menu();
-                if ui.memory(|m| m.focused().is_none()) {
-                    edit.request_focus();
-                }
+                focus_on_open(&edit);
                 let n = name.trim();
                 let exists = local_exists(n);
                 let ok = valid_branch_name(n) && !exists;
                 if !n.is_empty() && !valid_branch_name(n) {
-                    ui.label(RichText::new(tr().branch_invalid_name()).small());
+                    ui.label(RichText::new(tr().branch_invalid_name()).small().color(warning));
                 } else if exists {
-                    ui.label(RichText::new(tr().remote_checkout_exists()).small());
+                    ui.label(
+                        RichText::new(tr().remote_checkout_exists())
+                            .small()
+                            .color(warning),
+                    );
                 }
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new("Checkout")).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
@@ -1661,9 +1681,10 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 let edit = ui
                     .add(egui::TextEdit::singleline(new).desired_width(400.0))
                     .text_menu();
-                let ok =
-                    name_feedback(ui, new, Some(old.as_str()), &local_exists) && new.trim() != old.as_str();
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                focus_on_open(&edit);
+                let ok = name_feedback(ui, new, Some(old.as_str()), &local_exists, warning)
+                    && new.trim() != old.as_str();
+                let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
@@ -1681,7 +1702,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 target,
             } => {
                 ui.heading(tr().tag_title());
-                let from = target.as_deref().map_or("HEAD", |t| t.get(..8).unwrap_or(t));
+                let from = target.as_deref().map_or("HEAD", crate::compare_view::short);
                 ui.label(tr().branch_from(from));
                 let edit = ui
                     .add(
@@ -1690,6 +1711,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                             .desired_width(400.0),
                     )
                     .text_menu();
+                focus_on_open(&edit);
                 ui.add(
                     egui::TextEdit::multiline(message)
                         .hint_text(tr().tag_message())
@@ -1703,13 +1725,13 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 let valid = valid_branch_name(n);
                 let exists = tag_exists(n);
                 if !n.is_empty() && !valid {
-                    ui.label(RichText::new(tr().branch_invalid_name()).small());
+                    ui.label(RichText::new(tr().branch_invalid_name()).small().color(warning));
                 } else if exists {
-                    ui.label(RichText::new(tr().tag_exists()).small());
+                    ui.label(RichText::new(tr().tag_exists()).small().color(warning));
                 }
                 let ok = valid && !exists;
                 // Invio solo dal nome: nel messaggio (più righe) va a capo.
-                let enter = crate::text_menu::submitted(&edit);
+                let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
@@ -1783,9 +1805,18 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
         }
         BranchDialog::TrackRemote { remote_branch, name } => {
             let name = name.trim().to_owned();
+            let slot = Arc::clone(&open.checkout_slot);
             open.working
                 .submit(tr().repo_checkout_of(&remote_branch), true, ctx, move |b, r| {
                     b.checkout_remote_branch(r, &remote_branch, &name)
+                        .inspect_err(|e| {
+                            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some(CheckoutFailure {
+                                    branch: remote_branch.clone(),
+                                    track: Some(name.clone()),
+                                    error: e.to_string(),
+                                });
+                        })
                 });
         }
         BranchDialog::Rename { old, new } => {
@@ -1851,17 +1882,18 @@ fn name_feedback(
     name: &str,
     current: Option<&str>,
     exists: &dyn Fn(&str) -> bool,
+    warning: egui::Color32,
 ) -> bool {
     let n = name.trim();
     if n.is_empty() {
         return false;
     }
     if !valid_branch_name(n) {
-        ui.label(RichText::new(tr().branch_invalid_name()).small());
+        ui.label(RichText::new(tr().branch_invalid_name()).small().color(warning));
         return false;
     }
     if Some(n) != current && exists(n) {
-        ui.label(RichText::new(tr().branch_exists()).small());
+        ui.label(RichText::new(tr().branch_exists()).small().color(warning));
         return false;
     }
     true
@@ -1966,7 +1998,7 @@ fn submodule_section(
             ui.label(section_title(
                 ui.style(),
                 crate::icons::Icon::Workspace,
-                "SUBMODULES",
+                tr().sec_submodules(),
                 info.submodules.len(),
                 theme,
             ))
@@ -2427,14 +2459,16 @@ impl OpenRepo {
         if !go {
             return;
         }
-        let branch = failure.branch;
+        let (branch, track) = (failure.branch, failure.track);
         let label = tr().repo_checkout_of(&branch);
         let message = tr().checkout_stash_message(&branch);
         self.working.submit_msg(label, true, ctx, move |b, r| {
             b.stash_push(r, Some(&message), &[], true)?;
-            b.checkout(r, &branch).map_err(|e| {
-                harmonia_git::GitError::Command(tr().checkout_failed_after_stash(&e.to_string()))
-            })?;
+            match &track {
+                Some(local) => b.checkout_remote_branch(r, &branch, local),
+                None => b.checkout(r, &branch),
+            }
+            .map_err(|e| harmonia_git::GitError::Command(tr().checkout_failed_after_stash(&e.to_string())))?;
             Ok(tr().checkout_stash_done().to_owned())
         });
     }
@@ -2574,9 +2608,19 @@ impl OpenRepo {
         }
     }
 
+    /// Dialogo nativo per le patch, aperto sulla cartella del repo (come «Sfoglia…» sui campi percorso).
+    fn patch_dialog(&self) -> rfd::FileDialog {
+        let dialog = rfd::FileDialog::new();
+        match &self.handle.work_dir {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        }
+    }
+
     /// Chiede dove salvare la patch del commit (dialogo nativo) e la scrive in background.
     fn save_patch(&mut self, id: harmonia_core::Oid, summary: &str, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = self
+            .patch_dialog()
             .set_file_name(patch_file_name(&id, summary))
             .add_filter(tr().patch_filter(), &["patch", "diff"])
             .save_file()
@@ -2592,7 +2636,8 @@ impl OpenRepo {
 
     /// Sceglie un file di patch (dialogo nativo) e lo applica.
     fn apply_patch(&mut self, ctx: &egui::Context) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = self
+            .patch_dialog()
             .add_filter(tr().patch_filter(), &["patch", "diff", "eml", "mbox"])
             .pick_file()
         else {
@@ -2846,12 +2891,14 @@ impl OpenRepo {
             ui.set_width(460.0);
             ui.heading(tr().stash_title());
             ui.label(tr().stash_intro());
-            ui.add(
-                egui::TextEdit::singleline(&mut dialog.message)
-                    .hint_text(tr().stash_description_hint())
-                    .desired_width(440.0),
-            )
-            .text_menu();
+            let message = ui
+                .add(
+                    egui::TextEdit::singleline(&mut dialog.message)
+                        .hint_text(tr().stash_description_hint())
+                        .desired_width(440.0),
+                )
+                .text_menu();
+            focus_on_open(&message);
             ui.checkbox(&mut dialog.include_untracked, tr().stash_include_untracked());
             ui.label(RichText::new(tr().stash_files()).small());
             let include_untracked = dialog.include_untracked;
@@ -3081,6 +3128,12 @@ impl RepoView {
     /// C'è qualcosa da mettere da parte?
     pub fn can_stash(&self) -> bool {
         matches!(&self.state, State::Open(open) if open.info.as_ref().is_some_and(|i| i.status.is_dirty()))
+    }
+
+    /// Si può creare un tag: HEAD punta a un commit (non in un repo ancora senza commit).
+    pub fn can_tag(&self) -> bool {
+        matches!(&self.state, State::Open(open)
+            if open.info.as_ref().is_some_and(|i| !matches!(i.status.head, Head::Unborn { .. })))
     }
 
     /// Status già letto (prima, `can_stash` e simili non dicono ancora niente).

@@ -51,6 +51,14 @@ strings! {
 
     // Repository singoli nella barra laterale
     single_section => "REPOSITORY", "REPOSITORIES";
+    // Intestazioni delle sezioni della barra laterale e della working copy
+    sec_workspaces => "WORKSPACE", "WORKSPACES";
+    sec_branches => "BRANCH", "BRANCHES";
+    sec_remotes => "REMOTE", "REMOTES";
+    sec_tags => "TAG", "TAGS";
+    sec_stash => "STASH", "STASH";
+    sec_submodules => "SUBMODULE", "SUBMODULES";
+    sec_commit => "COMMIT", "COMMIT";
     single_add => "Aggiungi repository…", "Add repository…";
     single_add_title => "Aggiungi repository alla barra laterale", "Add repository to the sidebar";
     single_add_note => "Il repository compare nella barra laterale da solo, fuori dai workspace.", "The repository appears in the sidebar on its own, outside any workspace.";

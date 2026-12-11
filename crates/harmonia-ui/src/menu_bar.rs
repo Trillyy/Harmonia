@@ -171,7 +171,7 @@ impl HarmoniaApp {
                 item(
                     ui,
                     c,
-                    tr().action_dashboard(),
+                    "Dashboard",
                     &hint(Action::Dashboard),
                     ws.is_some(),
                     C::Action(Action::Dashboard),
@@ -289,7 +289,11 @@ impl HarmoniaApp {
                 );
                 ui.separator();
                 item(ui, c, tr().menu_new_branch(), "", ok, C::NewBranch);
-                item(ui, c, tr().menu_new_tag(), "", ok, C::NewTag);
+                let can_tag = self
+                    .repo
+                    .as_ref()
+                    .is_some_and(crate::repo_view::RepoView::can_tag);
+                item(ui, c, tr().menu_new_tag(), "", ok && can_tag, C::NewTag);
                 item(ui, c, tr().remote_add(), "", ok, C::AddRemote);
                 ui.separator();
                 item(
@@ -297,7 +301,7 @@ impl HarmoniaApp {
                     c,
                     tr().menu_undo(),
                     &hint(Action::Undo),
-                    ok,
+                    self.repo.is_some() && !repo_busy,
                     C::Action(Action::Undo),
                 );
                 item(
@@ -305,7 +309,7 @@ impl HarmoniaApp {
                     c,
                     "Reflog",
                     &hint(Action::Reflog),
-                    in_repo,
+                    self.repo.is_some(),
                     C::Action(Action::Reflog),
                 );
                 ui.separator();
@@ -476,6 +480,7 @@ impl HarmoniaApp {
                                 .desired_width(470.0),
                         )
                         .text_menu();
+                    crate::text_menu::focus_on_open(&url_edit);
                     ui.label(tr().clone_parent());
                     let enter = crate::text_menu::submitted(&url_edit)
                         | browse::path_row(ui, parent, tr().ws_destination_hint(), Pick::Folder, 480.0)

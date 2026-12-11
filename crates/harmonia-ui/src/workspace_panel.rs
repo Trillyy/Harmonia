@@ -277,7 +277,10 @@ impl WorkspacePanel {
                 ui.label(crate::icons::text(
                     ui.style(),
                     crate::icons::Icon::Workspace,
-                    RichText::new("WORKSPACES").color(muted).small().strong(),
+                    RichText::new(format!("{}  {}", tr().sec_workspaces(), list.workspaces.len()))
+                        .color(muted)
+                        .small()
+                        .strong(),
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.menu_button(crate::icons::Icon::Add.rich(), |ui| {
@@ -456,7 +459,10 @@ impl WorkspacePanel {
                     ui.label(crate::icons::text(
                         ui.style(),
                         crate::icons::Icon::Branch,
-                        RichText::new(tr().single_section()).color(muted).small().strong(),
+                        RichText::new(format!("{}  {}", tr().single_section(), list.singles.len()))
+                            .color(muted)
+                            .small()
+                            .strong(),
                     ));
                 })
                 .body(|ui| {
@@ -543,6 +549,7 @@ impl WorkspacePanel {
                         .desired_width(420.0),
                 )
                 .text_menu();
+            crate::text_menu::focus_on_open(&field);
             crate::text_menu::submitted(&field)
         };
         let path_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, pick: Pick| {
@@ -695,6 +702,7 @@ impl WorkspacePanel {
                     let edit = ui
                         .add(egui::TextEdit::singleline(name).desired_width(420.0))
                         .text_menu();
+                    crate::text_menu::focus_on_open(&edit);
                     let enter = crate::text_menu::submitted(&edit);
                     ui.horizontal(|ui| {
                         let ok = !name.trim().is_empty();

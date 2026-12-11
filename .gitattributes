@@ -1,0 +1,8 @@
+# Testo normalizzato a LF nel repository, fine riga della piattaforma nella copia di lavoro.
+* text=auto
+
+*.png binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.otf binary
