@@ -311,13 +311,15 @@ impl HarmoniaApp {
             ctx,
         ));
         self.center = Center::Repo;
-        // Un repo singolo della barra laterale, fuori dal workspace attivo, si apre fuori da ogni workspace.
+        // Un repo fuori dal workspace attivo (singolo, recente, aperto o clonato da File) si apre fuori da ogni
+        // workspace: niente tema né dashboard di un workspace a cui non appartiene. Per entrare in quello che lo
+        // contiene si passa da [`Self::open_recent`].
         let in_ws = self
             .active_ws
             .as_ref()
             .and_then(|id| self.workspaces.get(id))
             .is_some_and(|w| w.contains(path));
-        if !in_ws && self.workspaces.single(path).is_some() {
+        if !in_ws && self.active_ws.is_some() {
             self.leave_workspace(ctx);
         }
     }
@@ -629,7 +631,8 @@ impl HarmoniaApp {
     }
 
     fn start_fetch_remote(&mut self, remote: String, ctx: &egui::Context) {
-        if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
+        if self.net_busy() {
+            self.warn_net_busy();
             return;
         }
         let Some((_, repos)) = self.fetch_targets() else {
@@ -1055,6 +1058,11 @@ impl HarmoniaApp {
     fn handle_shortcut(&mut self, action: shortcuts::Action, ctx: &egui::Context) {
         use shortcuts::Action as A;
         match action {
+            // Con un'operazione di rete in corso i pulsanti sono disabilitati: senza avviso scorciatoia e palette
+            // non farebbero niente.
+            A::Fetch | A::Pull | A::Push if self.net_busy() && self.center != Center::Welcome => {
+                self.warn_net_busy();
+            }
             // Azioni della toolbar: le esegue il pulsante, che conosce le condizioni per abilitarle.
             A::Refresh | A::Fetch | A::Pull | A::Push | A::Stash => self.fired = Some(action),
             A::Commit => {
@@ -1596,7 +1604,7 @@ impl eframe::App for HarmoniaApp {
             {
                 self.open_after_clone = None;
                 if workspace_panel::is_repo(&path) {
-                    self.open_repo(&path, ctx);
+                    self.open_recent(&path, ctx);
                 }
             }
             if let Some(d) = &mut self.dashboard {

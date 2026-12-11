@@ -524,7 +524,7 @@ impl HarmoniaApp {
             self.warn_net_busy();
         }
         if let Some(path) = open_path {
-            self.open_repo(&path, ctx);
+            self.open_recent(&path, ctx);
         }
         if let Some(entry) = clone {
             let op = harmonia_workspace::coordinated::clone_op(std::sync::Arc::clone(&self.backend), None);

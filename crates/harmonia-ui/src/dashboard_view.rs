@@ -571,7 +571,7 @@ impl DashboardView {
         ui.add_space(4.0);
         // Ctrl+A (Cmd+A su macOS): tutti i repo visibili. Solo senza un campo di testo attivo, dove Ctrl+A
         // seleziona il testo.
-        if ui.memory(|m| m.focused().is_none())
+        if ui.memory(|m| m.focused().is_none() && m.top_modal_layer().is_none())
             && ui
                 .ctx()
                 .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))

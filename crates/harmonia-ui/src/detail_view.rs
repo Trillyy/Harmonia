@@ -473,8 +473,12 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
             ui.end_row();
             if c.committer.name != c.author.name || c.committer.email != c.author.email {
                 ui.label(RichText::new("Committer").color(muted).small());
-                ui.label(RichText::new(&c.committer.name).color(theme.ui.text))
-                    .on_hover_text(format_signature(&c.committer));
+                // Come l'autore, con l'email: può essere solo quella a differire.
+                ui.label(
+                    RichText::new(format!("{} <{}>", c.committer.name, c.committer.email))
+                        .color(theme.ui.text),
+                )
+                .on_hover_text(format_signature(&c.committer));
                 ui.end_row();
             }
             ui.label(RichText::new(tr().detail_parents()).color(muted).small())

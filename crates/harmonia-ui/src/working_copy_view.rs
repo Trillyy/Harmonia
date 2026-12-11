@@ -1034,7 +1034,8 @@ impl WorkingCopyView {
         ctx: &egui::Context,
     ) {
         use egui::{Key, Modifiers};
-        if ui.memory(|m| m.focused().is_some()) || self.confirm.is_some() {
+        // Con un modale aperto (stash, branch...) i tasti sono suoi: Esc che lo chiude non deve azzerare la scelta.
+        if ui.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some()) || self.confirm.is_some() {
             return;
         }
         let Some(sel) = self.selected.clone() else { return };
