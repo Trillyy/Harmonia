@@ -29,6 +29,14 @@ strings! {
 }
 
 impl Tr {
+    pub fn update_relaunch_failed(self, error: &str) -> String {
+        choose!(
+            self,
+            format!("riavvio non riuscito: {error}"),
+            format!("restart failed: {error}")
+        )
+    }
+
     pub fn update_up_to_date(self, version: &str) -> String {
         choose!(
             self,

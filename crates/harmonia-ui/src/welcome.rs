@@ -66,7 +66,7 @@ impl Welcome {
         if reappeared || !same_list {
             self.checked = recent
                 .iter()
-                .map(|r| (r.path.clone(), r.path.join(".git").exists()))
+                .map(|r| (r.path.clone(), crate::workspace_panel::is_repo(&r.path)))
                 .collect();
         }
     }

@@ -78,7 +78,7 @@ enum SingleEdit {
 }
 
 /// Repository git (working tree o bare)?
-fn is_repo(path: &std::path::Path) -> bool {
+pub(crate) fn is_repo(path: &std::path::Path) -> bool {
     path.join(".git").exists() || (path.join("HEAD").is_file() && path.join("objects").is_dir())
 }
 

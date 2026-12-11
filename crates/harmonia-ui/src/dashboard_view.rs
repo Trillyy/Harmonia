@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
-use harmonia_git::{DIVERGENCE_CAP, GitBackend};
+use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
 use harmonia_workspace::model::same_path;
 use harmonia_workspace::ops::{RepoSnapshot, snapshot_op};
@@ -35,6 +35,8 @@ struct Row {
     key: String,
     /// Nome in minuscolo, per l'ordinamento.
     name_lower: String,
+    /// Ha un URL ma la cartella non c'è (da clonare). Si controlla quando la riga cambia, non a ogni frame.
+    missing: bool,
 }
 
 impl Row {
@@ -45,13 +47,15 @@ impl Row {
             loading: true,
             key: String::new(),
             name_lower: String::new(),
+            missing: false,
         };
         row.update_keys();
         row
     }
 
-    /// Ricalcola i testi per filtro e ordinamento (dopo un cambio di entry o di stato).
+    /// Ricalcola i testi per filtro e ordinamento e la presenza sul disco (dopo un cambio di entry o di stato).
     fn update_keys(&mut self) {
+        self.missing = self.entry.url.is_some() && !self.entry.path.exists();
         let branch = snapshot(self).map(RepoSnapshot::branch).unwrap_or_default();
         self.name_lower = self.entry.name().to_lowercase();
         self.key = format!("{} {} {}", self.name_lower, branch, self.entry.tags.join(" ")).to_lowercase();
@@ -224,7 +228,6 @@ impl DashboardView {
         self.selection.iter().any(|p| same_path(p, path))
     }
 
-    /// Repo su cui agiscono le operazioni di massa con una descrizione dell'ambito.
     /// Scheda Ricerca (`true`) o Timeline (`false`).
     pub fn show_tab(&mut self, search: bool) {
         self.tab = if search {
@@ -252,6 +255,7 @@ impl DashboardView {
             .and_then(snapshot)
     }
 
+    /// Repo su cui agiscono le operazioni di massa con una descrizione dell'ambito.
     pub fn targets(&self) -> (Vec<RepoEntry>, String) {
         let selected: Vec<&Row> = self
             .rows
@@ -272,16 +276,13 @@ impl DashboardView {
 
     /// Repo con URL ma assenti dal disco.
     pub fn missing_count(&self) -> usize {
-        self.rows
-            .iter()
-            .filter(|r| r.entry.url.is_some() && !r.entry.path.exists())
-            .count()
+        self.rows.iter().filter(|r| r.missing).count()
     }
 
     pub fn missing_entries(&self) -> Vec<RepoEntry> {
         self.rows
             .iter()
-            .filter(|r| r.entry.url.is_some() && !r.entry.path.exists())
+            .filter(|r| r.missing)
             .map(|r| r.entry.clone())
             .collect()
     }
@@ -299,6 +300,10 @@ impl DashboardView {
             } else {
                 (position, anchor)
             };
+            // Come nella working copy: l'intervallo sostituisce la scelta, con Ctrl si aggiunge.
+            if !modifiers.command {
+                self.selection.clear();
+            }
             for &i in &order[a..=b] {
                 let p = self.rows[i].entry.path.clone();
                 if !self.is_selected(&p) {
@@ -447,6 +452,11 @@ impl DashboardView {
         }
         self.order = self.ordered();
         self.order_for = Some((self.filter.clone(), self.sort));
+        // I repo nascosti dal filtro escono dalla selezione: le operazioni di massa agiscono solo su quelli visibili.
+        let rows = &self.rows;
+        let order = &self.order;
+        self.selection
+            .retain(|p| order.iter().any(|&i| same_path(&rows[i].entry.path, p)));
     }
 
     fn ordered(&self) -> Vec<usize> {
@@ -1001,14 +1011,6 @@ fn divergence(s: &RepoSnapshot) -> Option<harmonia_core::repo::Divergence> {
     s.status.upstream.as_ref().and_then(|u| u.divergence)
 }
 
-fn count(n: u32) -> String {
-    if n >= DIVERGENCE_CAP {
-        format!("{n}+")
-    } else {
-        n.to_string()
-    }
-}
-
 fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
     let Some(s) = snap else { return };
     let mono = |text: String, color| {
@@ -1039,7 +1041,7 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
                     ui.label(crate::icons::text(
                         ui.style(),
                         crate::icons::Icon::Ahead,
-                        mono(count(d.ahead), theme.status.ahead),
+                        mono(crate::repo_view::count_text(d.ahead), theme.status.ahead),
                     ))
                     .on_hover_text(tr().help_divergence());
                 }
@@ -1047,7 +1049,7 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
                     ui.label(crate::icons::text(
                         ui.style(),
                         crate::icons::Icon::Behind,
-                        mono(count(d.behind), theme.status.behind),
+                        mono(crate::repo_view::count_text(d.behind), theme.status.behind),
                     ))
                     .on_hover_text(tr().help_divergence());
                 }
@@ -1071,7 +1073,7 @@ fn status_cell(ui: &mut egui::Ui, theme: &Theme, row: &Row) {
         Some(Outcome::Ok(s)) => {
             let conflicts = s.status.conflicts();
             if let Some(op) = s.status.in_progress {
-                ui.label(RichText::new(format!("{op:?}").to_lowercase()).color(theme.status.conflict));
+                ui.label(RichText::new(crate::repo_view::in_progress_label(op)).color(theme.status.conflict));
             }
             if conflicts > 0 {
                 ui.label(RichText::new(tr().n_conflicts(conflicts)).color(theme.status.conflict));

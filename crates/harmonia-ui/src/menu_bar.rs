@@ -231,7 +231,14 @@ impl HarmoniaApp {
                     true,
                     C::Zoom(Zoom::Out),
                 );
-                item(ui, c, tr().menu_zoom_reset(), "", true, C::Zoom(Zoom::Reset));
+                item(
+                    ui,
+                    c,
+                    tr().menu_zoom_reset(),
+                    &ctx.format_shortcut(&egui::gui_zoom::kb_shortcuts::ZOOM_RESET),
+                    true,
+                    C::Zoom(Zoom::Reset),
+                );
                 ui.separator();
                 if ui
                     .checkbox(&mut self.sidebar_visible, tr().menu_sidebar())
@@ -427,12 +434,14 @@ impl HarmoniaApp {
 
     /// Finestre aperte dal menu: apri repository, clona, informazioni.
     pub(crate) fn show_app_dialog(&mut self, ctx: &egui::Context) {
+        let busy = self.net_busy();
         let Some(dialog) = &mut self.app_dialog else {
             return;
         };
         let mut close = false;
         let mut open_path: Option<PathBuf> = None;
         let mut clone: Option<RepoEntry> = None;
+        let mut busy_warning = false;
         let modal = egui::Modal::new(egui::Id::unique("app-dialog")).show(ctx, |ui| {
             ui.set_width(480.0);
             match dialog {
@@ -478,10 +487,15 @@ impl HarmoniaApp {
                             .clicked()
                             && let Some(t) = target
                         {
-                            let mut entry = RepoEntry::new(t);
-                            entry.url = Some(url.trim().to_owned());
-                            clone = Some(entry);
-                            close = true;
+                            if busy {
+                                // Una sola operazione di rete alla volta: la finestra resta aperta per riprovare.
+                                busy_warning = true;
+                            } else {
+                                let mut entry = RepoEntry::new(t);
+                                entry.url = Some(url.trim().to_owned());
+                                clone = Some(entry);
+                                close = true;
+                            }
                         }
                         if ui.button(tr().cancel()).clicked() {
                             close = true;
@@ -505,6 +519,9 @@ impl HarmoniaApp {
         }
         if close {
             self.app_dialog = None;
+        }
+        if busy_warning {
+            self.warn_net_busy();
         }
         if let Some(path) = open_path {
             self.open_repo(&path, ctx);

@@ -374,6 +374,13 @@ impl WorkingCopyView {
         ctx: &egui::Context,
         work: impl FnOnce(&dyn GitBackend, &RepoHandle) -> Result<String, GitError> + Send + 'static,
     ) {
+        // Una scrittura alla volta: sostituire `job` perderebbe l'esito di quella in corso.
+        let label: String = label.into();
+        if self.job.is_some() {
+            tracing::debug!(op = %label, "scrittura rifiutata: un'altra è in corso");
+            self.message = Some((tr().wc_busy().to_owned(), true));
+            return;
+        }
         let slot = Arc::new(Mutex::new(None));
         let (backend, repo, out, ctx) = (
             Arc::clone(&self.backend),
@@ -389,7 +396,7 @@ impl WorkingCopyView {
         });
         self.message = None;
         self.job = Some(WriteJob {
-            label: label.into(),
+            label,
             slot,
             refs_changed,
             started: std::time::Instant::now(),
@@ -529,7 +536,8 @@ impl WorkingCopyView {
     }
 
     /// Menu «Recenti» e «Co-autore» accanto al titolo del riquadro di commit.
-    fn message_helpers(&mut self, ui: &mut egui::Ui) {
+    fn message_helpers(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let muted = theme.ui.text_muted;
         let mut chosen_message: Option<String> = None;
         let mut chosen_author: Option<String> = None;
         let mut opened = false;
@@ -585,7 +593,7 @@ impl WorkingCopyView {
                 let matches = |a: &str| needle.is_empty() || a.to_lowercase().contains(&needle);
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     if !saved.is_empty() {
-                        ui.label(RichText::new(tr().wc_co_author_saved()).small().weak());
+                        ui.label(RichText::new(tr().wc_co_author_saved()).small().color(muted));
                         for author in saved.iter().filter(|a| matches(a)) {
                             let button = ui.button(author.as_str());
                             if button.clicked() {
@@ -601,7 +609,7 @@ impl WorkingCopyView {
                         }
                         ui.separator();
                     }
-                    ui.label(RichText::new(tr().wc_co_author_history()).small().weak());
+                    ui.label(RichText::new(tr().wc_co_author_history()).small().color(muted));
                     match helpers {
                         None => {
                             ui.spinner();
@@ -1257,7 +1265,7 @@ impl WorkingCopyView {
                         .color(theme.ui.text_muted),
                 );
             },
-            |ui| self.message_helpers(ui),
+            |ui| self.message_helpers(ui, theme),
         );
         ui.add(
             egui::TextEdit::singleline(&mut self.subject)
@@ -1843,11 +1851,11 @@ impl WorkingCopyView {
                 Confirm::DiscardFiles { tracked, untracked } => {
                     if !tracked.is_empty() {
                         ui.label(tr().wc_discard_tracked(tracked.len()));
-                        list(ui, tracked);
+                        list(ui, "discard-tracked", tracked);
                     }
                     if !untracked.is_empty() {
                         ui.label(tr().wc_discard_untracked(untracked.len()));
-                        list(ui, untracked);
+                        list(ui, "discard-untracked", untracked);
                     }
                 }
                 Confirm::DiscardPatch { path, lines, .. } => {
@@ -1920,9 +1928,9 @@ fn discard_files<'a>(files: impl Iterator<Item = &'a FileStatus>) -> Confirm {
     Confirm::DiscardFiles { tracked, untracked }
 }
 
-fn list(ui: &mut egui::Ui, paths: &[GitPath]) {
+fn list(ui: &mut egui::Ui, id: &str, paths: &[GitPath]) {
     egui::ScrollArea::vertical()
-        .id_salt(paths.len())
+        .id_salt(id)
         .max_height(160.0)
         .show(ui, |ui| {
             for p in paths {
@@ -2175,18 +2183,10 @@ fn common_text(ui: &mut egui::Ui, theme: &Theme, text: &str, font: &FontId) {
     let shown = if lines.len() > KEEP * 2 + 1 {
         let hidden = lines.len() - KEEP * 2;
         format!(
-            "{}
-{}
-{}",
-            lines[..KEEP].join(
-                "
-"
-            ),
+            "{}\n{}\n{}",
+            lines[..KEEP].join("\n"),
             tr().conflict_hidden_lines(hidden),
-            lines[lines.len() - KEEP..].join(
-                "
-"
-            )
+            lines[lines.len() - KEEP..].join("\n")
         )
     } else {
         lines.join("\n")
@@ -2247,11 +2247,7 @@ fn with_co_author(body: &str, author: &str) -> String {
             .is_some_and(|(key, _)| !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '-'))
     };
     let in_trailers = body
-        .rsplit_once(
-            "
-
-",
-        )
+        .rsplit_once("\n\n")
         .is_some_and(|(_, last)| last.lines().all(is_trailer));
     match (body.is_empty(), in_trailers) {
         (true, _) => line,

@@ -92,6 +92,8 @@ enum Plan {
 pub struct BulkDialog {
     pub kind: BulkKind,
     targets: Vec<RepoEntry>,
+    /// Per ogni repo: (il percorso esiste, è una cartella). Letto all'apertura e non a ogni frame dell'anteprima.
+    on_disk: Vec<(bool, bool)>,
     scope: String,
     name: String,
     message: String,
@@ -135,9 +137,14 @@ pub struct Launch {
 
 impl BulkDialog {
     pub fn new(kind: BulkKind, targets: Vec<RepoEntry>, scope: String, recent_commands: Vec<String>) -> Self {
+        let on_disk = targets
+            .iter()
+            .map(|e| std::fs::metadata(&e.path).map_or((false, false), |m| (true, m.is_dir())))
+            .collect();
         Self {
             kind,
             targets,
+            on_disk,
             scope,
             name: String::new(),
             message: String::new(),
@@ -211,9 +218,9 @@ impl BulkDialog {
     }
 
     /// Previsione per un repo, con le stesse regole delle operazioni reali.
-    fn plan(&self, entry: &RepoEntry, snap: Option<&RepoSnapshot>) -> Plan {
+    fn plan(&self, entry: &RepoEntry, (exists, is_dir): (bool, bool), snap: Option<&RepoSnapshot>) -> Plan {
         if self.kind == BulkKind::Clone {
-            return match (&entry.url, entry.path.exists()) {
+            return match (&entry.url, exists) {
                 (None, _) => Plan::Skip(tr().out_no_url().into()),
                 (Some(_), true) => Plan::Skip(tr().plan_already_present().into()),
                 (Some(url), false) => Plan::Run(tr().plan_clone_from(url)),
@@ -221,21 +228,21 @@ impl BulkDialog {
         }
         if self.kind == BulkKind::Identity {
             // La configurazione dei repo non è nello stato letto dalla dashboard: lo dirà il report.
-            return if entry.path.is_dir() {
+            return if is_dir {
                 Plan::Run(tr().plan_identity_check().into())
             } else {
                 Plan::Skip(tr().out_missing_folder().into())
             };
         }
         if self.kind == BulkKind::Command {
-            return if entry.path.is_dir() {
+            return if is_dir {
                 Plan::Run(self.command.trim().to_owned())
             } else {
                 Plan::Skip(tr().out_missing_folder().into())
             };
         }
         let Some(s) = snap else {
-            return if entry.path.exists() {
+            return if exists {
                 Plan::Unknown
             } else {
                 Plan::Skip(tr().out_missing_folder().into())
@@ -735,7 +742,8 @@ impl BulkDialog {
             let plans: Vec<Plan> = self
                 .targets
                 .iter()
-                .map(|e| self.plan(e, snapshot(&e.path)))
+                .zip(&self.on_disk)
+                .map(|(e, &disk)| self.plan(e, disk, snapshot(&e.path)))
                 .collect();
             let runs = plans.iter().filter(|p| matches!(p, Plan::Run(_))).count();
             let skips = plans.iter().filter(|p| matches!(p, Plan::Skip(_))).count();

@@ -545,17 +545,26 @@ fn status_ui(
         }
         return;
     };
+    // Stesse icone e stesso limite ("N+") della barra laterale e della dashboard.
+    let style = ui.style().clone();
+    let count = |icon: crate::icons::Icon, n: u32, color| {
+        let text = RichText::new(crate::repo_view::count_text(n))
+            .family(egui::FontFamily::Monospace)
+            .color(color);
+        crate::icons::text(&style, icon, text)
+    };
+    use crate::icons::Icon;
     if is_pull {
-        ui.label(RichText::new(format!("↓{}", d.behind)).color(theme.status.behind))
+        ui.label(count(Icon::Behind, d.behind, theme.status.behind))
             .on_hover_text(tr().commits_to_pull(d.behind as usize));
         if !row.is_current && d.ahead > 0 {
             ui.label(RichText::new(tr().net_not_ff()).small().color(theme.ui.warning));
         }
     } else {
-        ui.label(RichText::new(format!("↑{}", d.ahead)).color(theme.status.ahead))
+        ui.label(count(Icon::Ahead, d.ahead, theme.status.ahead))
             .on_hover_text(tr().commits_to_push(d.ahead as usize));
         if d.behind > 0 {
-            ui.label(RichText::new(format!("↓{}", d.behind)).color(theme.ui.warning))
+            ui.label(count(Icon::Behind, d.behind, theme.ui.warning))
                 .on_hover_text(tr().remote_ahead(d.behind as usize));
         }
     }

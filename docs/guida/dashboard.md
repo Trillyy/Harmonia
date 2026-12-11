@@ -1,7 +1,7 @@
 # Dashboard
 
 La dashboard mostra lo stato di tutti i repository del workspace. Si apre con un clic sul nome del workspace
-nella barra laterale (Ctrl+0). In alto ci sono tre schede: **Stato**, **Ricerca** e **Timeline**.
+nella barra laterale (Ctrl+D). In alto ci sono tre schede: **Stato**, **Ricerca** e **Timeline**.
 
 ## Stato
 

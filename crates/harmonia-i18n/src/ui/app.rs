@@ -44,6 +44,7 @@ strings! {
 
     // Toolbar
     network_busy => "Un'operazione di rete è già in corso", "A network operation is already running";
+    network_busy_retry => "Aspetta che finisca e riprova: il suo report resta nella barra di stato.", "Wait for it to finish and try again: its report stays in the status bar.";
     fetch_hint => "Fetch: scarica le novità da tutti i remote senza toccare i tuoi branch né i file. Dopo, ↓ mostra quanti commit puoi integrare con pull.", "Fetch: downloads changes from all remotes without touching your branches or files. Afterwards, ↓ shows how many commits you can integrate with pull.";
     pull_all_hint => "Pull di tutti i repo, con anteprima", "Pull all repos, with preview";
     push_all_hint => "Push di tutti i repo, con anteprima", "Push all repos, with preview";

@@ -13,7 +13,7 @@ Su macOS Ctrl corrisponde a Cmd. Le scorciatoie si cambiano in *Impostazioni →
 | Pull / Pull All | Ctrl+Shift+L | F7 |
 | Push / Push All | Ctrl+Shift+P | F8 |
 | Stash | Ctrl+Shift+S | F9 |
-| Dashboard del workspace | Ctrl+0 | F2 |
+| Dashboard del workspace | Ctrl+D | F2 |
 | History del repo | Ctrl+1 | F3 |
 | Working copy del repo | Ctrl+2 | F4 |
 | Ricerca nel workspace | Ctrl+F | Ctrl+F |

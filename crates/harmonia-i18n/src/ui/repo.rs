@@ -38,6 +38,8 @@ strings! {
     // Dialoghi dei branch
     branch_new => "Nuovo branch", "New branch";
     branch_switch => "Passa al nuovo branch", "Switch to the new branch";
+    branch_force_delete_warning => "I commit che esistono solo su questo branch non saranno più raggiungibili (restano recuperabili per un po' dal reflog).", "Commits that exist only on this branch will no longer be reachable (they stay recoverable from the reflog for a while).";
+    branch_exists => "Esiste già un branch con questo nome", "A branch with this name already exists";
     branch_invalid_name => "Nome non valido per git (spazi, `..`, `~^:?*[\\`…)", "Invalid name for git (spaces, `..`, `~^:?*[\\`…)";
     create => "Crea", "Create";
     rename => "Rinomina", "Rename";

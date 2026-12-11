@@ -7,6 +7,7 @@ use crate::{Tr, choose, strings};
 strings! {
     wc_binary_or_not_utf8 => "file binario o non UTF-8", "binary or non-UTF-8 file";
     wc_done => "fatto", "done";
+    wc_busy => "Un'altra operazione sul repository è in corso: aspetta che finisca.", "Another operation on the repository is running: wait for it to finish.";
     wc_unstage_all => "Unstage tutto", "Unstage all";
     wc_discard_menu => "Scarta tutto…", "Discard all…";
     wc_stage_all => "Stage tutto", "Stage all";

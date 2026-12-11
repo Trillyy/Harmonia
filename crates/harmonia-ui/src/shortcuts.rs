@@ -142,7 +142,7 @@ impl Preset {
             (Self::Default, A::Pull) => "Ctrl+Shift+L",
             (Self::Default, A::Push) => "Ctrl+Shift+P",
             (Self::Default, A::Stash) => "Ctrl+Shift+S",
-            (Self::Default, A::Dashboard) => "Ctrl+0",
+            (Self::Default, A::Dashboard) => "Ctrl+D",
             (Self::Default, A::History) => "Ctrl+1",
             (Self::Default, A::WorkingCopy) => "Ctrl+2",
             (Self::Default, A::Timeline) => "Ctrl+T",

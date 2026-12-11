@@ -35,6 +35,8 @@ pub struct HistoryView {
     filter: HistoryFilter,
     /// C'è un bisect in corso: il menu propone di giudicare i commit invece di avviarne uno.
     bisecting: bool,
+    /// Una scrittura è in corso sul repo: le azioni del menu che scrivono sono disabilitate.
+    busy: bool,
     /// Benchmark di scroll (`HARMONIA_BENCH_SCROLL=1`): offset forzato a ogni frame.
     pub bench_offset: Option<f32>,
 }
@@ -96,6 +98,10 @@ impl HistoryView {
         self.bisecting = on;
     }
 
+    pub fn set_busy(&mut self, busy: bool) {
+        self.busy = busy;
+    }
+
     pub fn take_action(&mut self) -> Option<HistoryAction> {
         self.action.take()
     }
@@ -136,6 +142,7 @@ impl HistoryView {
             reselect: None,
             filter: HistoryFilter::default(),
             bisecting: false,
+            busy: false,
         }
     }
 
@@ -301,151 +308,170 @@ impl HistoryView {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    (row.id, branch, row.summary.to_string(), tags)
+                    // HEAD è su questo commit: merge e rebase su sé stesso non hanno senso.
+                    let head_here = h.refs.get(&row.id).is_some_and(|l| l.iter().any(|l| l.is_head));
+                    (row.id, branch, row.summary.to_string(), tags, head_here)
                 });
                 let selected_id = self.selected.and_then(|i| h.rows.get(i)).map(|r| r.id);
-                let bisecting = self.bisecting;
+                let (bisecting, busy) = (self.bisecting, self.busy);
                 let mut chosen = None;
-                response.context_menu(|ui| {
-                    let Some((id, branch, summary, tags)) = &menu_target else {
-                        return;
-                    };
-                    let short: String = summary.chars().take(48).collect();
-                    ui.label(RichText::new(format!("{} {short}", id.short(8))).small());
-                    ui.separator();
-                    let target = branch.clone().unwrap_or_else(|| id.to_string());
-                    // `help`: spiegazione del concetto git, mostrata come tooltip.
-                    let mut item =
-                        |ui: &mut egui::Ui, text: &str, help: Option<&str>, action: HistoryAction| {
-                            let button = ui.button(text);
-                            let button = match help {
-                                Some(h) => button.on_hover_text(h),
-                                None => button,
-                            };
-                            if button.clicked() {
-                                chosen = Some(action);
-                                ui.close();
-                            }
+                // Clic destro fuori dalle righe: nessun menu (sarebbe vuoto).
+                if menu_target.is_some() {
+                    response.context_menu(|ui| {
+                        let Some((id, branch, summary, tags, head_here)) = &menu_target else {
+                            return;
                         };
-                    item(
-                        ui,
-                        tr().hist_cherry_pick(),
-                        Some(tr().help_cherry_pick()),
-                        HistoryAction::CherryPick(*id),
-                    );
-                    item(
-                        ui,
-                        tr().hist_revert(),
-                        Some(tr().help_revert()),
-                        HistoryAction::Revert(*id),
-                    );
-                    item(
-                        ui,
-                        &tr().hist_merge_into_current(branch.as_deref().unwrap_or(tr().hist_this_commit())),
-                        Some(tr().help_merge()),
-                        HistoryAction::Merge(target.clone()),
-                    );
-                    item(
-                        ui,
-                        tr().hist_rebase_onto(),
-                        Some(tr().help_rebase()),
-                        HistoryAction::Rebase(target.clone()),
-                    );
-                    item(
-                        ui,
-                        tr().hist_interactive_rebase(),
-                        Some(tr().help_interactive_rebase()),
-                        HistoryAction::InteractiveRebase(*id),
-                    );
-                    item(
-                        ui,
-                        tr().hist_reset_here(),
-                        Some(tr().help_reset()),
-                        HistoryAction::Reset(*id),
-                    );
-                    ui.separator();
-                    if bisecting {
-                        use harmonia_core::repo::BisectMark;
+                        let short: String = summary.chars().take(48).collect();
+                        ui.label(RichText::new(format!("{} {short}", id.short(8))).small());
+                        ui.separator();
+                        let target = branch.clone().unwrap_or_else(|| id.to_string());
+                        // `help`: spiegazione del concetto git, mostrata come tooltip.
+                        // `writes`: l'azione scrive sul repo, quindi non mentre un'altra scrittura è in corso.
+                        let mut item =
+                            |ui: &mut egui::Ui, text: &str, help: Option<&str>, action: HistoryAction| {
+                                let writes = !matches!(
+                                    action,
+                                    HistoryAction::CopySha(_)
+                                        | HistoryAction::Compare { .. }
+                                        | HistoryAction::NewBranch(_)
+                                        | HistoryAction::NewTag(_)
+                                        | HistoryAction::DeleteTag(_)
+                                );
+                                let self_target = *head_here
+                                    && matches!(action, HistoryAction::Merge(_) | HistoryAction::Rebase(_));
+                                let button = ui
+                                    .add_enabled(!(writes && busy) && !self_target, egui::Button::new(text));
+                                let button = match help {
+                                    Some(h) => button.on_hover_text(h),
+                                    None => button,
+                                };
+                                if button.clicked() {
+                                    chosen = Some(action);
+                                    ui.close();
+                                }
+                            };
                         item(
                             ui,
-                            tr().bisect_mark_good_menu(),
-                            Some(tr().bisect_good_help()),
-                            HistoryAction::BisectMark(BisectMark::Good, *id),
+                            tr().hist_cherry_pick(),
+                            Some(tr().help_cherry_pick()),
+                            HistoryAction::CherryPick(*id),
                         );
                         item(
                             ui,
-                            tr().bisect_mark_bad_menu(),
-                            Some(tr().bisect_bad_help()),
-                            HistoryAction::BisectMark(BisectMark::Bad, *id),
+                            tr().hist_revert(),
+                            Some(tr().help_revert()),
+                            HistoryAction::Revert(*id),
                         );
-                    } else {
                         item(
                             ui,
-                            tr().bisect_start_menu(),
-                            Some(tr().help_bisect()),
-                            HistoryAction::BisectStart(*id),
+                            &tr().hist_merge_into_current(
+                                branch.as_deref().unwrap_or(tr().hist_this_commit()),
+                            ),
+                            Some(tr().help_merge()),
+                            HistoryAction::Merge(target.clone()),
                         );
-                    }
-                    ui.separator();
-                    item(
-                        ui,
-                        tr().compare_with_head(),
-                        Some(tr().help_compare_merge_base()),
-                        HistoryAction::Compare {
-                            base: "HEAD".to_owned(),
-                            target: target.clone(),
-                        },
-                    );
-                    // Due commit qualsiasi: si seleziona il primo e si apre il menu sul secondo.
-                    if let Some(selected) = selected_id.filter(|s| s != id) {
                         item(
                             ui,
-                            &tr().compare_with_selected(&selected.short(8)),
+                            tr().hist_rebase_onto(),
+                            Some(tr().help_rebase()),
+                            HistoryAction::Rebase(target.clone()),
+                        );
+                        item(
+                            ui,
+                            tr().hist_interactive_rebase(),
+                            Some(tr().help_interactive_rebase()),
+                            HistoryAction::InteractiveRebase(*id),
+                        );
+                        item(
+                            ui,
+                            tr().hist_reset_here(),
+                            Some(tr().help_reset()),
+                            HistoryAction::Reset(*id),
+                        );
+                        ui.separator();
+                        if bisecting {
+                            use harmonia_core::repo::BisectMark;
+                            item(
+                                ui,
+                                tr().bisect_mark_good_menu(),
+                                Some(tr().bisect_good_help()),
+                                HistoryAction::BisectMark(BisectMark::Good, *id),
+                            );
+                            item(
+                                ui,
+                                tr().bisect_mark_bad_menu(),
+                                Some(tr().bisect_bad_help()),
+                                HistoryAction::BisectMark(BisectMark::Bad, *id),
+                            );
+                        } else {
+                            item(
+                                ui,
+                                tr().bisect_start_menu(),
+                                Some(tr().help_bisect()),
+                                HistoryAction::BisectStart(*id),
+                            );
+                        }
+                        ui.separator();
+                        item(
+                            ui,
+                            tr().compare_with_head(),
                             Some(tr().help_compare_merge_base()),
                             HistoryAction::Compare {
-                                base: selected.to_string(),
+                                base: "HEAD".to_owned(),
                                 target: target.clone(),
                             },
                         );
-                    }
-                    ui.separator();
-                    item(
-                        ui,
-                        tr().hist_new_branch(),
-                        None,
-                        HistoryAction::NewBranch(id.to_string()),
-                    );
-                    item(
-                        ui,
-                        tr().hist_new_tag(),
-                        None,
-                        HistoryAction::NewTag(id.to_string()),
-                    );
-                    item(ui, tr().hist_copy_sha(), None, HistoryAction::CopySha(*id));
-                    item(
-                        ui,
-                        tr().hist_save_patch(),
-                        Some(tr().help_patch()),
-                        HistoryAction::SavePatch(*id, summary.clone()),
-                    );
-                    item(
-                        ui,
-                        tr().hist_copy_patch(),
-                        Some(tr().help_patch()),
-                        HistoryAction::CopyPatch(*id),
-                    );
-                    if !tags.is_empty() {
-                        ui.separator();
-                        for tag in tags {
+                        // Due commit qualsiasi: si seleziona il primo e si apre il menu sul secondo.
+                        if let Some(selected) = selected_id.filter(|s| s != id) {
                             item(
                                 ui,
-                                &tr().hist_delete_tag(tag),
-                                None,
-                                HistoryAction::DeleteTag(tag.clone()),
+                                &tr().compare_with_selected(&selected.short(8)),
+                                Some(tr().help_compare_merge_base()),
+                                HistoryAction::Compare {
+                                    base: selected.to_string(),
+                                    target: target.clone(),
+                                },
                             );
                         }
-                    }
-                });
+                        ui.separator();
+                        item(
+                            ui,
+                            tr().hist_new_branch(),
+                            None,
+                            HistoryAction::NewBranch(id.to_string()),
+                        );
+                        item(
+                            ui,
+                            tr().hist_new_tag(),
+                            None,
+                            HistoryAction::NewTag(id.to_string()),
+                        );
+                        item(ui, tr().hist_copy_sha(), None, HistoryAction::CopySha(*id));
+                        item(
+                            ui,
+                            tr().hist_save_patch(),
+                            Some(tr().help_patch()),
+                            HistoryAction::SavePatch(*id, summary.clone()),
+                        );
+                        item(
+                            ui,
+                            tr().hist_copy_patch(),
+                            Some(tr().help_patch()),
+                            HistoryAction::CopyPatch(*id),
+                        );
+                        if !tags.is_empty() {
+                            ui.separator();
+                            for tag in tags {
+                                item(
+                                    ui,
+                                    &tr().hist_delete_tag(tag),
+                                    None,
+                                    HistoryAction::DeleteTag(tag.clone()),
+                                );
+                            }
+                        }
+                    });
+                }
                 if chosen.is_some() {
                     self.action = chosen;
                 }

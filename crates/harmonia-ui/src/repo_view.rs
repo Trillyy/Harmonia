@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use egui::Stroke;
 use egui::{CollapsingHeader, RichText};
 use harmonia_core::repo::{
-    BisectMark, BisectStep, Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle, RepoStatus,
-    ResetMode, Sequence, Submodule, SubmoduleState,
+    BisectMark, BisectStep, Change, Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle,
+    RepoStatus, ResetMode, Sequence, Submodule, SubmoduleState,
 };
 use harmonia_git::{DIVERGENCE_CAP, GitBackend};
 use harmonia_theme::Theme;
@@ -370,6 +370,7 @@ impl RepoView {
                     .as_ref()
                     .is_some_and(|i| i.status.in_progress == Some(InProgress::Bisect));
                 open.history.set_bisecting(bisecting);
+                open.history.set_busy(open.working.is_busy());
                 if let Some(action) = open.history.take_action() {
                     open.handle_history_action(action, ctx);
                 }
@@ -572,6 +573,10 @@ impl RepoView {
                 open.checkout_failed_dialog(&ctx, theme);
                 open.stash_dialog_ui(&ctx);
                 open.history_dialogs(&ctx, theme);
+                // Qui e non nella barra laterale: le finestre aperte da menu, palette e history devono comparire anche
+                // con la barra nascosta.
+                branch_dialog(open, &ctx);
+                remote_dialog_ui(open, &ctx);
                 if let Some(editor) = &mut open.gitignore {
                     let outcome = editor.show(&ctx, theme);
                     if outcome.saved {
@@ -1328,8 +1333,6 @@ impl RepoView {
         if let Some((index, action)) = stash_action {
             open.stash_action(index, action, &ui.ctx().clone());
         }
-        branch_dialog(open, ui.ctx());
-        remote_dialog_ui(open, ui.ctx());
     }
 }
 
@@ -1570,19 +1573,18 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             } => {
                 ui.heading(tr().branch_new());
                 ui.label(tr().branch_from(start.as_deref().unwrap_or("HEAD")));
-                ui.add(
-                    egui::TextEdit::singleline(name)
-                        .hint_text("feature/JIRA-123")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(name)
+                            .hint_text("feature/JIRA-123")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
                 ui.checkbox(checkout, tr().branch_switch());
-                let ok = valid_branch_name(name);
-                if !name.is_empty() && !ok {
-                    ui.label(RichText::new(tr().branch_invalid_name()).small());
-                }
+                let ok = name_feedback(ui, name, None, &local_exists);
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() {
+                    if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
                         close = true;
                     }
@@ -1621,11 +1623,14 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             }
             BranchDialog::Rename { old, new } => {
                 ui.heading(tr().branch_rename_title(old));
-                ui.add(egui::TextEdit::singleline(new).desired_width(400.0))
+                let edit = ui
+                    .add(egui::TextEdit::singleline(new).desired_width(400.0))
                     .text_menu();
-                let ok = valid_branch_name(new) && new.trim() != old.as_str();
+                let ok =
+                    name_feedback(ui, new, Some(old.as_str()), &local_exists) && new.trim() != old.as_str();
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() {
+                    if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() || (ok && enter) {
                         submit = Some(dialog.clone());
                         close = true;
                     }
@@ -1641,7 +1646,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 target,
             } => {
                 ui.heading(tr().tag_title());
-                let from = target.as_deref().map_or("HEAD", |t| t.get(..10).unwrap_or(t));
+                let from = target.as_deref().map_or("HEAD", |t| t.get(..8).unwrap_or(t));
                 ui.label(tr().branch_from(from));
                 ui.add(
                     egui::TextEdit::singleline(name)
@@ -1700,13 +1705,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 ui.checkbox(force, tr().branch_force_delete())
                     .on_hover_text(tr().help_force_delete());
                 if *force {
-                    ui.label(
-                        RichText::new(
-                            "I commit che esistono solo su questo branch non saranno più raggiungibili \
-                         (restano recuperabili per un po' dal reflog).",
-                        )
-                        .strong(),
-                    );
+                    ui.label(RichText::new(tr().branch_force_delete_warning()).strong());
                 }
                 ui.horizontal(|ui| {
                     if ui.button(tr().delete()).clicked() {
@@ -1800,6 +1799,29 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 });
         }
     }
+}
+
+/// Controlla il nome di un nuovo branch (o rinominato da `current`), mostra il problema sotto il campo e dice se
+/// il nome si può usare.
+fn name_feedback(
+    ui: &mut egui::Ui,
+    name: &str,
+    current: Option<&str>,
+    exists: &dyn Fn(&str) -> bool,
+) -> bool {
+    let n = name.trim();
+    if n.is_empty() {
+        return false;
+    }
+    if !valid_branch_name(n) {
+        ui.label(RichText::new(tr().branch_invalid_name()).small());
+        return false;
+    }
+    if Some(n) != current && exists(n) {
+        ui.label(RichText::new(tr().branch_exists()).small());
+        return false;
+    }
+    true
 }
 
 /// Mostra `items` come albero diviso sugli `/` del nome (`feature/deploy` → `feature` › `deploy`). `items` deve
@@ -1966,7 +1988,7 @@ fn section_title(
     )
 }
 
-fn count_text(n: u32) -> String {
+pub(crate) fn count_text(n: u32) -> String {
     if n >= DIVERGENCE_CAP {
         format!("{n}+")
     } else {
@@ -2006,7 +2028,7 @@ fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: boo
     }
 }
 
-fn in_progress_label(op: InProgress) -> &'static str {
+pub(crate) fn in_progress_label(op: InProgress) -> &'static str {
     match op {
         InProgress::Merge => "merge",
         InProgress::Rebase => "rebase",
@@ -2052,7 +2074,16 @@ struct UndoPlan {
 struct StashDialog {
     message: String,
     include_untracked: bool,
-    files: Vec<(GitPath, bool)>,
+    /// (file, scelto, non tracciato): i non tracciati contano solo con `include_untracked`.
+    files: Vec<(GitPath, bool, bool)>,
+}
+
+impl StashDialog {
+    /// File che lo stash può prendere: i non tracciati solo se inclusi (`git stash push -- file` li rifiuta).
+    fn eligible(&self) -> impl Iterator<Item = &(GitPath, bool, bool)> {
+        let untracked = self.include_untracked;
+        self.files.iter().filter(move |(_, _, u)| untracked || !u)
+    }
 }
 
 /// Nome proposto per la patch di un commit, come `git format-patch`: `abc12345-oggetto-del-commit.patch`.
@@ -2310,6 +2341,7 @@ impl OpenRepo {
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(confirm) = &self.confirm else { return };
+        let busy = self.working.is_busy();
         let mut decision = None;
         let modal = egui::Modal::new(egui::Id::unique("repo-confirm")).show(ctx, |ui| {
             ui.set_width(460.0);
@@ -2362,7 +2394,7 @@ impl OpenRepo {
                     RepoConfirm::Notice(_) => None,
                 };
                 if let Some(go) = go
-                    && ui.button(go).clicked()
+                    && ui.add_enabled(!busy, egui::Button::new(go)).clicked()
                 {
                     decision = Some(true);
                 }
@@ -2677,7 +2709,7 @@ impl OpenRepo {
     }
 
     fn open_stash_dialog(&mut self) {
-        let files = self
+        let files: Vec<(GitPath, bool, bool)> = self
             .info
             .as_ref()
             .map(|i| {
@@ -2685,13 +2717,18 @@ impl OpenRepo {
                     .files
                     .iter()
                     .filter(|f| !f.conflicted)
-                    .map(|f| (f.path.clone(), true))
+                    .map(|f| {
+                        let untracked = f.staged.is_none() && matches!(f.unstaged, Some(Change::Untracked));
+                        (f.path.clone(), true, untracked)
+                    })
                     .collect()
             })
             .unwrap_or_default();
+        // Solo file non tracciati: senza includerli lo stash non avrebbe niente da salvare.
+        let include_untracked = !files.is_empty() && files.iter().all(|(_, _, u)| *u);
         self.stash_dialog = Some(StashDialog {
             message: String::new(),
-            include_untracked: false,
+            include_untracked,
             files,
         });
     }
@@ -2714,23 +2751,26 @@ impl OpenRepo {
             .text_menu();
             ui.checkbox(&mut dialog.include_untracked, tr().stash_include_untracked());
             ui.label(RichText::new(tr().stash_files()).small());
+            let include_untracked = dialog.include_untracked;
             egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-                for (path, on) in &mut dialog.files {
-                    ui.checkbox(on, path.display());
+                for (path, on, untracked) in &mut dialog.files {
+                    if include_untracked || !*untracked {
+                        ui.checkbox(on, path.display());
+                    }
                 }
             });
-            let selected = dialog.files.iter().filter(|(_, on)| *on).count();
+            let eligible = dialog.eligible().count();
+            let selected = dialog.eligible().filter(|(_, on, _)| *on).count();
             ui.horizontal(|ui| {
                 if ui.add_enabled(selected > 0, egui::Button::new("Stash")).clicked() {
                     // Tutti i file scelti = stash completo (senza elenco: include anche ciò che non compare nello status).
-                    let paths = if selected == dialog.files.len() {
+                    let paths = if selected == eligible {
                         Vec::new()
                     } else {
                         dialog
-                            .files
-                            .iter()
-                            .filter(|(_, on)| *on)
-                            .map(|(p, _)| p.clone())
+                            .eligible()
+                            .filter(|(_, on, _)| *on)
+                            .map(|(p, _, _)| p.clone())
                             .collect()
                     };
                     let message =
@@ -2996,7 +3036,6 @@ impl RepoView {
         }
     }
 
-    /// Editor del `.gitignore` (menu Repository).
     /// Repository da aprire chiesto dalla vista (un submodule).
     pub fn take_open_request(&mut self) -> Option<PathBuf> {
         self.open_request.take()
@@ -3024,6 +3063,7 @@ impl RepoView {
         }
     }
 
+    /// Editor del `.gitignore` (menu Repository).
     pub fn open_gitignore(&mut self) {
         if let State::Open(open) = &mut self.state {
             open.working.ignore_request = Some(Vec::new());

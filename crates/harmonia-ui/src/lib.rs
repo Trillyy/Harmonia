@@ -299,7 +299,7 @@ impl HarmoniaApp {
 
     fn open_repo(&mut self, path: &std::path::Path, ctx: &egui::Context) {
         // Solo i repository veri finiscono tra i recenti (un percorso sbagliato apre comunque la vista d'errore).
-        if path.join(".git").exists() {
+        if workspace_panel::is_repo(path) {
             self.settings
                 .remember_repo(path, dashboard_view::now_unix(), same_path);
             self.save_settings();
@@ -376,7 +376,7 @@ impl HarmoniaApp {
             W::ForgetMissing => {
                 self.settings
                     .recent_repos
-                    .retain(|r| r.path.join(".git").exists());
+                    .retain(|r| workspace_panel::is_repo(&r.path));
                 self.save_settings();
             }
         }
@@ -465,24 +465,41 @@ impl HarmoniaApp {
                     if self.settings.layouts.len() != before {
                         self.save_settings();
                     }
-                    let ws = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id));
-                    match (&mut self.dashboard, ws) {
-                        (Some(d), Some(ws)) => d.sync(ws, ctx),
-                        (_, None) => {
-                            self.dashboard = None;
-                            self.active_ws = None;
+                    match self.active_ws.as_ref().and_then(|id| self.workspaces.get(id)) {
+                        Some(ws) => {
+                            if let Some(d) = &mut self.dashboard {
+                                d.sync(ws, ctx);
+                            }
+                        }
+                        None => {
+                            // Workspace attivo eliminato: anche il suo tema non vale più.
+                            self.leave_workspace(ctx);
                             if self.center == Center::Dashboard {
                                 self.center = Center::Welcome;
                             }
                         }
-                        _ => {}
                     }
                 }
             }
         }
     }
 
+    /// Un'operazione di rete o di massa è in corso: se ne avvia una alla volta.
+    fn net_busy(&self) -> bool {
+        self.fetch.as_ref().is_some_and(BulkRun::is_running)
+    }
+
+    /// Avviso per un'operazione non avviata perché un'altra è in corso (la finestra resta aperta).
+    fn warn_net_busy(&mut self) {
+        self.toasts.push(
+            toast::Kind::Warning,
+            tr().network_busy(),
+            tr().network_busy_retry(),
+        );
+    }
+
     fn net_dialog(&mut self, ctx: &egui::Context, theme: &harmonia_theme::Theme) {
+        let busy = self.net_busy();
         let Some(dialog) = &mut self.net_dialog else {
             return;
         };
@@ -495,6 +512,7 @@ impl HarmoniaApp {
         match dialog.show(ctx, theme, &self.backend, &name) {
             net_dialog::Response::None => {}
             net_dialog::Response::Close => self.net_dialog = None,
+            net_dialog::Response::Start(_) if busy => self.warn_net_busy(),
             net_dialog::Response::Start(op) => {
                 let label = if dialog.is_pull() {
                     tr().pull_of(&name)
@@ -545,6 +563,10 @@ impl HarmoniaApp {
         let Some(result) = dialog.show(ctx, theme, &self.backend, &lookup) else {
             return;
         };
+        if result.is_some() && self.net_busy() {
+            self.warn_net_busy();
+            return;
+        }
         self.bulk_dialog = None;
         let Some(launch) = result else { return };
         if let Some(identity) = launch.identity
@@ -810,10 +832,9 @@ impl HarmoniaApp {
         }
         self.save_settings();
         self.save_workspaces();
-        let installed = downloaded
-            .install()
-            .map_err(|e| e.to_string())
-            .and_then(|()| harmonia_update::relaunch().map_err(|e| format!("riavvio non riuscito: {e}")));
+        let installed = downloaded.install().map_err(|e| e.to_string()).and_then(|()| {
+            harmonia_update::relaunch().map_err(|e| tr().update_relaunch_failed(&e.to_string()))
+        });
         match installed {
             Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Err(error) => self.updater.install_failed(error),
@@ -1143,7 +1164,7 @@ impl HarmoniaApp {
         }
         // Recenti che esistono ancora (una `stat` per voce, solo all'apertura della palette).
         for recent in &self.settings.recent_repos {
-            if !recent.path.join(".git").exists() {
+            if !workspace_panel::is_repo(&recent.path) {
                 continue;
             }
             let name = recent.path.file_name().map_or_else(
@@ -1277,6 +1298,7 @@ impl HarmoniaApp {
                     a.mode = wanted.0;
                 }
                 self.save_settings();
+                self.apply_theme(ctx);
             }
             C::ShortcutWindow => self.shortcut_window = Some(shortcut_window::ShortcutWindow::default()),
             C::ThemeEditor => self.open_theme_editor(ctx),
@@ -1298,6 +1320,7 @@ impl HarmoniaApp {
             C::Mode(mode) => {
                 self.settings.appearance.mode = mode;
                 self.save_settings();
+                self.apply_theme(ctx);
             }
             C::Zoom(step) => match step {
                 menu_bar::Zoom::In => egui::gui_zoom::zoom_in(ctx),
@@ -1521,7 +1544,14 @@ impl eframe::App for HarmoniaApp {
                 .settings_window
                 .as_ref()
                 .is_some_and(settings_window::SettingsWindow::is_capturing);
-        if !capturing && let Some(action) = self.keymap.consume(ctx) {
+        // Con una finestra modale aperta le scorciatoie non agiscono sulla vista dietro (un Fetch partito sotto la
+        // finestra di Pull, un commit…): resta solo quella della palette, per chiuderla.
+        let modal_open = ctx.memory(|m| m.top_modal_layer().is_some());
+        if !capturing
+            && (!modal_open || self.palette.is_some())
+            && let Some(action) = self.keymap.consume(ctx)
+            && (!modal_open || action == shortcuts::Action::Palette)
+        {
             self.handle_shortcut(action, ctx);
         }
         if self.themes_changed.swap(false, Ordering::AcqRel) {
@@ -1565,7 +1595,7 @@ impl eframe::App for HarmoniaApp {
                 .is_some_and(|p| same_path(p, &path))
             {
                 self.open_after_clone = None;
-                if path.join(".git").exists() {
+                if workspace_panel::is_repo(&path) {
                     self.open_repo(&path, ctx);
                 }
             }
