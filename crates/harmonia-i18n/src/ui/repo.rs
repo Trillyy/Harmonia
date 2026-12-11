@@ -13,7 +13,6 @@ strings! {
     repo_unavailable => "Repository non disponibile", "Repository not available";
     repo_no_changes => "Nessuna modifica", "No changes";
     repo_new_branch_from_head => "Nuovo branch da HEAD", "New branch from HEAD";
-    repo_local => "locali", "local";
     repo_no_upstream => "nessun upstream", "no upstream";
     repo_new_branch_here => "Nuovo branch da qui…", "New branch from here…";
     repo_merge_into_current => "Merge nel branch corrente", "Merge into the current branch";

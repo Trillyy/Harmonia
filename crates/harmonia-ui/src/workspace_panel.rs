@@ -77,6 +77,11 @@ enum SingleEdit {
     Remove(PathBuf),
 }
 
+/// Sezione del pannello, aperta finché non la si chiude (stato nella memoria di egui).
+fn section(ui: &egui::Ui, id: &str) -> CollapsingState {
+    CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id(id), true)
+}
+
 /// Repository git (working tree o bare)?
 pub(crate) fn is_repo(path: &std::path::Path) -> bool {
     path.join(".git").exists() || (path.join("HEAD").is_file() && path.join("objects").is_dir())
@@ -264,47 +269,167 @@ impl WorkspacePanel {
     ) -> Vec<PanelAction> {
         let muted = theme.ui.text_muted;
         let mut actions = Vec::new();
-        ui.horizontal(|ui| {
-            ui.label(crate::icons::text(
-                ui.style(),
-                crate::icons::Icon::Workspace,
-                RichText::new("WORKSPACES").color(muted).small().strong(),
-            ));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(crate::icons::Icon::Add.rich(), |ui| {
-                    if ui.button(format!("{}…", tr().ws_new())).clicked() {
-                        self.dialog = Some(Dialog::New {
-                            name: String::new(),
-                            folder: String::new(),
-                            manifest: String::new(),
-                        });
-                        ui.close();
-                    }
-                    if ui.button(tr().single_add()).clicked() {
-                        self.dialog = Some(Dialog::AddSingle {
-                            path: String::new(),
-                            error: None,
-                        });
-                        ui.close();
-                    }
-                    // Il repo aperto, se non è già nella barra laterale.
-                    if let Some(path) = active_repo
-                        && list.single(path).is_none()
-                        && !list.workspaces.iter().any(|w| w.contains(path))
-                    {
-                        let name = RepoEntry::new(path.to_path_buf()).name();
-                        if ui.button(tr().single_add_open(&name)).clicked() {
-                            list.add_single(path.to_path_buf());
-                            actions.push(PanelAction::Changed);
-                            actions.push(PanelAction::OpenSingle(path.to_path_buf()));
+        // Rimozione chiesta dal menu di un repo: applicata dopo il ciclo, che tiene in prestito la lista.
+        let mut remove: Option<(WorkspaceId, PathBuf)> = None;
+        // Sezione richiudibile col triangolo accanto al titolo, come quelle della barra del repo.
+        section(ui, "sec-workspaces")
+            .show_header(ui, |ui| {
+                ui.label(crate::icons::text(
+                    ui.style(),
+                    crate::icons::Icon::Workspace,
+                    RichText::new("WORKSPACES").color(muted).small().strong(),
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button(crate::icons::Icon::Add.rich(), |ui| {
+                        if ui.button(format!("{}…", tr().ws_new())).clicked() {
+                            self.dialog = Some(Dialog::New {
+                                name: String::new(),
+                                folder: String::new(),
+                                manifest: String::new(),
+                            });
                             ui.close();
                         }
-                    }
-                })
-                .response
-                .on_hover_text(tr().ws_add_hint());
+                        if ui.button(tr().single_add()).clicked() {
+                            self.dialog = Some(Dialog::AddSingle {
+                                path: String::new(),
+                                error: None,
+                            });
+                            ui.close();
+                        }
+                        // Il repo aperto, se non è già nella barra laterale.
+                        if let Some(path) = active_repo
+                            && list.single(path).is_none()
+                            && !list.workspaces.iter().any(|w| w.contains(path))
+                        {
+                            let name = RepoEntry::new(path.to_path_buf()).name();
+                            if ui.button(tr().single_add_open(&name)).clicked() {
+                                list.add_single(path.to_path_buf());
+                                actions.push(PanelAction::Changed);
+                                actions.push(PanelAction::OpenSingle(path.to_path_buf()));
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(tr().ws_add_hint());
+                });
+            })
+            .body(|ui| {
+                if list.workspaces.is_empty() {
+                    ui.label(RichText::new(tr().ws_none()).color(muted));
+                }
+                for ws in &list.workspaces {
+                    let id = ui.make_persistent_id(("ws", &ws.id));
+                    let selected = active_ws == Some(&ws.id);
+                    CollapsingState::load_with_default_open(ui.ctx(), id, selected)
+                        .show_header(ui, |ui| {
+                            let text = RichText::new(format!("{}  {}", ws.name, ws.repos.len()));
+                            let text = if selected {
+                                text.strong().color(theme.ui.accent)
+                            } else {
+                                text.color(theme.ui.text)
+                            };
+                            let response = ui.selectable_label(selected && active_repo.is_none(), text);
+                            if response.clicked() {
+                                actions.push(PanelAction::Select(ws.id.clone()));
+                            }
+                            response.context_menu(|ui| {
+                                if ui.button(tr().ws_add_folder()).clicked() {
+                                    self.dialog = Some(Dialog::AddFolder {
+                                        ws: ws.id.clone(),
+                                        folder: String::new(),
+                                    });
+                                    ui.close();
+                                }
+                                if ui.button(tr().ws_add_url()).clicked() {
+                                    self.dialog = Some(Dialog::AddUrls {
+                                        ws: ws.id.clone(),
+                                        folder: self.clone_dir.clone().unwrap_or_default(),
+                                        urls: String::new(),
+                                    });
+                                    ui.close();
+                                }
+                                if ui.button(tr().ws_import_manifest()).clicked() {
+                                    self.dialog = Some(Dialog::Import {
+                                        ws: ws.id.clone(),
+                                        manifest: String::new(),
+                                    });
+                                    ui.close();
+                                }
+                                if ui.button(tr().ws_rename_menu()).clicked() {
+                                    self.dialog = Some(Dialog::Rename {
+                                        ws: ws.id.clone(),
+                                        name: ws.name.clone(),
+                                    });
+                                    ui.close();
+                                }
+                                ui.menu_button(tr().ws_theme(), |ui| {
+                                    let mut chosen = None;
+                                    if ui.radio(ws.theme.is_none(), tr().ws_global_theme()).clicked() {
+                                        chosen = Some(None);
+                                    }
+                                    ui.separator();
+                                    for (id, name) in themes {
+                                        if ui.radio(ws.theme.as_deref() == Some(id), name).clicked() {
+                                            chosen = Some(Some(id.clone()));
+                                        }
+                                    }
+                                    if let Some(t) = chosen {
+                                        actions.push(PanelAction::SetTheme(ws.id.clone(), t));
+                                        ui.close();
+                                    }
+                                });
+                                ui.menu_button(tr().ws_identity(), |ui| {
+                                    let current = ws.identity.as_ref().map_or_else(
+                                        || tr().ws_identity_none().to_owned(),
+                                        ToString::to_string,
+                                    );
+                                    ui.label(RichText::new(current).small().color(muted));
+                                    ui.separator();
+                                    if ui.button(tr().ws_identity_apply()).clicked() {
+                                        actions.push(PanelAction::Identity(ws.id.clone()));
+                                        ui.close();
+                                    }
+                                    if ws.identity.is_some()
+                                        && ui
+                                            .button(tr().ws_identity_forget())
+                                            .on_hover_text(tr().ws_identity_forget_help())
+                                            .clicked()
+                                    {
+                                        actions.push(PanelAction::ForgetIdentity(ws.id.clone()));
+                                        ui.close();
+                                    }
+                                });
+                                ui.separator();
+                                if ui.button(tr().ws_delete_menu()).clicked() {
+                                    self.dialog = Some(Dialog::Delete { ws: ws.id.clone() });
+                                    ui.close();
+                                }
+                            });
+                        })
+                        .body(|ui| {
+                            if ws.repos.is_empty() {
+                                ui.label(RichText::new(tr().ws_empty_hint()).color(muted).small());
+                            }
+                            for repo in &ws.repos {
+                                let is_open = active_repo.is_some_and(|p| same_path(p, &repo.path));
+                                let response = ui
+                                    .selectable_label(is_open, repo.name())
+                                    .on_hover_text(repo.path.display().to_string());
+                                if response.clicked() {
+                                    actions.push(PanelAction::OpenRepo(ws.id.clone(), repo.clone()));
+                                }
+                                response.context_menu(|ui| {
+                                    if ui.button(tr().ws_remove_repo()).clicked() {
+                                        remove = Some((ws.id.clone(), repo.path.clone()));
+                                        ui.close();
+                                    }
+                                });
+                            }
+                        });
+                }
             });
-        });
+        // Fuori dalla sezione: l'esito di una ricerca o di una rimozione si vede anche a sezione chiusa.
         if self.job.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -315,122 +440,6 @@ impl WorkspacePanel {
             let color = if *error { theme.ui.error } else { theme.status.ok };
             ui.label(RichText::new(text).color(color).small());
         }
-        if list.workspaces.is_empty() {
-            ui.label(RichText::new(tr().ws_none()).color(muted));
-        }
-
-        // Rimozione chiesta dal menu di un repo: applicata dopo il ciclo, che tiene in prestito la lista.
-        let mut remove: Option<(WorkspaceId, PathBuf)> = None;
-        for ws in &list.workspaces {
-            let id = ui.make_persistent_id(("ws", &ws.id));
-            let selected = active_ws == Some(&ws.id);
-            CollapsingState::load_with_default_open(ui.ctx(), id, selected)
-                .show_header(ui, |ui| {
-                    let text = RichText::new(format!("{}  {}", ws.name, ws.repos.len()));
-                    let text = if selected {
-                        text.strong().color(theme.ui.accent)
-                    } else {
-                        text.color(theme.ui.text)
-                    };
-                    let response = ui.selectable_label(selected && active_repo.is_none(), text);
-                    if response.clicked() {
-                        actions.push(PanelAction::Select(ws.id.clone()));
-                    }
-                    response.context_menu(|ui| {
-                        if ui.button(tr().ws_add_folder()).clicked() {
-                            self.dialog = Some(Dialog::AddFolder {
-                                ws: ws.id.clone(),
-                                folder: String::new(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button(tr().ws_add_url()).clicked() {
-                            self.dialog = Some(Dialog::AddUrls {
-                                ws: ws.id.clone(),
-                                folder: self.clone_dir.clone().unwrap_or_default(),
-                                urls: String::new(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button(tr().ws_import_manifest()).clicked() {
-                            self.dialog = Some(Dialog::Import {
-                                ws: ws.id.clone(),
-                                manifest: String::new(),
-                            });
-                            ui.close();
-                        }
-                        if ui.button(tr().ws_rename_menu()).clicked() {
-                            self.dialog = Some(Dialog::Rename {
-                                ws: ws.id.clone(),
-                                name: ws.name.clone(),
-                            });
-                            ui.close();
-                        }
-                        ui.menu_button(tr().ws_theme(), |ui| {
-                            let mut chosen = None;
-                            if ui.radio(ws.theme.is_none(), tr().ws_global_theme()).clicked() {
-                                chosen = Some(None);
-                            }
-                            ui.separator();
-                            for (id, name) in themes {
-                                if ui.radio(ws.theme.as_deref() == Some(id), name).clicked() {
-                                    chosen = Some(Some(id.clone()));
-                                }
-                            }
-                            if let Some(t) = chosen {
-                                actions.push(PanelAction::SetTheme(ws.id.clone(), t));
-                                ui.close();
-                            }
-                        });
-                        ui.menu_button(tr().ws_identity(), |ui| {
-                            let current = ws
-                                .identity
-                                .as_ref()
-                                .map_or_else(|| tr().ws_identity_none().to_owned(), ToString::to_string);
-                            ui.label(RichText::new(current).small().color(muted));
-                            ui.separator();
-                            if ui.button(tr().ws_identity_apply()).clicked() {
-                                actions.push(PanelAction::Identity(ws.id.clone()));
-                                ui.close();
-                            }
-                            if ws.identity.is_some()
-                                && ui
-                                    .button(tr().ws_identity_forget())
-                                    .on_hover_text(tr().ws_identity_forget_help())
-                                    .clicked()
-                            {
-                                actions.push(PanelAction::ForgetIdentity(ws.id.clone()));
-                                ui.close();
-                            }
-                        });
-                        ui.separator();
-                        if ui.button(tr().ws_delete_menu()).clicked() {
-                            self.dialog = Some(Dialog::Delete { ws: ws.id.clone() });
-                            ui.close();
-                        }
-                    });
-                })
-                .body(|ui| {
-                    if ws.repos.is_empty() {
-                        ui.label(RichText::new(tr().ws_empty_hint()).color(muted).small());
-                    }
-                    for repo in &ws.repos {
-                        let is_open = active_repo.is_some_and(|p| same_path(p, &repo.path));
-                        let response = ui
-                            .selectable_label(is_open, repo.name())
-                            .on_hover_text(repo.path.display().to_string());
-                        if response.clicked() {
-                            actions.push(PanelAction::OpenRepo(ws.id.clone(), repo.clone()));
-                        }
-                        response.context_menu(|ui| {
-                            if ui.button(tr().ws_remove_repo()).clicked() {
-                                remove = Some((ws.id.clone(), repo.path.clone()));
-                                ui.close();
-                            }
-                        });
-                    }
-                });
-        }
         if let Some((ws, path)) = remove
             && let Some(ws) = list.get_mut(&ws)
             && ws.remove_repo(&path)
@@ -439,45 +448,52 @@ impl WorkspacePanel {
             actions.push(PanelAction::Changed);
         }
 
+        let mut edit: Option<SingleEdit> = None;
         if !list.singles.is_empty() {
             ui.add_space(8.0);
-            ui.label(crate::icons::text(
-                ui.style(),
-                crate::icons::Icon::Branch,
-                RichText::new(tr().single_section()).color(muted).small().strong(),
-            ));
-        }
-        let mut edit: Option<SingleEdit> = None;
-        for single in &list.singles {
-            // Evidenziato solo fuori da un workspace: lo stesso repo può stare anche in un workspace.
-            let is_open = active_ws.is_none() && active_repo.is_some_and(|p| same_path(p, &single.path));
-            let response = ui
-                .selectable_label(is_open, single.name())
-                .on_hover_text(single.path.display().to_string());
-            if response.clicked() {
-                actions.push(PanelAction::OpenSingle(single.path.clone()));
-            }
-            response.context_menu(|ui| {
-                ui.add_enabled_ui(!list.workspaces.is_empty(), |ui| {
-                    ui.menu_button(tr().single_move_to(), |ui| {
-                        for ws in &list.workspaces {
-                            if ui.button(&ws.name).clicked() {
-                                edit = Some(SingleEdit::MoveTo(single.path.clone(), ws.id.clone()));
+            section(ui, "sec-singles")
+                .show_header(ui, |ui| {
+                    ui.label(crate::icons::text(
+                        ui.style(),
+                        crate::icons::Icon::Branch,
+                        RichText::new(tr().single_section()).color(muted).small().strong(),
+                    ));
+                })
+                .body(|ui| {
+                    for single in &list.singles {
+                        // Evidenziato solo fuori da un workspace: lo stesso repo può stare anche in un workspace.
+                        let is_open =
+                            active_ws.is_none() && active_repo.is_some_and(|p| same_path(p, &single.path));
+                        let response = ui
+                            .selectable_label(is_open, single.name())
+                            .on_hover_text(single.path.display().to_string());
+                        if response.clicked() {
+                            actions.push(PanelAction::OpenSingle(single.path.clone()));
+                        }
+                        response.context_menu(|ui| {
+                            ui.add_enabled_ui(!list.workspaces.is_empty(), |ui| {
+                                ui.menu_button(tr().single_move_to(), |ui| {
+                                    for ws in &list.workspaces {
+                                        if ui.button(&ws.name).clicked() {
+                                            edit =
+                                                Some(SingleEdit::MoveTo(single.path.clone(), ws.id.clone()));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
+                            if ui.button(tr().single_convert()).clicked() {
+                                edit = Some(SingleEdit::Convert(single.path.clone()));
                                 ui.close();
                             }
-                        }
-                    });
+                            ui.separator();
+                            if ui.button(tr().single_remove()).clicked() {
+                                edit = Some(SingleEdit::Remove(single.path.clone()));
+                                ui.close();
+                            }
+                        });
+                    }
                 });
-                if ui.button(tr().single_convert()).clicked() {
-                    edit = Some(SingleEdit::Convert(single.path.clone()));
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button(tr().single_remove()).clicked() {
-                    edit = Some(SingleEdit::Remove(single.path.clone()));
-                    ui.close();
-                }
-            });
         }
         match edit {
             Some(SingleEdit::MoveTo(path, id)) => {

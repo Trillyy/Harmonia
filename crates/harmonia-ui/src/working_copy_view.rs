@@ -1332,6 +1332,11 @@ impl WorkingCopyView {
                     signoff: self.signoff,
                 };
                 self.submit(label, true, ctx, move |b, r| {
+                    // Lo stato mostrato può essere vecchio (modifiche fatte fuori da Harmonia): si ricontrolla
+                    // qui, nel job, che ci sia qualcosa in stage. L'amend può anche solo cambiare il messaggio.
+                    if !options.amend && !b.status(r)?.files.iter().any(|f| f.staged.is_some()) {
+                        return Err(GitError::Command(tr().out_nothing_staged().into()));
+                    }
                     b.create_commit(r, &message, options)
                 });
                 if let Some(job) = &mut self.job {

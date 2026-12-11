@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use egui::RichText;
 use egui::Stroke;
-use egui::{CollapsingHeader, RichText};
 use harmonia_core::repo::{
     BisectMark, BisectStep, Change, Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle,
     RepoStatus, ResetMode, Sequence, Submodule, SubmoduleState,
@@ -789,34 +789,32 @@ impl RepoView {
             let busy = open.working.is_busy();
             let mut dialog: Option<BranchDialog> = None;
             let mut checkout: Option<String> = None;
-            ui.horizontal(|ui| {
-                ui.label(section_title(
-                    ui.style(),
-                    crate::icons::Icon::Branch,
-                    "BRANCHES",
-                    refs.local.len(),
-                    theme,
-                ));
-                if ui
-                    .add_enabled(!busy, egui::Button::new("+").small())
-                    .on_hover_text(format!(
-                        "{}\n\n{}",
-                        tr().repo_new_branch_from_head(),
-                        tr().help_head()
-                    ))
-                    .clicked()
-                {
-                    dialog = Some(BranchDialog::New {
-                        name: String::new(),
-                        start: None,
-                        checkout: true,
-                    });
-                }
-            });
-            CollapsingHeader::new(RichText::new(tr().repo_local()).small().color(muted))
-                .id_salt("branches")
-                .default_open(true)
-                .show(ui, |ui| {
+            section(ui, "sec-branches", true)
+                .show_header(ui, |ui| {
+                    ui.label(section_title(
+                        ui.style(),
+                        crate::icons::Icon::Branch,
+                        "BRANCHES",
+                        refs.local.len(),
+                        theme,
+                    ));
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("+").small())
+                        .on_hover_text(format!(
+                            "{}\n\n{}",
+                            tr().repo_new_branch_from_head(),
+                            tr().help_head()
+                        ))
+                        .clicked()
+                    {
+                        dialog = Some(BranchDialog::New {
+                            name: String::new(),
+                            start: None,
+                            checkout: true,
+                        });
+                    }
+                })
+                .body(|ui| {
                     let mut leaf = |ui: &mut egui::Ui, b: &harmonia_core::repo::LocalBranch, short: &str| {
                         let name = RichText::new(short);
                         let name = if b.is_head {
@@ -950,169 +948,187 @@ impl RepoView {
                 submit_checkout(&mut open.working, &open.checkout_slot, name, ui.ctx());
             }
 
-            ui.horizontal(|ui| {
-                ui.label(section_title(
-                    ui.style(),
-                    crate::icons::Icon::Remote,
-                    "REMOTES",
-                    refs.remotes.len(),
-                    theme,
-                ));
-                if ui
-                    .add_enabled(!busy, egui::Button::new("+").small())
-                    .on_hover_text(tr().remote_add())
-                    .clicked()
-                {
-                    remote_dialog = Some(RemoteDialog::Add {
-                        name: if refs.remotes.is_empty() {
-                            "origin".into()
-                        } else {
-                            String::new()
-                        },
-                        url: String::new(),
-                        fetch: true,
-                    });
-                }
-            });
-            for remote in &refs.remotes {
-                let branches: Vec<_> = refs.remote.iter().filter(|b| b.remote == remote.name).collect();
-                let header =
-                    CollapsingHeader::new(RichText::new(&remote.name).color(theme.refs.remote_branch))
-                        .id_salt(("remote", &remote.name))
-                        .default_open(branches.len() <= 30)
-                        .show(ui, |ui| {
-                            let mut leaf = |ui: &mut egui::Ui,
-                                            b: &&harmonia_core::repo::RemoteBranch,
-                                            short: &str| {
-                                let response = ui
-                                    .add(
-                                        egui::Label::new(RichText::new(short).color(theme.ui.text))
-                                            .sense(egui::Sense::click()),
-                                    )
-                                    .on_hover_text(tr().remote_checkout());
-                                let track = || BranchDialog::TrackRemote {
-                                    remote_branch: b.full_name(),
-                                    name: b.name.clone(),
-                                };
-                                if response.double_clicked() && !busy {
-                                    dialog = Some(track());
+            section(ui, "sec-remotes", true)
+                .show_header(ui, |ui| {
+                    ui.label(section_title(
+                        ui.style(),
+                        crate::icons::Icon::Remote,
+                        "REMOTES",
+                        refs.remotes.len(),
+                        theme,
+                    ));
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("+").small())
+                        .on_hover_text(tr().remote_add())
+                        .clicked()
+                    {
+                        remote_dialog = Some(RemoteDialog::Add {
+                            name: if refs.remotes.is_empty() {
+                                "origin".into()
+                            } else {
+                                String::new()
+                            },
+                            url: String::new(),
+                            fetch: true,
+                        });
+                    }
+                })
+                .body(|ui| {
+                    for remote in &refs.remotes {
+                        let branches: Vec<_> =
+                            refs.remote.iter().filter(|b| b.remote == remote.name).collect();
+                        let id = ui.make_persistent_id(("remote", &remote.name));
+                        tree_node(
+                            ui,
+                            id,
+                            branches.len() <= 30,
+                            RichText::new(&remote.name).color(theme.refs.remote_branch),
+                            |mut response| {
+                                if let Some(url) = &remote.fetch_url {
+                                    response = response.on_hover_text(url);
                                 }
                                 response.context_menu(|ui| {
                                     if ui
-                                        .add_enabled(!busy, egui::Button::new(tr().remote_checkout()))
+                                        .add_enabled(!busy, egui::Button::new(tr().remote_fetch()))
                                         .clicked()
                                     {
-                                        dialog = Some(track());
+                                        remote_action = Some(RemoteAction::Fetch(remote.name.clone()));
                                         ui.close();
                                     }
-                                    compare_item(ui, b.full_name(), &mut history_action);
+                                    ui.separator();
                                     if ui
-                                        .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
+                                        .add_enabled(!busy, egui::Button::new(tr().remote_edit_url()))
                                         .clicked()
                                     {
-                                        dialog = Some(BranchDialog::New {
-                                            name: b.name.clone(),
-                                            start: Some(b.full_name()),
-                                            checkout: true,
+                                        let push = remote
+                                            .push_url
+                                            .clone()
+                                            .filter(|p| Some(p) != remote.fetch_url.as_ref());
+                                        remote_dialog = Some(RemoteDialog::SetUrl {
+                                            name: remote.name.clone(),
+                                            url: remote.fetch_url.clone().unwrap_or_default(),
+                                            had_push_url: push.is_some(),
+                                            push_url: push.unwrap_or_default(),
                                         });
                                         ui.close();
                                     }
                                     if ui
-                                        .add_enabled(!busy, egui::Button::new(tr().repo_merge_into_current()))
-                                        .on_hover_text(tr().help_merge())
+                                        .add_enabled(!busy, egui::Button::new(tr().repo_rename()))
                                         .clicked()
                                     {
-                                        history_action = Some(HistoryAction::Merge(b.full_name()));
+                                        remote_dialog = Some(RemoteDialog::Rename {
+                                            old: remote.name.clone(),
+                                            new: remote.name.clone(),
+                                        });
+                                        ui.close();
+                                    }
+                                    if ui
+                                        .add_enabled(!busy, egui::Button::new(tr().remote_remove()))
+                                        .clicked()
+                                    {
+                                        remote_action = Some(RemoteAction::Remove(remote.name.clone()));
                                         ui.close();
                                     }
                                 });
-                            };
-                            ref_tree(
-                                ui,
-                                &branches,
-                                &|b| b.name.as_str(),
-                                0,
-                                egui::Id::unique(("remote-tree", &remote.name)),
-                                muted,
-                                &|_| false,
-                                &mut leaf,
-                            );
-                        });
-                let mut response = header.header_response;
-                if let Some(url) = &remote.fetch_url {
-                    response = response.on_hover_text(url);
-                }
-                response.context_menu(|ui| {
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(tr().remote_fetch()))
-                        .clicked()
-                    {
-                        remote_action = Some(RemoteAction::Fetch(remote.name.clone()));
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(tr().remote_edit_url()))
-                        .clicked()
-                    {
-                        let push = remote
-                            .push_url
-                            .clone()
-                            .filter(|p| Some(p) != remote.fetch_url.as_ref());
-                        remote_dialog = Some(RemoteDialog::SetUrl {
-                            name: remote.name.clone(),
-                            url: remote.fetch_url.clone().unwrap_or_default(),
-                            had_push_url: push.is_some(),
-                            push_url: push.unwrap_or_default(),
-                        });
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(tr().repo_rename()))
-                        .clicked()
-                    {
-                        remote_dialog = Some(RemoteDialog::Rename {
-                            old: remote.name.clone(),
-                            new: remote.name.clone(),
-                        });
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(tr().remote_remove()))
-                        .clicked()
-                    {
-                        remote_action = Some(RemoteAction::Remove(remote.name.clone()));
-                        ui.close();
+                            },
+                            |ui| {
+                                let mut leaf = |ui: &mut egui::Ui,
+                                                b: &&harmonia_core::repo::RemoteBranch,
+                                                short: &str| {
+                                    let response = ui
+                                        .add(
+                                            egui::Label::new(RichText::new(short).color(theme.ui.text))
+                                                .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_text(tr().remote_checkout());
+                                    // Doppio clic: checkout, come per i branch locali (stesso cursore).
+                                    let response = if busy {
+                                        response
+                                    } else {
+                                        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    };
+                                    let track = || BranchDialog::TrackRemote {
+                                        remote_branch: b.full_name(),
+                                        name: b.name.clone(),
+                                    };
+                                    if response.double_clicked() && !busy {
+                                        dialog = Some(track());
+                                    }
+                                    response.context_menu(|ui| {
+                                        if ui
+                                            .add_enabled(!busy, egui::Button::new(tr().remote_checkout()))
+                                            .clicked()
+                                        {
+                                            dialog = Some(track());
+                                            ui.close();
+                                        }
+                                        compare_item(ui, b.full_name(), &mut history_action);
+                                        if ui
+                                            .add_enabled(
+                                                !busy,
+                                                egui::Button::new(tr().repo_new_branch_here()),
+                                            )
+                                            .clicked()
+                                        {
+                                            dialog = Some(BranchDialog::New {
+                                                name: b.name.clone(),
+                                                start: Some(b.full_name()),
+                                                checkout: true,
+                                            });
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                !busy,
+                                                egui::Button::new(tr().repo_merge_into_current()),
+                                            )
+                                            .on_hover_text(tr().help_merge())
+                                            .clicked()
+                                        {
+                                            history_action = Some(HistoryAction::Merge(b.full_name()));
+                                            ui.close();
+                                        }
+                                    });
+                                };
+                                ref_tree(
+                                    ui,
+                                    &branches,
+                                    &|b| b.name.as_str(),
+                                    0,
+                                    egui::Id::unique(("remote-tree", &remote.name)),
+                                    muted,
+                                    &|_| false,
+                                    &mut leaf,
+                                );
+                            },
+                        );
                     }
                 });
-            }
             let remote = preferred_remote(Some(info));
-            ui.horizontal(|ui| {
-                ui.label(section_title(
-                    ui.style(),
-                    crate::icons::Icon::Tag,
-                    "TAGS",
-                    refs.tags.len(),
-                    theme,
-                ));
-                let can_tag = !busy && !matches!(info.status.head, Head::Unborn { .. });
-                if ui
-                    .add_enabled(can_tag, egui::Button::new("+").small())
-                    .on_hover_text(tr().tag_new_hint())
-                    .clicked()
-                {
-                    dialog = Some(BranchDialog::Tag {
-                        name: String::new(),
-                        message: String::new(),
-                        push: true,
-                        target: None,
-                    });
-                }
-            });
-            CollapsingHeader::new(RichText::new(tr().repo_local()).small().color(muted))
-                .id_salt("tags")
-                .default_open(refs.tags.len() <= 30)
-                .show(ui, |ui| {
+            section(ui, "sec-tags", refs.tags.len() <= 30)
+                .show_header(ui, |ui| {
+                    ui.label(section_title(
+                        ui.style(),
+                        crate::icons::Icon::Tag,
+                        "TAGS",
+                        refs.tags.len(),
+                        theme,
+                    ));
+                    let can_tag = !busy && !matches!(info.status.head, Head::Unborn { .. });
+                    if ui
+                        .add_enabled(can_tag, egui::Button::new("+").small())
+                        .on_hover_text(tr().tag_new_hint())
+                        .clicked()
+                    {
+                        dialog = Some(BranchDialog::Tag {
+                            name: String::new(),
+                            message: String::new(),
+                            push: true,
+                            target: None,
+                        });
+                    }
+                })
+                .body(|ui| {
                     let mut leaf = |ui: &mut egui::Ui, t: &harmonia_core::repo::Tag, short: &str| {
                         let kind = if t.annotated {
                             tr().tag_annotated()
@@ -1195,89 +1211,90 @@ impl RepoView {
                 open.branch_dialog = dialog;
             }
 
-            ui.horizontal(|ui| {
-                ui.label(section_title(
-                    ui.style(),
-                    crate::icons::Icon::Stash,
-                    "STASH",
-                    refs.stashes.len(),
-                    theme,
-                ))
-                .on_hover_text(tr().help_stash());
-                let dirty = info.status.is_dirty();
-                if ui
-                    .add_enabled(!busy && dirty, egui::Button::new("+").small())
-                    .on_hover_text(format!("{}\n\n{}", tr().repo_stash_hint(), tr().help_stash()))
-                    .clicked()
-                {
-                    stash_action = Some((0, StashAction::New));
-                }
-            });
-            ui.indent("stash", |ui| {
-                for s in &refs.stashes {
-                    let shown = open.stash_shown == Some(s.target);
-                    let (text, branch) = stash_parts(&s.message);
-                    let color = if shown {
-                        theme.ui.accent
-                    } else if text.is_none() {
-                        muted
-                    } else {
-                        theme.ui.text
-                    };
-                    let label = RichText::new(text.unwrap_or(tr().stash_untitled())).color(color);
-                    let label = if text.is_none() { label.italics() } else { label };
-                    let mut job = egui::text::LayoutJob::default();
-                    label.append_to(
-                        &mut job,
+            section(ui, "sec-stash", true)
+                .show_header(ui, |ui| {
+                    ui.label(section_title(
                         ui.style(),
-                        egui::FontSelection::Default,
-                        egui::Align::Center,
-                    );
-                    if let Some(b) = branch {
-                        RichText::new(format!("  {b}")).small().color(muted).append_to(
+                        crate::icons::Icon::Stash,
+                        "STASH",
+                        refs.stashes.len(),
+                        theme,
+                    ))
+                    .on_hover_text(tr().help_stash());
+                    let dirty = info.status.is_dirty();
+                    if ui
+                        .add_enabled(!busy && dirty, egui::Button::new("+").small())
+                        .on_hover_text(format!("{}\n\n{}", tr().repo_stash_hint(), tr().help_stash()))
+                        .clicked()
+                    {
+                        stash_action = Some((0, StashAction::New));
+                    }
+                })
+                .body(|ui| {
+                    for s in &refs.stashes {
+                        let shown = open.stash_shown == Some(s.target);
+                        let (text, branch) = stash_parts(&s.message);
+                        let color = if shown {
+                            theme.ui.accent
+                        } else if text.is_none() {
+                            muted
+                        } else {
+                            theme.ui.text
+                        };
+                        let label = RichText::new(text.unwrap_or(tr().stash_untitled())).color(color);
+                        let label = if text.is_none() { label.italics() } else { label };
+                        let mut job = egui::text::LayoutJob::default();
+                        label.append_to(
                             &mut job,
                             ui.style(),
                             egui::FontSelection::Default,
                             egui::Align::Center,
                         );
-                    }
-                    let response = ui
-                        .add(
-                            egui::Label::new(job)
-                                .selectable(false)
-                                .truncate()
-                                .sense(egui::Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(tr().stash_tooltip());
-                    if response.clicked() {
-                        stash_action = Some((s.index, StashAction::Show(s.target)));
-                    }
-                    response.context_menu(|ui| {
-                        for (text, help, action) in [
-                            (tr().stash_show(), None, StashAction::Show(s.target)),
-                            (
-                                tr().stash_apply(),
-                                Some(tr().help_stash_apply()),
-                                StashAction::Apply,
-                            ),
-                            (tr().stash_pop(), Some(tr().help_stash_pop()), StashAction::Pop),
-                            (tr().repo_delete(), None, StashAction::Drop(s.message.clone())),
-                        ] {
-                            let enabled = !busy || matches!(action, StashAction::Show(_));
-                            let button = ui.add_enabled(enabled, egui::Button::new(text));
-                            let button = match help {
-                                Some(h) => button.on_hover_text(h),
-                                None => button,
-                            };
-                            if button.clicked() {
-                                stash_action = Some((s.index, action));
-                                ui.close();
-                            }
+                        if let Some(b) = branch {
+                            RichText::new(format!("  {b}")).small().color(muted).append_to(
+                                &mut job,
+                                ui.style(),
+                                egui::FontSelection::Default,
+                                egui::Align::Center,
+                            );
                         }
-                    });
-                }
-            });
+                        let response = ui
+                            .add(
+                                egui::Label::new(job)
+                                    .selectable(false)
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(tr().stash_tooltip());
+                        if response.clicked() {
+                            stash_action = Some((s.index, StashAction::Show(s.target)));
+                        }
+                        response.context_menu(|ui| {
+                            for (text, help, action) in [
+                                (tr().stash_show(), None, StashAction::Show(s.target)),
+                                (
+                                    tr().stash_apply(),
+                                    Some(tr().help_stash_apply()),
+                                    StashAction::Apply,
+                                ),
+                                (tr().stash_pop(), Some(tr().help_stash_pop()), StashAction::Pop),
+                                (tr().repo_delete(), None, StashAction::Drop(s.message.clone())),
+                            ] {
+                                let enabled = !busy || matches!(action, StashAction::Show(_));
+                                let button = ui.add_enabled(enabled, egui::Button::new(text));
+                                let button = match help {
+                                    Some(h) => button.on_hover_text(h),
+                                    None => button,
+                                };
+                                if button.clicked() {
+                                    stash_action = Some((s.index, action));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
 
             if !info.submodules.is_empty() {
                 submodule_section(ui, theme, info, &open.handle, busy, &mut sub_action);
@@ -1855,12 +1872,56 @@ fn ref_tree<T>(
             .count();
         let group = &items[i..end];
         let path = &name(&items[i])[..inner];
-        CollapsingHeader::new(RichText::new(folder).color(color))
-            .id_salt((salt, path))
-            .default_open(open(group))
-            .show(ui, |ui| ref_tree(ui, group, name, inner, salt, color, open, leaf));
+        tree_node(
+            ui,
+            salt.with(path),
+            open(group),
+            RichText::new(folder).color(color),
+            |_| {},
+            |ui| ref_tree(ui, group, name, inner, salt, color, open, leaf),
+        );
         i = end;
     }
+}
+
+/// Nodo richiudibile di un albero della barra laterale (remote, cartella di branch o tag): triangolo e nome
+/// cliccabile, alto quanto il testo, come le foglie. `header` riceve la risposta del nome (tooltip, menu).
+fn tree_node(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    default_open: bool,
+    text: RichText,
+    header: impl FnOnce(egui::Response),
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    // La riga dell'intestazione è un `horizontal`, alto almeno `interact_size.y`: la si porta all'altezza del
+    // testo, così sopra il nome non resta più spazio che sopra una foglia. Il corpo torna alla misura normale.
+    let normal = ui.spacing().interact_size.y;
+    let row = ui.text_style_height(&egui::TextStyle::Body);
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = row;
+        let mut clicked = false;
+        let mut node =
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open)
+                .show_header(ui, |ui| {
+                    let response = ui
+                        .add(
+                            egui::Label::new(text)
+                                .selectable(false)
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    clicked = response.clicked();
+                    header(response);
+                });
+        if clicked {
+            node.toggle();
+        }
+        node.body(|ui| {
+            ui.spacing_mut().interact_size.y = normal;
+            body(ui);
+        });
+    });
 }
 
 /// Sezione SUBMODULES della barra laterale: stato di ciascuno, clic per aprirlo, menu per aggiornarlo.
@@ -1873,102 +1934,113 @@ fn submodule_section(
     action: &mut Option<SubAction>,
 ) {
     let muted = theme.ui.text_muted;
-    ui.horizontal(|ui| {
-        ui.label(section_title(
-            ui.style(),
-            crate::icons::Icon::Workspace,
-            "SUBMODULES",
-            info.submodules.len(),
-            theme,
-        ))
-        .on_hover_text(tr().help_submodule());
-        let behind = info
-            .submodules
-            .iter()
-            .any(|s| s.state() != SubmoduleState::UpToDate);
-        if ui
-            .add_enabled(
-                !busy && behind,
-                egui::Button::new(crate::icons::Icon::Refresh.rich()).small(),
-            )
-            .on_hover_text(format!("{}\n\n{}", tr().sub_update_all(), tr().help_sub_update()))
-            .clicked()
-        {
-            *action = Some(SubAction::Update(Vec::new()));
-        }
-    });
     let short = |id: Option<harmonia_core::Oid>| id.map_or_else(|| "—".to_owned(), |id| id.short(8));
-    ui.indent("submodules", |ui| {
-        for s in &info.submodules {
-            let state = s.state();
-            let (note, color) = match state {
-                SubmoduleState::UpToDate => (None, theme.ui.text),
-                SubmoduleState::Changed => (Some(tr().sub_changed()), theme.status.dirty),
-                SubmoduleState::NotInitialized => (Some(tr().sub_not_initialized()), muted),
-            };
-            let mut job = egui::text::LayoutJob::default();
-            RichText::new(s.path.display()).color(color).append_to(
-                &mut job,
+    section(ui, "sec-submodules", true)
+        .show_header(ui, |ui| {
+            ui.label(section_title(
                 ui.style(),
-                egui::FontSelection::Default,
-                egui::Align::Center,
-            );
-            if let Some(note) = note {
-                RichText::new(format!("  {note}")).small().color(color).append_to(
+                crate::icons::Icon::Workspace,
+                "SUBMODULES",
+                info.submodules.len(),
+                theme,
+            ))
+            .on_hover_text(tr().help_submodule());
+            let behind = info
+                .submodules
+                .iter()
+                .any(|s| s.state() != SubmoduleState::UpToDate);
+            if ui
+                .add_enabled(
+                    !busy && behind,
+                    egui::Button::new(crate::icons::Icon::Refresh.rich()).small(),
+                )
+                .on_hover_text(format!("{}\n\n{}", tr().sub_update_all(), tr().help_sub_update()))
+                .clicked()
+            {
+                *action = Some(SubAction::Update(Vec::new()));
+            }
+        })
+        .body(|ui| {
+            for s in &info.submodules {
+                let state = s.state();
+                let (note, color) = match state {
+                    SubmoduleState::UpToDate => (None, theme.ui.text),
+                    SubmoduleState::Changed => (Some(tr().sub_changed()), theme.status.dirty),
+                    SubmoduleState::NotInitialized => (Some(tr().sub_not_initialized()), muted),
+                };
+                let mut job = egui::text::LayoutJob::default();
+                RichText::new(s.path.display()).color(color).append_to(
                     &mut job,
                     ui.style(),
                     egui::FontSelection::Default,
                     egui::Align::Center,
                 );
-            }
-            let dir = handle
-                .work_dir
-                .as_ref()
-                .map(|w| w.join(s.path.display().as_ref()));
-            let can_open = state != SubmoduleState::NotInitialized && dir.is_some();
-            let response = ui
-                .add(
-                    egui::Label::new(job)
-                        .selectable(false)
-                        .truncate()
-                        .sense(egui::Sense::click()),
-                )
-                .on_hover_text(tr().sub_tooltip(
-                    s.url.as_deref().unwrap_or("—"),
-                    &short(s.recorded),
-                    &short(s.checked_out),
-                ));
-            let response = if can_open {
-                response.on_hover_cursor(egui::CursorIcon::PointingHand)
-            } else {
-                response
-            };
-            if can_open && response.clicked() {
-                *action = dir.clone().map(SubAction::Open);
-            }
-            response.context_menu(|ui| {
-                if ui
-                    .add_enabled(can_open, egui::Button::new(tr().sub_open()))
-                    .clicked()
-                {
+                if let Some(note) = note {
+                    RichText::new(format!("  {note}")).small().color(color).append_to(
+                        &mut job,
+                        ui.style(),
+                        egui::FontSelection::Default,
+                        egui::Align::Center,
+                    );
+                }
+                let dir = handle
+                    .work_dir
+                    .as_ref()
+                    .map(|w| w.join(s.path.display().as_ref()));
+                let can_open = state != SubmoduleState::NotInitialized && dir.is_some();
+                let response = ui
+                    .add(
+                        egui::Label::new(job)
+                            .selectable(false)
+                            .truncate()
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(tr().sub_tooltip(
+                        s.url.as_deref().unwrap_or("—"),
+                        &short(s.recorded),
+                        &short(s.checked_out),
+                    ));
+                let response = if can_open {
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+                } else {
+                    response
+                };
+                if can_open && response.clicked() {
                     *action = dir.clone().map(SubAction::Open);
-                    ui.close();
                 }
-                if ui
-                    .add_enabled(!busy, egui::Button::new(tr().sub_update()))
-                    .on_hover_text(tr().help_sub_update())
-                    .clicked()
-                {
-                    *action = Some(SubAction::Update(vec![s.path.clone()]));
-                    ui.close();
-                }
-                if ui.button(tr().sub_copy_path()).clicked() {
-                    ui.ctx().copy_text(s.path.display().into_owned());
-                    ui.close();
-                }
-            });
-        }
-    });
+                response.context_menu(|ui| {
+                    if ui
+                        .add_enabled(can_open, egui::Button::new(tr().sub_open()))
+                        .clicked()
+                    {
+                        *action = dir.clone().map(SubAction::Open);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(tr().sub_update()))
+                        .on_hover_text(tr().help_sub_update())
+                        .clicked()
+                    {
+                        *action = Some(SubAction::Update(vec![s.path.clone()]));
+                        ui.close();
+                    }
+                    if ui.button(tr().sub_copy_path()).clicked() {
+                        ui.ctx().copy_text(s.path.display().into_owned());
+                        ui.close();
+                    }
+                });
+            }
+        });
+}
+
+/// Sezione della barra laterale che si chiude col triangolo accanto al titolo; aperta o chiusa resta così (per
+/// repo, nella memoria di egui).
+fn section(ui: &egui::Ui, id: &str, default_open: bool) -> egui::collapsing_header::CollapsingState {
+    egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        ui.make_persistent_id(id),
+        default_open,
+    )
 }
 
 fn section_title(
