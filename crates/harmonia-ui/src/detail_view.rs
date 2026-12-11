@@ -451,7 +451,7 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
         .num_columns(2)
         .spacing(vec2(8.0, 2.0))
         .show(ui, |ui| {
-            ui.label(RichText::new("SHA").color(muted).small());
+            ui.label(RichText::new(tr().detail_sha()).color(muted).small());
             ui.horizontal(|ui| {
                 let sha = c.id.to_string();
                 ui.label(
@@ -472,7 +472,7 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
             ui.label(RichText::new(format_signature(&c.author)).color(theme.ui.text));
             ui.end_row();
             if c.committer.name != c.author.name || c.committer.email != c.author.email {
-                ui.label(RichText::new("Committer").color(muted).small());
+                ui.label(RichText::new(tr().detail_committer()).color(muted).small());
                 // Come l'autore, con l'email: può essere solo quella a differire.
                 ui.label(
                     RichText::new(format!("{} <{}>", c.committer.name, c.committer.email))
@@ -595,7 +595,7 @@ fn file_list(
     Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
 ) {
     ui.label(
-        RichText::new(format!("FILE  {}", files.len()))
+        RichText::new(tr().detail_files_header(files.len()))
             .small()
             .strong()
             .color(theme.ui.text_muted),

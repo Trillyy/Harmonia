@@ -70,7 +70,8 @@ strings! {
     shortcuts_capturing => "premi una combinazione… (Esc annulla)", "press a key combination… (Esc cancels)";
     shortcuts_change => "Cambia", "Change";
     shortcuts_none => "Nessuna", "None";
-    shortcuts_back_to_preset => "Torna alla scorciatoia del preset", "Back to the preset shortcut";
+    shortcuts_preset => "Preset", "Preset";
+    shortcuts_back_to_preset =>"Torna alla scorciatoia del preset", "Back to the preset shortcut";
     shortcuts_footer => "Ctrl corrisponde a Cmd su macOS. Le modifiche si salvano subito.", "Ctrl means Cmd on macOS. Changes are saved immediately.";
 
     // Command palette

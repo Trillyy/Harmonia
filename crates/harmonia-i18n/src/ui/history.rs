@@ -75,6 +75,8 @@ strings! {
     detail_copy => "Copia", "Copy";
     detail_copy_message => "Copia messaggio", "Copy message";
     detail_author => "Autore", "Author";
+    detail_committer => "Committer", "Committer";
+    detail_sha => "SHA", "SHA";
     detail_date => "Data", "Date";
     detail_parents => "Genitori", "Parents";
     detail_merge_note => "Merge: i file sono confrontati con il primo genitore", "Merge: files are compared with the first parent";
@@ -106,6 +108,11 @@ Example: JIRA-123 author:ada repo:payments";
 }
 
 impl Tr {
+    /// Intestazione della lista dei file di un commit, con il numero.
+    pub fn detail_files_header(self, n: usize) -> String {
+        choose!(self, format!("FILE  {n}"), format!("FILES  {n}"))
+    }
+
     pub fn hist_first_page(self, ms: u128) -> String {
         choose!(
             self,

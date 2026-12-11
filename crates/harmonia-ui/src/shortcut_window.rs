@@ -49,7 +49,7 @@ impl ShortcutWindow {
         }
         let map = Keymap::new(settings);
         ui.horizontal(|ui| {
-            ui.label("Preset");
+            ui.label(tr().shortcuts_preset());
             let current = Preset::parse(&settings.preset);
             egui::ComboBox::from_id_salt("shortcut-preset")
                 .selected_text(current.label())
@@ -109,7 +109,7 @@ impl ShortcutWindow {
                         }
                         if settings.overrides.contains_key(a.key())
                             && ui
-                                .small_button("Preset")
+                                .small_button(tr().shortcuts_preset())
                                 .on_hover_text(tr().shortcuts_back_to_preset())
                                 .clicked()
                         {

@@ -572,7 +572,7 @@ impl BulkDialog {
                 .text_menu();
                 ui.add(
                     egui::TextEdit::singleline(&mut self.url_template)
-                        .hint_text("git@github.com:mio-fork/{repo}.git")
+                        .hint_text("git@github.com:acme-fork/{repo}.git")
                         .desired_width(400.0)
                         .font(egui::TextStyle::Monospace),
                 )

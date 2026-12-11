@@ -109,13 +109,19 @@ strings! {
     stash_drop_warning => "Le modifiche salvate nello stash andranno perse.", "The changes saved in the stash will be lost.";
 
     // Finestra Stash
-    stash_intro => "Mette da parte le modifiche e riporta i file all'ultimo commit.", "Sets changes aside and restores files to the last commit.";
+    stash_title => "Stash", "Stash";
+    stash_intro =>"Mette da parte le modifiche e riporta i file all'ultimo commit.", "Sets changes aside and restores files to the last commit.";
     stash_description_hint => "Descrizione (facoltativa)", "Description (optional)";
     stash_include_untracked => "Includi i file non tracciati", "Include untracked files";
     stash_files => "File da mettere da parte:", "Files to set aside:";
 }
 
 impl Tr {
+    /// Scheda di un file aperto (history o blame).
+    pub fn repo_file_tab(self, title: impl std::fmt::Display) -> String {
+        choose!(self, format!("File: {title}"), format!("File: {title}"))
+    }
+
     pub fn repo_opening(self, path: impl std::fmt::Display) -> String {
         choose!(self, format!("Apertura di {path}…"), format!("Opening {path}…"))
     }

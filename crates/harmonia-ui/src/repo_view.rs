@@ -603,7 +603,7 @@ impl RepoView {
                         crate::icons::label(crate::icons::Icon::Changes, format!("Working copy  {changes}")),
                     );
                     if let Some(file) = &open.file {
-                        ui.selectable_value(&mut open.mode, Mode::File, format!("File: {}", file.title()));
+                        ui.selectable_value(&mut open.mode, Mode::File, tr().repo_file_tab(file.title()));
                         if ui
                             .small_button("×")
                             .on_hover_text(tr().repo_close_file_tab())
@@ -2813,7 +2813,7 @@ impl OpenRepo {
         let mut submit = None;
         let modal = egui::Modal::new(egui::Id::unique("stash-dialog")).show(ctx, |ui| {
             ui.set_width(460.0);
-            ui.heading("Stash");
+            ui.heading(tr().stash_title());
             ui.label(tr().stash_intro());
             ui.add(
                 egui::TextEdit::singleline(&mut dialog.message)
@@ -2834,7 +2834,10 @@ impl OpenRepo {
             let eligible = dialog.eligible().count();
             let selected = dialog.eligible().filter(|(_, on, _)| *on).count();
             ui.horizontal(|ui| {
-                if ui.add_enabled(selected > 0, egui::Button::new("Stash")).clicked() {
+                if ui
+                    .add_enabled(selected > 0, egui::Button::new(tr().stash_title()))
+                    .clicked()
+                {
                     // Tutti i file scelti = stash completo (senza elenco: include anche ciò che non compare nello status).
                     let paths = if selected == eligible {
                         Vec::new()

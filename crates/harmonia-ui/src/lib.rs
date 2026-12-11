@@ -1573,8 +1573,14 @@ impl eframe::App for HarmoniaApp {
         if let Some(repo) = &mut self.repo {
             repo.poll(ctx);
             if let Some(f) = repo.take_failed_write() {
-                let entry = harmonia_workspace::RepoEntry::new(repo.path().to_owned());
-                self.pending_report = Some(BulkRun::failed(f.label, entry, f.error, f.failures, f.elapsed));
+                if self.pending_report.is_some() {
+                    // C'è già un report in attesa: questo errore non lo sostituisce (andrebbe perso), resta in un avviso.
+                    self.toasts.push(toast::Kind::Error, f.label, f.error);
+                } else {
+                    let entry = harmonia_workspace::RepoEntry::new(repo.path().to_owned());
+                    self.pending_report =
+                        Some(BulkRun::failed(f.label, entry, f.error, f.failures, f.elapsed));
+                }
             }
         }
         if self.pending_report.is_some() && !self.fetch.as_ref().is_some_and(BulkRun::is_running) {
