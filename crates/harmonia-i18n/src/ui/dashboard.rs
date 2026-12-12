@@ -14,6 +14,7 @@ strings! {
     dash_clear_filters => "Azzera filtro", "Clear filter";
     dash_no_selection_short => "Nessuna selezione", "No selection";
     dash_no_selection => "Nessuna selezione: le operazioni di massa agiscono su tutto il workspace", "No selection: bulk operations act on the whole workspace";
+    dash_no_selection_filtered => "Nessuna selezione: le operazioni di massa agiscono sui repo che passano il filtro", "No selection: bulk operations act on the repos matching the filter";
     dash_select_all => "Tutti", "All";
     dash_select_all_hint => "Seleziona i repo visibili, con il filtro applicato (Ctrl+A)", "Select the visible repos, with the filter applied (Ctrl+A)";
     dash_select_none => "Nessuno", "None";
@@ -78,6 +79,7 @@ strings! {
     ws_add_folder_title => "Aggiungi repository da cartella", "Add repositories from folder";
     ws_folder => "Cartella", "Folder";
     ws_folder_hint => "C:\\percorso\\dei\\repository", "C:\\path\\to\\repositories";
+    ws_scan_busy => "Una ricerca di repository è già in corso: aspetta che finisca.", "A repository search is already running: wait for it to finish.";
     ws_search_and_add => "Cerca e aggiungi", "Search and add";
     ws_add_url_title => "Aggiungi e clona da URL", "Add and clone from URLs";
     ws_destination => "Cartella di destinazione", "Destination folder";
@@ -100,6 +102,14 @@ impl Tr {
             self,
             format!("Su tutti i {n} repo del workspace"),
             format!("On all {n} workspace repos")
+        )
+    }
+
+    pub fn dash_scope_filtered(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("Su {} (filtro attivo)", self.n_repos(n)),
+            format!("On {} (filter active)", self.n_repos(n))
         )
     }
 

@@ -26,6 +26,7 @@ strings! {
     undo_run => "Annulla operazione", "Undo operation";
     undo_detached => "Annulla funziona su un branch: HEAD è staccato.", "Undo works on a branch: HEAD is detached.";
     undo_nothing => "Non c'è un'operazione da annullare su questo branch.", "There is no operation to undo on this branch.";
+    undo_moved => "Il branch è cambiato nel frattempo: nessuna modifica. Riprova «Annulla ultima operazione».", "The branch changed in the meantime: nothing was changed. Try undoing the last operation again.";
     undo_soft_note => "Le modifiche del commit tornano in stage.", "The commit's changes go back to the stage.";
     undo_keep_note => "I file tornano allo stato precedente. Se dovesse toccare file con modifiche locali, git si ferma senza cambiare niente.", "Files go back to the previous state. If that would touch files with local changes, git stops without changing anything.";
     stash_close => "Chiudi lo stash", "Close the stash";

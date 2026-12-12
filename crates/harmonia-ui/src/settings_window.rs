@@ -112,6 +112,19 @@ impl GitConfig {
         Ok(cfg)
     }
 
+    /// Valori appena letti, con sopra le modifiche non salvate ai campi globali (`edited` rispetto a `before`). Quelle
+    /// ai campi del repo si perdono: la rilettura avviene quando il repo aperto è un altro.
+    fn keeping_global_edits(&self, before: &Self, edited: &Self) -> Self {
+        let (mut out, mut before, mut edited) = (self.clone(), before.clone(), edited.clone());
+        let typed = before.fields_mut().into_iter().zip(edited.fields_mut());
+        for (((_, scope), new), (old, typed)) in KEYS.iter().zip(out.fields_mut()).zip(typed) {
+            if *scope == ConfigScope::Global && typed != old {
+                new.clone_from(typed);
+            }
+        }
+        out
+    }
+
     /// Scrive solo le chiavi cambiate rispetto a `before`.
     fn write(
         &self,
@@ -477,7 +490,10 @@ impl SettingsWindow {
 
     fn git_section(&mut self, ui: &mut egui::Ui, theme: &Theme, settings: &mut Settings, env: &Env<'_>) {
         let repo_path = env.repo.as_ref().map(|r| r.git_dir.clone());
-        if self.git.loading.is_none() && (self.git.loaded.is_none() || self.git.repo != repo_path) {
+        if self.git.loading.is_none()
+            && self.git.saving.is_none()
+            && (self.git.loaded.is_none() || self.git.repo != repo_path)
+        {
             self.start_git_read(ui.ctx(), env);
         }
         ui.label(RichText::new(tr().set_identity()).strong());
@@ -492,7 +508,8 @@ impl SettingsWindow {
                 ui.label(tr().set_git_loading());
             });
         } else {
-            let busy = self.git.saving.is_some();
+            // Durante una rilettura i campi del repo sono ancora quelli del repo di prima: salvarli li scriverebbe nel nuovo.
+            let busy = self.git.saving.is_some() || self.git.loading.is_some();
             let field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
                 ui.horizontal(|ui| {
                     ui.add_sized([70.0, 18.0], egui::Label::new(label));
@@ -607,11 +624,19 @@ impl SettingsWindow {
             self.git.loading = None;
             match result {
                 Ok(cfg) => {
-                    self.git.edited = cfg.clone();
+                    self.git.edited = match &self.git.loaded {
+                        Some(before) => cfg.keeping_global_edits(before, &self.git.edited),
+                        None => cfg.clone(),
+                    };
                     self.git.loaded = Some(cfg);
                 }
                 Err(e) => {
-                    self.git.loaded = Some(GitConfig::default());
+                    // I valori del repo di prima non valgono per questo.
+                    let loaded = self.git.loaded.get_or_insert_default();
+                    for cfg in [loaded, &mut self.git.edited] {
+                        cfg.local_name.clear();
+                        cfg.local_email.clear();
+                    }
                     self.git.message = Some((tr().set_git_error(e), true));
                 }
             }

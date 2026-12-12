@@ -205,14 +205,19 @@ impl Tr {
     }
 
     pub fn detail_bytes(self, n: u64) -> String {
-        format!("{n} byte")
+        const MB: u64 = 1024 * 1024;
+        if n < MB {
+            return format!("{n} byte");
+        }
+        let tenths = n.saturating_mul(10) / MB;
+        format!("{}.{} MB", tenths / 10, tenths % 10)
     }
 
-    pub fn detail_too_large(self, mb: u64) -> String {
+    pub fn detail_too_large(self, size: &str) -> String {
         choose!(
             self,
-            format!("File troppo grande per il diff ({mb} MB)"),
-            format!("File too large to diff ({mb} MB)")
+            format!("File troppo grande per il diff ({size})"),
+            format!("File too large to diff ({size})")
         )
     }
 
@@ -245,6 +250,14 @@ impl Tr {
             self,
             format!(" (mostrati i {shown} più recenti)"),
             format!(" ({shown} most recent shown)")
+        )
+    }
+
+    pub fn search_capped(self, repos: usize, limit: usize) -> String {
+        choose!(
+            self,
+            format!("{}: solo i {limit} commit più recenti", self.n_repos(repos)),
+            format!("{}: only the {limit} most recent commits", self.n_repos(repos))
         )
     }
 

@@ -4,8 +4,8 @@ Le operazioni di massa agiscono su più repository del workspace in una volta. S
 toolbar (**Fetch All**, **Pull All**, **Push All**), dal menu **Bulk ops** o da **Workspace → Operazioni di
 massa**, oppure dalla command palette.
 
-Agiscono sui repository **selezionati** nella dashboard (Ctrl+clic, Maiusc+clic) o, senza selezione, su tutto
-il workspace. I repository che non sono presenti sul disco vengono saltati.
+Agiscono sui repository **selezionati** nella dashboard (Ctrl+clic, Maiusc+clic) o, senza selezione, su quelli
+visibili: tutto il workspace, o solo i repository che passano il filtro. I repository che non sono presenti sul disco vengono saltati.
 
 ## Anteprima
 

@@ -92,7 +92,7 @@ enum Plan {
 pub struct BulkDialog {
     pub kind: BulkKind,
     targets: Vec<RepoEntry>,
-    /// Per ogni repo: (il percorso esiste, è una cartella). Letto all'apertura e non a ogni frame dell'anteprima.
+    /// Per ogni repo: (il percorso esiste, è una cartella). Per il clone una cartella vuota vale come assente. Letto all'apertura e non a ogni frame dell'anteprima.
     on_disk: Vec<(bool, bool)>,
     scope: String,
     name: String,
@@ -139,7 +139,11 @@ impl BulkDialog {
     pub fn new(kind: BulkKind, targets: Vec<RepoEntry>, scope: String, recent_commands: Vec<String>) -> Self {
         let on_disk = targets
             .iter()
-            .map(|e| std::fs::metadata(&e.path).map_or((false, false), |m| (true, m.is_dir())))
+            .map(|e| match std::fs::metadata(&e.path) {
+                Ok(_) if kind == BulkKind::Clone && coordinated::can_clone_into(&e.path) => (false, true),
+                Ok(m) => (true, m.is_dir()),
+                Err(_) => (false, false),
+            })
             .collect();
         Self {
             kind,

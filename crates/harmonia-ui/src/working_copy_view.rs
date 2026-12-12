@@ -4,7 +4,7 @@
 //! distruttive (scartare modifiche, cancellare file non tracciati) chiedono conferma dicendo cosa si perde.
 
 use harmonia_i18n::tr;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 use egui::text::{LayoutJob, TextFormat};
@@ -931,7 +931,12 @@ impl WorkingCopyView {
             .collect();
         // File scelti passati all'altra lista o spariti (dopo uno stage, un commit...).
         let side = if self.marked_staged { &staged } else { &unstaged };
-        self.marked.retain(|p| side.iter().any(|f| &f.path == p));
+        if self.marked.len() > 1 {
+            let present: HashSet<&GitPath> = side.iter().map(|f| &f.path).collect();
+            self.marked.retain(|p| present.contains(p));
+        } else {
+            self.marked.retain(|p| side.iter().any(|f| &f.path == p));
+        }
         // Nessuna scelta (apertura, file spostato da una scrittura): vale il file mostrato.
         if self.marked.is_empty()
             && let Some(sel) = &self.selected
@@ -941,8 +946,10 @@ impl WorkingCopyView {
             self.file_anchor = Some(sel.path.clone());
         }
         self.keyboard(ui, &staged, &unstaged, ctx);
-        let marked_staged = self.marked_files(true, &staged);
-        let marked_unstaged = self.marked_files(false, &unstaged);
+        let staged_flags = self.marked_flags(true, &staged);
+        let unstaged_flags = self.marked_flags(false, &unstaged);
+        let marked_staged = self.marked_files(true, &staged, &staged_flags);
+        let marked_unstaged = self.marked_files(false, &unstaged, &unstaged_flags);
         let scroll = std::mem::take(&mut self.scroll_to_selected);
 
         egui::ScrollArea::vertical()
@@ -979,11 +986,7 @@ impl WorkingCopyView {
                         }
                     },
                 );
-                for f in &staged {
-                    if let Some(action) = self.file_row(ui, theme, f, true, busy, scroll) {
-                        self.handle_row(action, f, &staged, ctx);
-                    }
-                }
+                self.file_rows(ui, theme, (&staged, &staged_flags), true, (busy, scroll), ctx);
                 ui.add_space(8.0);
                 crate::layout::header_row(
                     ui,
@@ -1032,15 +1035,72 @@ impl WorkingCopyView {
                         }
                     },
                 );
-                for f in &unstaged {
-                    if let Some(action) = self.file_row(ui, theme, f, false, busy, scroll) {
-                        self.handle_row(action, f, &unstaged, ctx);
-                    }
-                }
+                let list = (unstaged.as_slice(), unstaged_flags.as_slice());
+                self.file_rows(ui, theme, list, false, (busy, scroll), ctx);
                 if status.files.is_empty() {
                     ui.label(RichText::new(tr().wc_no_changes()).color(muted));
                 }
             });
+    }
+
+    /// Righe di una lista di file. Si disegnano solo quelle in vista: una working copy può averne migliaia. `flags`:
+    /// per ogni file, se è tra quelli scelti.
+    fn file_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        (list, flags): (&[&FileStatus], &[bool]),
+        staged: bool,
+        (busy, scroll): (bool, bool),
+        ctx: &egui::Context,
+    ) {
+        if list.is_empty() {
+            return;
+        }
+        let text_h = ui
+            .text_style_height(&egui::TextStyle::Body)
+            .max(ui.text_style_height(&egui::TextStyle::Monospace));
+        let gap = ui.spacing().item_spacing.y;
+        let row_h = (text_h + 2.0 * ui.spacing().button_padding.y)
+            .max(ui.spacing().interact_size.y)
+            .ceil();
+        let pitch = row_h + gap;
+        #[allow(clippy::cast_precision_loss)]
+        let height = pitch * list.len() as f32 - gap;
+        let (_, area) = ui.allocate_space(vec2(ui.available_width(), height));
+        let row_rect = |i: usize| {
+            #[allow(clippy::cast_precision_loss)]
+            let top = area.top() + i as f32 * pitch;
+            egui::Rect::from_min_size(egui::pos2(area.left(), top), vec2(area.width(), row_h))
+        };
+        if scroll && let Some(i) = list.iter().position(|f| self.is_showing(f, staged)) {
+            ui.scroll_to_rect(row_rect(i), None);
+        }
+        let clip = ui.clip_rect();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (first, last) = (
+            ((clip.top() - area.top()) / pitch).floor().max(0.0) as usize,
+            ((clip.bottom() - area.top()) / pitch).ceil().max(0.0) as usize,
+        );
+        for i in first..last.min(list.len()) {
+            let f = list[i];
+            let mut row = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(("wc-file", staged, &f.path))
+                    .max_rect(row_rect(i)),
+            );
+            if let Some(action) = self.file_row(&mut row, theme, f, staged, busy, flags[i]) {
+                self.handle_row(action, f, list, ctx);
+            }
+        }
+    }
+
+    /// Il file è quello mostrato nel diff (o la cartella da cui lo si è aperto).
+    fn is_showing(&self, f: &FileStatus, staged: bool) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|s| s.path == f.path && s.staged == staged)
+            || (!staged && self.folder_back.as_ref() == Some(&f.path))
     }
 
     /// Mette in stage i file. Per quelli in conflitto `git add` vale come «risolto»: come con «Segna come
@@ -1064,13 +1124,27 @@ impl WorkingCopyView {
     }
 
     /// File scelti di una lista, se sono più di uno (altrimenti i bottoni della lista agiscono su tutti).
-    fn marked_files<'a>(&self, staged: bool, list: &[&'a FileStatus]) -> Option<Vec<&'a FileStatus>> {
+    fn marked_files<'a>(
+        &self,
+        staged: bool,
+        list: &[&'a FileStatus],
+        flags: &[bool],
+    ) -> Option<Vec<&'a FileStatus>> {
         (self.marked_staged == staged && self.marked.len() > 1).then(|| {
             list.iter()
-                .filter(|f| self.marked.contains(&f.path))
-                .copied()
+                .zip(flags)
+                .filter_map(|(f, marked)| marked.then_some(*f))
                 .collect()
         })
+    }
+
+    /// Per ogni file di una lista, se è tra quelli scelti.
+    fn marked_flags(&self, staged: bool, list: &[&FileStatus]) -> Vec<bool> {
+        if self.marked_staged != staged {
+            return vec![false; list.len()];
+        }
+        let marked: HashSet<&GitPath> = self.marked.iter().collect();
+        list.iter().map(|f| marked.contains(&f.path)).collect()
     }
 
     fn is_marked(&self, path: &GitPath, staged: bool) -> bool {
@@ -1168,8 +1242,11 @@ impl WorkingCopyView {
         ctx: &egui::Context,
     ) {
         use egui::{Key, Modifiers};
-        // Con un modale aperto (stash, branch...) i tasti sono suoi: Esc che lo chiude non deve azzerare la scelta.
-        if ui.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some()) || self.confirm.is_some() {
+        // Con un modale o un menu aperto i tasti sono suoi: Esc che lo chiude non deve azzerare la scelta.
+        if ui.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
+            || self.confirm.is_some()
+            || egui::Popup::is_any_open(ctx)
+        {
             return;
         }
         let Some(sel) = self.selected.clone() else { return };
@@ -1238,10 +1315,8 @@ impl WorkingCopyView {
             RowAction::Stage | RowAction::Unstage | RowAction::Discard
                 if self.is_marked(&path, side) && self.marked.len() > 1 =>
             {
-                list.iter()
-                    .filter(|x| self.marked.contains(&x.path))
-                    .copied()
-                    .collect()
+                let flags = self.marked_flags(side, list);
+                self.marked_files(side, list, &flags).unwrap_or_default()
             }
             _ => vec![f],
         };
@@ -1264,7 +1339,7 @@ impl WorkingCopyView {
         f: &FileStatus,
         staged: bool,
         busy: bool,
-        scroll: bool,
+        marked: bool,
     ) -> Option<RowAction> {
         let change = if staged {
             f.staged.as_ref()
@@ -1283,12 +1358,7 @@ impl WorkingCopyView {
             };
             (c.letter().to_string(), color)
         };
-        let showing = self
-            .selected
-            .as_ref()
-            .is_some_and(|s| s.path == f.path && s.staged == staged)
-            || (!staged && self.folder_back.as_ref() == Some(&f.path));
-        let is_selected = showing || self.is_marked(&f.path, staged);
+        let is_selected = marked || self.is_showing(f, staged);
         let mut action = None;
         ui.horizontal(|ui| {
             let (button, hint) = if staged {
@@ -1331,9 +1401,6 @@ impl WorkingCopyView {
             let response = ui
                 .add(egui::Button::selectable(is_selected, job).truncate())
                 .on_hover_text(f.path.display());
-            if scroll && showing {
-                response.scroll_to_me(None);
-            }
             if response.clicked() {
                 let modifiers = ui.input(|i| i.modifiers);
                 action = Some(RowAction::Select { staged, modifiers });
@@ -2215,8 +2282,13 @@ impl WorkingCopyView {
             pane_note(ui, RichText::new(tr().conflict_reading()).color(muted));
             return;
         };
-        let segments = match &state.segments {
-            Ok(s) => s.clone(),
+        let ConflictState {
+            segments,
+            choices,
+            text: original,
+        } = state;
+        let segments = match segments {
+            Ok(s) => &*s,
             Err(e) => {
                 pane_note(
                     ui,
@@ -2226,8 +2298,8 @@ impl WorkingCopyView {
                 return;
             }
         };
-        let total = state.choices.len();
-        let chosen = state.choices.iter().filter(|c| c.is_some()).count();
+        let total = choices.len();
+        let chosen = choices.iter().filter(|c| c.is_some()).count();
         let mut save = false;
         crate::layout::wrapped_header(ui, |ui| {
             ui.label(tr().conflict_progress(chosen, total));
@@ -2247,13 +2319,13 @@ impl WorkingCopyView {
             .id_salt("conflict")
             .auto_shrink(false)
             .show(ui, |ui| {
-                for segment in &segments {
+                for segment in segments {
                     match segment {
                         Segment::Common(text) => common_text(ui, theme, text, &font),
                         Segment::Conflict(c) => {
                             let i = block;
                             block += 1;
-                            let choice = &mut state.choices[i];
+                            let choice = &mut choices[i];
                             let border = if choice.is_some() {
                                 theme.status.ok
                             } else {
@@ -2335,8 +2407,8 @@ impl WorkingCopyView {
                     }
                 }
             });
-        if save && let Some(text) = harmonia_core::conflict::resolve(&segments, &state.choices) {
-            let original = std::mem::take(&mut state.text);
+        if save && let Some(text) = harmonia_core::conflict::resolve(segments, choices) {
+            let original = std::mem::take(original);
             let (p, full) = (path.clone(), self.full_path(&path));
             self.submit(tr().conflict_resolved_label(), false, ctx, move |b, r| {
                 // Modificato altrove nel frattempo (editor, merge tool): scriverci sopra perderebbe quelle modifiche.

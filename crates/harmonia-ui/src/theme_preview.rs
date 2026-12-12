@@ -1,5 +1,5 @@
 //! Schermata campione con i token di dominio del tema attivo (stato, ref, diff, lane del grafo).
-//! Diventerà l'anteprima live dell'editor di temi (M5b).
+//! È l'anteprima live dell'editor di temi.
 
 use egui::{Frame, Margin, RichText, Sense, Stroke, Vec2};
 use harmonia_i18n::tr;

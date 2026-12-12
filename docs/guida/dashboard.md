@@ -32,7 +32,8 @@ Ctrl+clic e Maiusc+clic selezionano più repository. *Tutti* (o Ctrl+A, fuori da
 repository visibili, con il filtro applicato; *Nessuno* azzera la selezione.
 
 Con una selezione attiva, Fetch All, Pull All, Push All e le [operazioni di massa](operazioni-di-massa.md)
-agiscono solo sui repository selezionati; senza selezione agiscono su tutto il workspace.
+agiscono solo sui repository selezionati; senza selezione agiscono su quelli visibili, cioè su tutto il workspace
+se non c'è un filtro.
 
 ## Ricerca
 

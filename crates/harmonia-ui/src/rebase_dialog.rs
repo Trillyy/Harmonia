@@ -140,6 +140,14 @@ impl RebaseDialog {
         }));
     }
 
+    /// L'utente ha cambiato qualcosa (ordine, azioni, messaggi).
+    fn dirty(&self) -> bool {
+        let Some(Ok(rows)) = &self.rows else { return false };
+        rows.iter()
+            .zip(&self.original)
+            .any(|(r, id)| r.commit.summary.id != *id || r.kind != Kind::Pick || r.edited)
+    }
+
     /// Ruoli in ordine di visualizzazione (dal più recente). Si scorre in ordine di applicazione (dal più vecchio).
     fn roles(rows: &[Row]) -> Vec<Role> {
         let mut roles = vec![Role::default(); rows.len()];
@@ -279,7 +287,8 @@ impl RebaseDialog {
                 }
             });
         });
-        if modal.should_close() && matches!(response, Response::None) {
+        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+        if modal.should_close() && matches!(response, Response::None) && !self.dirty() {
             response = Response::Close;
         }
         response

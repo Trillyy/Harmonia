@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use egui::{Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
 use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
+use harmonia_workspace::coordinated;
 use harmonia_workspace::model::same_path;
 use harmonia_workspace::ops::{RepoSnapshot, snapshot_op};
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry, Workspace, WorkspaceId};
@@ -35,7 +36,7 @@ struct Row {
     key: String,
     /// Nome in minuscolo, per l'ordinamento.
     name_lower: String,
-    /// Ha un URL ma la cartella non c'è (da clonare). Si controlla quando la riga cambia, non a ogni frame.
+    /// Ha un URL ma la cartella non c'è o è vuota (da clonare). Si controlla quando la riga cambia, non a ogni frame.
     missing: bool,
 }
 
@@ -55,7 +56,7 @@ impl Row {
 
     /// Ricalcola i testi per filtro e ordinamento e la presenza sul disco (dopo un cambio di entry o di stato).
     fn update_keys(&mut self) {
-        self.missing = self.entry.url.is_some() && !self.entry.path.exists();
+        self.missing = self.entry.url.is_some() && coordinated::can_clone_into(&self.entry.path);
         let branch = snapshot(self).map(RepoSnapshot::branch).unwrap_or_default();
         self.name_lower = self.entry.name().to_lowercase();
         self.key = format!("{} {} {}", self.name_lower, branch, self.entry.tags.join(" ")).to_lowercase();
@@ -114,7 +115,7 @@ pub struct DashboardView {
     order: Vec<usize>,
     /// Filtro e ordinamento con cui è stato calcolato `order`; `None`: da ricalcolare.
     order_for: Option<(Filter, (SortKey, bool))>,
-    /// Repo selezionati (Ctrl/Maiusc+clic): le operazioni di massa agiscono su questi, o su tutti se vuota.
+    /// Repo selezionati (Ctrl/Maiusc+clic): le operazioni di massa agiscono su questi, o su quelli visibili se vuota.
     selection: Vec<PathBuf>,
     /// Ultima riga cliccata senza Maiusc (inizio degli intervalli).
     anchor: Option<PathBuf>,
@@ -217,6 +218,7 @@ impl DashboardView {
         self.full_load = None;
         let entries = self.rows.iter().map(|r| r.entry.clone()).collect();
         self.load(entries, ctx);
+        self.search.reload_timeline();
     }
 
     pub fn refresh_repo(&mut self, path: &Path, ctx: &egui::Context) {
@@ -257,7 +259,27 @@ impl DashboardView {
             .and_then(snapshot)
     }
 
-    /// Repo su cui agiscono le operazioni di massa con una descrizione dell'ambito.
+    /// Parole del filtro in minuscolo.
+    fn filter_words(&self) -> Vec<String> {
+        let text = self.filter.text.to_lowercase();
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    pub fn repo_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Perché un'operazione di massa non avrebbe repo su cui agire, se è così.
+    pub fn no_targets(&self) -> Option<&'static str> {
+        if self.rows.is_empty() {
+            return Some(tr().dash_empty());
+        }
+        let words = self.filter_words();
+        (!self.rows.iter().any(|r| Self::passes(r, &words))).then(|| tr().dash_no_match())
+    }
+
+    /// Repo su cui agiscono le operazioni di massa con una descrizione dell'ambito: quelli selezionati o, senza
+    /// selezione, quelli visibili (tutti, se non c'è un filtro).
     pub fn targets(&self) -> (Vec<RepoEntry>, String) {
         let selected: Vec<&Row> = self
             .rows
@@ -265,10 +287,14 @@ impl DashboardView {
             .filter(|r| self.is_selected(&r.entry.path))
             .collect();
         let (rows, scope) = if selected.is_empty() {
-            (
-                self.rows.iter().collect::<Vec<_>>(),
-                tr().dash_scope_all(self.rows.len()),
-            )
+            let words = self.filter_words();
+            let visible: Vec<&Row> = self.rows.iter().filter(|r| Self::passes(r, &words)).collect();
+            let scope = if visible.len() == self.rows.len() {
+                tr().dash_scope_all(visible.len())
+            } else {
+                tr().dash_scope_filtered(visible.len())
+            };
+            (visible, scope)
         } else {
             let n = selected.len();
             (selected, tr().dash_scope_selected(n))
@@ -324,10 +350,6 @@ impl DashboardView {
             self.selection = vec![path.clone()];
         }
         self.anchor = Some(path);
-    }
-
-    pub fn entries(&self) -> Vec<RepoEntry> {
-        self.rows.iter().map(|r| r.entry.clone()).collect()
     }
 
     pub fn remote_names(&self) -> Vec<String> {
@@ -429,8 +451,8 @@ impl DashboardView {
     }
 
     /// La riga passa il filtro? `words`: parole del filtro in minuscolo, tutte richieste.
-    fn passes(row: &Row, words: &[&str]) -> bool {
-        words.iter().all(|w| row.key.contains(w))
+    fn passes(row: &Row, words: &[String]) -> bool {
+        words.iter().all(|w| row.key.contains(w.as_str()))
     }
 
     /// Seleziona tutti i repo visibili (filtro applicato).
@@ -462,8 +484,7 @@ impl DashboardView {
     }
 
     fn ordered(&self) -> Vec<usize> {
-        let text = self.filter.text.to_lowercase();
-        let words: Vec<&str> = text.split_whitespace().collect();
+        let words = self.filter_words();
         let mut idx: Vec<usize> = (0..self.rows.len())
             .filter(|&i| Self::passes(&self.rows[i], &words))
             .collect();
@@ -546,9 +567,14 @@ impl DashboardView {
             ui.separator();
             let n = self.selection.len();
             let (text, help) = if n == 0 {
+                let scope = if self.filter.text.trim().is_empty() {
+                    tr().dash_no_selection()
+                } else {
+                    tr().dash_no_selection_filtered()
+                };
                 (
                     tr().dash_no_selection_short().to_owned(),
-                    format!("{}\n{}", tr().dash_no_selection(), tr().dash_selection_help()),
+                    format!("{scope}\n{}", tr().dash_selection_help()),
                 )
             } else {
                 (tr().n_selected_repos(n), tr().dash_selection_help().to_owned())

@@ -118,6 +118,10 @@ impl ReflogView {
         };
         let mut action = None;
         let mut clicked = None;
+        // Le etichette non devono prendere i clic, che vanno alla riga.
+        let text = |ui: &mut egui::Ui, text: RichText| {
+            ui.add(egui::Label::new(text).selectable(false).truncate());
+        };
         let row_h = ui.spacing().interact_size.y;
         TableBuilder::new(ui)
             .id_salt("reflog")
@@ -147,16 +151,16 @@ impl ReflogView {
                     row.set_selected(self.selected == Some(index));
                     let detail = short_shas(entry.message.split_once(": ").map_or("", |(_, rest)| rest));
                     row.col(|ui| {
-                        ui.label(RichText::new(tr().format_date_time(entry.time)).color(muted));
+                        text(ui, RichText::new(tr().format_date_time(entry.time)).color(muted));
                     });
                     row.col(|ui| {
-                        ui.label(RichText::new(entry.action()).color(theme.ui.text));
+                        text(ui, RichText::new(entry.action()).color(theme.ui.text));
                     });
                     row.col(|ui| {
-                        ui.label(RichText::new(entry.id.short(8)).monospace().color(muted));
+                        text(ui, RichText::new(entry.id.short(8)).monospace().color(muted));
                     });
                     row.col(|ui| {
-                        ui.add(egui::Label::new(RichText::new(detail).color(theme.ui.text)).truncate());
+                        text(ui, RichText::new(detail).color(theme.ui.text));
                     });
                     let response = row.response();
                     if response.clicked() {

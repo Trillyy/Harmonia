@@ -75,6 +75,8 @@ pub struct ThemeEditor {
     import_text: String,
     show_import: bool,
     confirm_delete: bool,
+    /// Chiusura chiesta con modifiche non salvate: si chiede conferma.
+    confirm_close: bool,
     message: Option<(bool, String)>,
 }
 
@@ -99,6 +101,7 @@ impl ThemeEditor {
             import_text: String::new(),
             show_import: false,
             confirm_delete: false,
+            confirm_close: false,
             message: None,
         };
         editor.select(set, active);
@@ -123,6 +126,15 @@ impl ThemeEditor {
     /// Tema da mostrare a tutta l'app mentre l'editor è aperto.
     pub fn preview(&self) -> Option<Arc<Theme>> {
         self.preview.clone()
+    }
+
+    fn window_id() -> egui::Id {
+        egui::Id::unique("theme-editor-window")
+    }
+
+    /// Porta davanti la finestra, se è coperta da un'altra.
+    pub fn bring_to_front(ctx: &egui::Context) {
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
     }
 
     fn dirty(&self) -> bool {
@@ -189,7 +201,7 @@ impl ThemeEditor {
         let mut open = true;
         let mut event = None;
         egui::Window::new(tr().te_title())
-            .id(egui::Id::unique("theme-editor-window"))
+            .id(Self::window_id())
             .open(&mut open)
             .default_size([900.0, 640.0])
             .max_width(ctx.content_rect().width() - 40.0)
@@ -197,11 +209,41 @@ impl ThemeEditor {
             .resizable(true)
             .collapsible(false)
             .show(ctx, |ui| event = self.contents(ui, set, theme));
+        if !open && self.dirty() {
+            self.confirm_close = true;
+            open = true;
+        }
+        if self.confirm_close && self.confirm_close_dialog(ctx) {
+            open = false;
+        }
         if !open {
             self.preview = None;
             return Some(EditorEvent::Closed);
         }
         event
+    }
+
+    /// Conferma della chiusura con modifiche non salvate. `true` se va chiuso.
+    fn confirm_close_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let mut discard = false;
+        let modal = egui::Modal::new(egui::Id::unique("theme-editor-close")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(tr().confirm());
+            ui.label(tr().te_unsaved());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr().te_close_without_saving()).clicked() {
+                    discard = true;
+                }
+                if ui.button(tr().back()).clicked() {
+                    self.confirm_close = false;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.confirm_close = false;
+        }
+        discard
     }
 
     fn contents(&mut self, ui: &mut egui::Ui, set: &ThemeSet, theme: &Theme) -> Option<EditorEvent> {

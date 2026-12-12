@@ -9,7 +9,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::bulk::RepoOp;
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
-use crate::failure_view::{FailureWindow, details_button};
+use crate::failure_view::{FailureWindow, details_button, output_button};
 use crate::toast::Kind;
 
 #[derive(Debug)]
@@ -74,7 +74,7 @@ impl BulkRun {
     }
 
     /// Una volta sola, a operazione finita: la notifica da mostrare per un'operazione su un solo repo.
-    /// Se è fallita apre il report (l'errore completo sta lì) e non restituisce niente.
+    /// Se è fallita, o ha un output su più righe, apre il report (il testo completo sta lì) e non restituisce niente.
     pub fn take_notice(&mut self) -> Option<(Kind, String, String)> {
         if self.notified || !self.single || !self.bulk.is_finished() {
             return None;
@@ -88,7 +88,8 @@ impl BulkRun {
             };
             (detail.0, s.label.clone(), detail.1)
         });
-        if kind == Kind::Error {
+        // Anche l'output di un comando, su più righe, si legge nel report e non in una notifica.
+        if kind == Kind::Error || detail.trim().lines().nth(1).is_some() {
             self.visible = true;
             return None;
         }
@@ -187,7 +188,10 @@ impl BulkRun {
                                 let msg = p.as_ref().map_or(String::new(), |p| p.message.clone());
                                 (tr().report_running(), theme.ui.accent, msg, None)
                             }
-                            ItemState::Done(Outcome::Ok(text)) => ("OK", theme.status.ok, text.clone(), None),
+                            ItemState::Done(Outcome::Ok(text)) => {
+                                let last = text.trim_end().lines().last().unwrap_or_default();
+                                ("OK", theme.status.ok, last.to_owned(), None)
+                            }
                             ItemState::Done(Outcome::Skipped(why)) => {
                                 (tr().report_skipped(), theme.ui.warning, why.clone(), None)
                             }
@@ -204,11 +208,16 @@ impl BulkRun {
                             ui.label(RichText::new(tag).small().strong().color(color));
                         });
                         row.col(|ui| {
-                            if let ItemState::Done(Outcome::Failed(e)) = &item.state {
-                                let what = format!("{} · {}", s.label, item.repo.name());
-                                if let Some(w) = details_button(ui, &what, e, &item.failures) {
-                                    details = Some(w);
+                            let what = || format!("{} · {}", s.label, item.repo.name());
+                            let window = match &item.state {
+                                ItemState::Done(Outcome::Failed(e)) => {
+                                    details_button(ui, &what(), e, &item.failures)
                                 }
+                                ItemState::Done(Outcome::Ok(text)) => output_button(ui, &what(), text),
+                                _ => None,
+                            };
+                            if window.is_some() {
+                                details = window;
                             }
                             let label = ui
                                 .add(egui::Label::new(RichText::new(detail).color(theme.ui.text)).truncate());

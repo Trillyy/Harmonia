@@ -30,6 +30,8 @@ strings! {
     te_tab_contrast => "Contrasto", "Contrast";
     te_save_and_use => "Salva e usa", "Save and use";
     te_discard_changes => "Annulla modifiche", "Discard changes";
+    te_unsaved => "Il tema ha modifiche non salvate: chiudendo l'editor si perdono.", "The theme has unsaved changes: closing the editor loses them.";
+    te_close_without_saving => "Chiudi senza salvare", "Close without saving";
     te_confirm_delete => "Conferma eliminazione", "Confirm deletion";
     te_delete => "Elimina…", "Delete…";
     te_palette_help => "Colori di base: i token che li usano ($nome) cambiano insieme.", "Base colors: tokens that use them ($name) change together.";

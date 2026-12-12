@@ -105,6 +105,8 @@ pub struct SearchView {
     body: Option<(String, Pending<Vec<CommitSummary>>)>,
     body_hits: Vec<Row>,
     body_failures: Failures,
+    /// Repo con più risultati di [`MAX_BODY_HITS_PER_REPO`].
+    body_capped: usize,
     /// Intervallo della timeline: giorni dal 1970 nell'ora locale, estremi inclusi.
     timeline_from: i64,
     timeline_to: i64,
@@ -114,6 +116,8 @@ pub struct SearchView {
     timeline: Option<Pending<Vec<CommitSummary>>>,
     timeline_rows: Vec<Row>,
     timeline_failures: Failures,
+    /// Repo con più commit di [`TIMELINE_PER_REPO`] nell'intervallo.
+    timeline_capped: usize,
     timeline_loaded: bool,
 }
 
@@ -143,12 +147,14 @@ impl SearchView {
             body: None,
             body_hits: Vec::new(),
             body_failures: Failures::new(),
+            body_capped: 0,
             timeline_from: today - TIMELINE_DEFAULT_DAYS,
             timeline_to: today,
             timeline_today: today,
             timeline: None,
             timeline_rows: Vec::new(),
             timeline_failures: Failures::new(),
+            timeline_capped: 0,
             timeline_loaded: false,
         }
     }
@@ -193,15 +199,21 @@ impl SearchView {
         self.indexing.push(Pending::new(bulk, n));
     }
 
-    /// I ref di un repo sono cambiati: il suo indice va ricostruito (solo se la ricerca è già stata usata).
+    /// La timeline si rilegge la prossima volta che è in vista.
+    pub fn reload_timeline(&mut self) {
+        self.timeline_loaded = false;
+    }
+
+    /// I ref di un repo sono cambiati: la timeline va riletta e il suo indice ricostruito (solo se la ricerca è già
+    /// stata usata).
     pub fn invalidate(&mut self, path: &Path, ctx: &egui::Context) {
+        self.reload_timeline();
         if self.index_started.is_none() {
             return;
         }
         if let Some(entry) = self.entries.iter().find(|e| same_path(&e.path, path)).cloned() {
             self.start_indexing(vec![entry], ctx);
         }
-        self.timeline_loaded = false;
     }
 
     fn ensure_index(&mut self, ctx: &egui::Context) {
@@ -295,10 +307,19 @@ impl SearchView {
         if let Some((_, pending)) = &mut self.body {
             for (repo, outcome) in pending.drain() {
                 match outcome {
-                    Outcome::Ok(commits) => self.body_hits.extend(commits.into_iter().map(|commit| Row {
-                        repo: repo.clone(),
-                        commit,
-                    })),
+                    Outcome::Ok(commits) => {
+                        self.body_capped += usize::from(commits.len() > MAX_BODY_HITS_PER_REPO);
+                        self.body_hits
+                            .extend(
+                                commits
+                                    .into_iter()
+                                    .take(MAX_BODY_HITS_PER_REPO)
+                                    .map(|commit| Row {
+                                        repo: repo.clone(),
+                                        commit,
+                                    }),
+                            );
+                    }
                     Outcome::Failed(e) => {
                         self.body_failures.insert(repo.path.clone(), e);
                     }
@@ -311,10 +332,12 @@ impl SearchView {
             for (repo, outcome) in pending.drain() {
                 match outcome {
                     Outcome::Ok(commits) => {
-                        self.timeline_rows.extend(commits.into_iter().map(|commit| Row {
-                            repo: repo.clone(),
-                            commit,
-                        }))
+                        self.timeline_capped += usize::from(commits.len() > TIMELINE_PER_REPO);
+                        self.timeline_rows
+                            .extend(commits.into_iter().take(TIMELINE_PER_REPO).map(|commit| Row {
+                                repo: repo.clone(),
+                                commit,
+                            }));
                     }
                     Outcome::Failed(e) => {
                         self.timeline_failures.insert(repo.path.clone(), e);
@@ -337,6 +360,7 @@ impl SearchView {
         }
         self.body_hits.clear();
         self.body_failures.clear();
+        self.body_capped = 0;
     }
 
     /// Ricerca nel corpo dei messaggi con git, sui repo che passano `repo:`.
@@ -356,7 +380,9 @@ impl SearchView {
             .cloned()
             .collect();
         let ctx = ctx.clone();
-        let op = search::grep_op(Arc::clone(&self.backend), words, authors, MAX_BODY_HITS_PER_REPO);
+        // Uno in più del limite, per sapere se ce ne sono altri.
+        let limit = MAX_BODY_HITS_PER_REPO + 1;
+        let op = search::grep_op(Arc::clone(&self.backend), words, authors, limit);
         let n = entries.len();
         let bulk = Bulk::start(
             &self.runner,
@@ -377,9 +403,10 @@ impl SearchView {
         let until = harmonia_i18n::local_day_start(self.timeline_to + 1) - 1;
         self.timeline_rows.clear();
         self.timeline_failures.clear();
+        self.timeline_capped = 0;
         self.timeline_loaded = true;
         let ctx = ctx.clone();
-        let op = search::timeline_op(Arc::clone(&self.backend), since, until, TIMELINE_PER_REPO);
+        let op = search::timeline_op(Arc::clone(&self.backend), since, until, TIMELINE_PER_REPO + 1);
         let n = self.entries.len();
         let bulk = Bulk::start(
             &self.runner,
@@ -470,6 +497,7 @@ impl SearchView {
                     ui.spinner();
                 }
                 ui.label(RichText::new(tr().search_body_results(text, self.body_hits.len())).strong());
+                capped_note(ui, theme, self.body_capped, MAX_BODY_HITS_PER_REPO);
                 failures_note(ui, theme, &self.body_failures);
             });
             open = open.or(results_table(ui, theme, "body-hits", &self.body_hits, 1.0));
@@ -515,12 +543,24 @@ impl SearchView {
                     .small()
                     .color(theme.ui.text_muted),
             );
+            capped_note(ui, theme, self.timeline_capped, TIMELINE_PER_REPO);
             failures_note(ui, theme, &self.timeline_failures);
         });
         if changed || !self.timeline_loaded {
             self.start_timeline(&ctx);
         }
         results_table(ui, theme, "timeline", &self.timeline_rows, 1.0)
+    }
+}
+
+/// Di quanti repo si vedono solo i commit più recenti, per il limite `limit`.
+fn capped_note(ui: &mut egui::Ui, theme: &Theme, repos: usize, limit: usize) {
+    if repos > 0 {
+        ui.label(
+            RichText::new(tr().search_capped(repos, limit))
+                .small()
+                .color(theme.ui.warning),
+        );
     }
 }
 

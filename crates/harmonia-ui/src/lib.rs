@@ -187,11 +187,16 @@ impl HarmoniaApp {
         let watcher = {
             let flag = Arc::clone(&themes_changed);
             let ctx = cc.egui_ctx.clone();
-            DirWatcher::new(&dirs.themes(), false, Duration::from_millis(150), move |paths| {
-                tracing::debug!(?paths, "cartella temi modificata");
-                flag.store(true, Ordering::Release);
-                ctx.request_repaint();
-            })
+            DirWatcher::new(
+                &dirs.themes(),
+                false,
+                Duration::from_millis(150),
+                move |changes| {
+                    tracing::debug!(?changes, "cartella temi modificata");
+                    flag.store(true, Ordering::Release);
+                    ctx.request_repaint();
+                },
+            )
             .inspect_err(|error| tracing::warn!(%error, "hot-reload dei temi non disponibile"))
             .ok()
         };
@@ -578,8 +583,12 @@ impl HarmoniaApp {
                 net_dialog::Kind::Pull(_) => "Pull",
                 net_dialog::Kind::Push { .. } => "Push",
             };
-            self.toasts
-                .push(toast::Kind::Warning, title, tr().repo_reading_status());
+            match self.repo.as_ref().and_then(repo_view::RepoView::read_error) {
+                Some(error) => self.toasts.push(toast::Kind::Error, title, error),
+                None => self
+                    .toasts
+                    .push(toast::Kind::Warning, title, tr().repo_reading_status()),
+            }
             return;
         };
         self.net_dialog = Some(net_dialog::NetDialog::new(kind, info));
@@ -589,6 +598,9 @@ impl HarmoniaApp {
         let Some(d) = &self.dashboard else { return };
         let (targets, scope) = if kind == bulk_dialog::BulkKind::Clone {
             (d.missing_entries(), tr().clone_missing_scope().to_owned())
+        } else if let Some(reason) = d.no_targets() {
+            self.toasts.push(toast::Kind::Warning, kind.title(), reason);
+            return;
         } else {
             d.targets()
         };
@@ -646,7 +658,8 @@ impl HarmoniaApp {
         ));
     }
 
-    /// Repo su cui agisce il Fetch della toolbar: tutto il workspace in dashboard, il repo aperto altrimenti.
+    /// Nome da mostrare e repo su cui agisce il Fetch della toolbar: in dashboard quelli delle operazioni di massa
+    /// (selezionati, o visibili se non c'è una selezione), altrimenti il repo aperto.
     fn fetch_targets(&self) -> Option<(String, Vec<RepoEntry>)> {
         match self.center {
             Center::Dashboard => {
@@ -656,14 +669,41 @@ impl HarmoniaApp {
                     .as_ref()
                     .and_then(|id| self.workspaces.get(id))
                     .map_or("", |w| &w.name);
-                Some((tr().fetch_of(name), d.entries()))
+                let (repos, _) = d.targets();
+                if repos.is_empty() {
+                    return None;
+                }
+                let name = if repos.len() == d.repo_count() {
+                    name.to_owned()
+                } else {
+                    format!("{name} · {}", tr().n_repos(repos.len()))
+                };
+                Some((name, repos))
             }
             Center::Repo => {
                 let repo = self.repo.as_ref()?;
                 let entry = RepoEntry::new(repo.path().to_path_buf());
-                Some((tr().fetch_of(&entry.name()), vec![entry]))
+                Some((entry.name(), vec![entry]))
             }
             Center::Welcome => None,
+        }
+    }
+
+    /// C'è almeno un repo su cui fare fetch. Si chiede a ogni frame: non costruisce l'elenco.
+    fn can_fetch(&self) -> bool {
+        match self.center {
+            Center::Dashboard => self.dashboard.as_ref().is_some_and(|d| d.no_targets().is_none()),
+            Center::Repo => self.repo.is_some(),
+            Center::Welcome => false,
+        }
+    }
+
+    /// Fetch da tutti i remote dei repo in [`Self::fetch_targets`].
+    fn start_fetch(&mut self, ctx: &egui::Context) {
+        if let Some((name, repos)) = self.fetch_targets() {
+            let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
+            let label = tr().fetch_of(&name);
+            self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ctx));
         }
     }
 
@@ -688,17 +728,8 @@ impl HarmoniaApp {
             self.warn_net_busy();
             return;
         }
-        let Some((_, repos)) = self.fetch_targets() else {
+        let Some((scope, repos)) = self.fetch_targets() else {
             return;
-        };
-        let scope = match self.center {
-            Center::Dashboard => self
-                .active_ws
-                .as_ref()
-                .and_then(|id| self.workspaces.get(id))
-                .map(|w| w.name.clone())
-                .unwrap_or_default(),
-            _ => repos.first().map(RepoEntry::name).unwrap_or_default(),
         };
         let label = tr().fetch_remote_of(&remote, &scope);
         let op = harmonia_workspace::ops::fetch_remote_text_op(Arc::clone(&self.backend), remote);
@@ -937,7 +968,6 @@ impl HarmoniaApp {
             };
             let run =
                 |r: &egui::Response, a: shortcuts::Action| r.clicked() || (r.enabled() && fired == Some(a));
-            let targets = self.fetch_targets();
             let fetch_label = if self.center == Center::Dashboard {
                 "Fetch All"
             } else {
@@ -948,7 +978,7 @@ impl HarmoniaApp {
             } else {
                 tr().fetch_hint()
             };
-            let can_fetch = targets.is_some() && !busy;
+            let can_fetch = self.can_fetch() && !busy;
             let mut fetch_remote: Option<String> = None;
             let fetch_button = ui
                 .horizontal(|ui| {
@@ -990,19 +1020,11 @@ impl HarmoniaApp {
                     main
                 })
                 .inner;
-            if run(&fetch_button, shortcuts::Action::Fetch)
-                && let Some((label, repos)) = targets
-            {
-                let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
-                self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ui.ctx()));
+            if run(&fetch_button, shortcuts::Action::Fetch) {
+                self.start_fetch(ui.ctx());
             }
             match fetch_remote {
-                Some(r) if r.is_empty() => {
-                    if let Some((label, repos)) = self.fetch_targets() {
-                        let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
-                        self.fetch = Some(BulkRun::start(&self.runner, label, repos, true, op, ui.ctx()));
-                    }
-                }
+                Some(r) if r.is_empty() => self.start_fetch(ui.ctx()),
                 Some(r) => self.start_fetch_remote(r, &ui.ctx().clone()),
                 None => {}
             }
@@ -1131,6 +1153,22 @@ impl HarmoniaApp {
             A::Fetch | A::Pull | A::Push if self.net_busy() && self.center != Center::Welcome => {
                 self.warn_net_busy();
             }
+            A::Fetch if self.center == Center::Dashboard && !self.can_fetch() => {
+                if let Some(reason) = self.dashboard.as_ref().and_then(DashboardView::no_targets) {
+                    self.toasts.push(toast::Kind::Warning, "Fetch", reason);
+                }
+            }
+            // Un'altra scrittura sul repo è in corso: come per le voci del menu, che sono disabilitate.
+            A::Undo if self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy) => {
+                self.toasts
+                    .push(toast::Kind::Warning, tr().action_undo(), tr().wc_busy());
+            }
+            A::Stash
+                if self.center == Center::Repo
+                    && self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy) =>
+            {
+                self.toasts.push(toast::Kind::Warning, "Stash", tr().wc_busy());
+            }
             // Il pulsante è disabilitato senza modifiche: senza avviso la scorciatoia non farebbe niente.
             A::Stash
                 if self.center == Center::Repo
@@ -1219,7 +1257,7 @@ impl HarmoniaApp {
         for action in A::ALL {
             let available = match action {
                 A::Refresh => self.center != Center::Welcome,
-                A::Fetch => self.fetch_targets().is_some(),
+                A::Fetch => self.can_fetch(),
                 A::Pull | A::Push => in_dashboard || in_repo,
                 A::Stash => in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy()),
                 A::Commit => in_repo,
@@ -1381,23 +1419,7 @@ impl HarmoniaApp {
             C::RecentRepo(path) => self.open_recent(&path, ctx),
             C::SingleRepo(path) => self.handle_panel(vec![PanelAction::OpenSingle(path)], ctx),
             C::Theme { id, kind } => {
-                let system = ctx.input(|i| i.raw.system_theme);
-                let a = &mut self.settings.appearance;
-                let wanted = match kind {
-                    ThemeKind::Light => {
-                        a.light_theme = id;
-                        (ThemeMode::Light, egui::Theme::Light)
-                    }
-                    ThemeKind::Dark => {
-                        a.dark_theme = id;
-                        (ThemeMode::Dark, egui::Theme::Dark)
-                    }
-                };
-                // Il tema scelto deve vedersi: si passa alla sua modalità, salvo che il sistema la segua già.
-                if !(a.mode == ThemeMode::System && system == Some(wanted.1)) {
-                    a.mode = wanted.0;
-                }
-                self.save_settings();
+                self.choose_theme(id, kind, ctx);
                 self.apply_theme(ctx);
                 self.warn_theme_covered();
             }
@@ -1473,6 +1495,34 @@ impl HarmoniaApp {
         }
     }
 
+    /// Rende `id` il tema dell'app per il suo tipo e salva. Deve vedersi: si passa alla sua modalità, salvo che il
+    /// sistema la segua già.
+    fn choose_theme(&mut self, id: String, kind: ThemeKind, ctx: &egui::Context) {
+        let system = ctx.input(|i| i.raw.system_theme);
+        let a = &mut self.settings.appearance;
+        // Se un tema modificato è passato da chiaro a scuro (o viceversa), non può restare anche nell'altro posto.
+        let wanted = match kind {
+            ThemeKind::Light => {
+                if a.dark_theme == id {
+                    a.dark_theme = harmonia_theme::BASE_DARK.to_owned();
+                }
+                a.light_theme = id;
+                (ThemeMode::Light, egui::Theme::Light)
+            }
+            ThemeKind::Dark => {
+                if a.light_theme == id {
+                    a.light_theme = harmonia_theme::BASE_LIGHT.to_owned();
+                }
+                a.dark_theme = id;
+                (ThemeMode::Dark, egui::Theme::Dark)
+            }
+        };
+        if !(a.mode == ThemeMode::System && system == Some(wanted.1)) {
+            a.mode = wanted.0;
+        }
+        self.save_settings();
+    }
+
     fn open_settings(&mut self, section: settings_window::Section) {
         if self.settings_window.is_none() {
             self.settings_window = Some(settings_window::SettingsWindow::new(section));
@@ -1506,6 +1556,11 @@ impl HarmoniaApp {
     }
 
     fn open_theme_editor(&mut self, ctx: &egui::Context) {
+        // Già aperto: può contenere modifiche non salvate, non si ricrea.
+        if self.theme_editor.is_some() {
+            theme_editor::ThemeEditor::bring_to_front(ctx);
+            return;
+        }
         let active = harmonia_theme::current(ctx).id.clone();
         self.theme_editor = Some(theme_editor::ThemeEditor::new(
             self.dirs.themes(),
@@ -1528,12 +1583,7 @@ impl HarmoniaApp {
             None => {}
             Some(theme_editor::EditorEvent::PreviewChanged) => self.apply_theme(ctx),
             Some(theme_editor::EditorEvent::Saved { id, kind }) => {
-                let a = &mut self.settings.appearance;
-                match kind {
-                    ThemeKind::Light => a.light_theme = id,
-                    ThemeKind::Dark => a.dark_theme = id,
-                }
-                self.save_settings();
+                self.choose_theme(id, kind, ctx);
                 self.reload_themes(ctx);
                 self.warn_theme_covered();
             }
@@ -1854,14 +1904,20 @@ impl eframe::App for HarmoniaApp {
                     crate::layout::remember_height(ui.ctx(), "sidebar_ws", &top);
                     top.inner
                 } else {
-                    self.panel.show(
-                        ui,
-                        &theme,
-                        &self.theme_names,
-                        &mut self.workspaces,
-                        self.active_ws.as_ref(),
-                        active_repo.as_deref(),
-                    )
+                    egui::ScrollArea::vertical()
+                        .id_salt("sidebar-ws-full")
+                        .auto_shrink(false)
+                        .show(ui, |ui| {
+                            self.panel.show(
+                                ui,
+                                &theme,
+                                &self.theme_names,
+                                &mut self.workspaces,
+                                self.active_ws.as_ref(),
+                                active_repo.as_deref(),
+                            )
+                        })
+                        .inner
                 };
                 self.handle_panel(actions, ui.ctx());
                 if split && let Some(repo) = &mut self.repo {

@@ -408,9 +408,8 @@ impl FileView {
                     for i in range {
                         let l = &lines[i];
                         let first_of_group = i == 0 || lines[i - 1].commit != l.commit;
-                        let galley = ui.fonts_mut(|f| {
-                            f.layout_no_wrap(l.text.replace('\t', "    "), font.clone(), theme.ui.text)
-                        });
+                        let text = crate::detail_view::cut_line(&l.text).replace('\t', "    ");
+                        let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font.clone(), theme.ui.text));
                         let width = (meta_w + num_w + 16.0 + galley.size().x).max(min_w);
                         let (rect, response) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
                         let painter = ui.painter_at(rect);

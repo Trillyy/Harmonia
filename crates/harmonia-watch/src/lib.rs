@@ -11,6 +11,14 @@ use notify_debouncer_full::{Config, DebounceEventResult, Debouncer, NoCache, new
 
 pub use notify::Error;
 
+/// Cambiamenti di una raffica di eventi.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Changes {
+    pub paths: Vec<PathBuf>,
+    /// Il sistema ha perso degli eventi (troppi insieme): `paths` è incompleto, può essere cambiato qualsiasi file.
+    pub missed: bool,
+}
+
 /// Osserva una directory e chiama `on_change` (su un thread del watcher) con i path modificati,
 /// raggruppando le raffiche di eventi entro `debounce`.
 ///
@@ -33,7 +41,7 @@ impl DirWatcher {
         root: &Path,
         recursive: bool,
         debounce: Duration,
-        mut on_change: impl FnMut(Vec<PathBuf>) + Send + 'static,
+        mut on_change: impl FnMut(Changes) + Send + 'static,
     ) -> Result<Self, Error> {
         // `NoCache`: la cache dei file-id (default su Windows/macOS) scansiona l'intero albero all'avvio,
         // `node_modules` compreso, e serve solo a riconoscere i rename, che qui non usiamo.
@@ -42,6 +50,7 @@ impl DirWatcher {
             config,
             move |result: DebounceEventResult| match result {
                 Ok(events) => {
+                    let missed = events.iter().any(|e| e.need_rescan());
                     let mut paths: Vec<PathBuf> = events
                         .into_iter()
                         .filter(|e| !e.kind.is_access())
@@ -49,8 +58,8 @@ impl DirWatcher {
                         .collect();
                     paths.sort();
                     paths.dedup();
-                    if !paths.is_empty() {
-                        on_change(paths);
+                    if missed || !paths.is_empty() {
+                        on_change(Changes { paths, missed });
                     }
                 }
                 Err(errors) => {

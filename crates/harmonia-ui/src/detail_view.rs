@@ -55,7 +55,7 @@ pub enum Subject {
     },
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Loaded {
     Commit(Arc<CommitDetail>),
     Compare(Arc<Comparison>),
@@ -81,6 +81,8 @@ pub struct DetailView {
     generation: u64,
     commit: Option<Result<Loaded, String>>,
     commit_task: Option<Task<LoadResult>>,
+    /// Rilettura di ciò che è già mostrato, che resta in vista finché non arriva.
+    refresh_task: Option<Task<LoadResult>>,
     /// Commit scelto da una lista del confronto, da mostrare nella history (lo gestisce la vista del repo).
     pub reveal_request: Option<Oid>,
     file: Option<usize>,
@@ -107,6 +109,7 @@ impl DetailView {
             generation: 0,
             commit: None,
             commit_task: None,
+            refresh_task: None,
             reveal_request: None,
             file: None,
             diff: None,
@@ -141,10 +144,46 @@ impl DetailView {
         self.reload(ctx);
     }
 
-    fn reload(&mut self, ctx: &egui::Context) {
-        let Some(subject) = self.subject.clone() else {
+    /// Rilegge ciò che è mostrato senza toglierlo di vista: cambia qualcosa solo se il risultato è diverso, e il file
+    /// scelto resta scelto.
+    pub fn refresh(&mut self, ctx: &egui::Context) {
+        if matches!(self.commit, Some(Ok(_))) {
+            self.refresh_task = self.load_task(ctx);
+        } else {
+            self.reload(ctx);
+        }
+    }
+
+    fn apply_refresh(&mut self, result: Result<Loaded, String>, ctx: &egui::Context) {
+        if let (Some(Ok(old)), Ok(new)) = (&self.commit, &result)
+            && old == new
+        {
             return;
+        }
+        let path = match (&self.commit, self.file) {
+            (Some(Ok(old)), Some(i)) => old.files().get(i).map(|f| f.path.clone()),
+            _ => None,
         };
+        let file = result.as_ref().ok().and_then(|new| {
+            let same = new.files().iter().position(|f| Some(&f.path) == path.as_ref());
+            same.or((!new.files().is_empty()).then_some(0))
+        });
+        self.generation += 1;
+        self.commit = Some(result);
+        self.file = None;
+        self.diff = None;
+        self.diff_task = None;
+        self.highlights = (None, None);
+        self.highlight_task = None;
+        if let Some(i) = file {
+            self.select_file(i, ctx);
+        }
+    }
+
+    fn reload(&mut self, ctx: &egui::Context) {
+        if self.subject.is_none() {
+            return;
+        }
         self.generation += 1;
         self.commit = None;
         self.file = None;
@@ -152,8 +191,14 @@ impl DetailView {
         self.diff_task = None;
         self.highlights = (None, None);
         self.highlight_task = None;
+        self.refresh_task = None;
+        self.commit_task = self.load_task(ctx);
+    }
+
+    fn load_task(&self, ctx: &egui::Context) -> Option<Task<LoadResult>> {
+        let subject = self.subject.clone()?;
         let (backend, repo, generation) = (Arc::clone(&self.backend), self.repo.clone(), self.generation);
-        self.commit_task = Some(Task::spawn("commit-detail", ctx, move || {
+        Some(Task::spawn("commit-detail", ctx, move || {
             let loaded = match subject {
                 Subject::Commit(id) => backend.commit(&repo, &id).map(|c| Loaded::Commit(Arc::new(c))),
                 Subject::Stash(id) => {
@@ -168,11 +213,11 @@ impl DetailView {
                     .map(|c| Loaded::Compare(Arc::new(c))),
             };
             (generation, loaded.map_err(|e| e.to_string()))
-        }));
+        }))
     }
 
     pub fn is_loading(&self) -> bool {
-        self.commit_task.is_some()
+        self.commit_task.is_some() || self.refresh_task.is_some()
     }
 
     fn select_file(&mut self, index: usize, ctx: &egui::Context) {
@@ -271,6 +316,12 @@ impl DetailView {
                 if has_files {
                     self.select_file(0, ctx);
                 }
+            }
+        }
+        if let Some((generation, result)) = self.refresh_task.as_ref().and_then(Task::take) {
+            self.refresh_task = None;
+            if generation == self.generation {
+                self.apply_refresh(result, ctx);
             }
         }
         if let Some(pending) = &self.diff_task
@@ -710,6 +761,14 @@ impl<'a> WordChanges<'a> {
     }
 }
 
+/// Riga tagliata se lunghissima (file minificati): comporla tutta bloccherebbe l'interfaccia.
+pub(crate) fn cut_line(text: &str) -> &str {
+    match text.char_indices().nth(MAX_LINE_CHARS) {
+        Some((cut, _)) => &text[..cut],
+        None => text,
+    }
+}
+
 /// Testo di una riga con i colori di sintassi e lo sfondo sulle parti cambiate (tab espansi a 4 spazi, riga
 /// tagliata se lunghissima).
 pub(crate) fn line_job(
@@ -719,10 +778,7 @@ pub(crate) fn line_job(
     default: Color32,
     font: &FontId,
 ) -> LayoutJob {
-    let text = match text.char_indices().nth(MAX_LINE_CHARS) {
-        Some((cut, _)) => &text[..cut],
-        None => text,
-    };
+    let text = cut_line(text);
     // Segmenti di colore (sintassi) che coprono tutta la riga.
     let mut segments: Vec<(usize, usize, Color32)> = Vec::new();
     let mut pos = 0;
@@ -870,7 +926,7 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
         DiffContent::TooLarge { size } => {
             return too_large_note(
                 ui,
-                RichText::new(tr().detail_too_large(size / (1024 * 1024))).color(muted),
+                RichText::new(tr().detail_too_large(&tr().detail_bytes(*size))).color(muted),
             );
         }
         DiffContent::Submodule { old, new } => {

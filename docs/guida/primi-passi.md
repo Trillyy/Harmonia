@@ -28,7 +28,7 @@
   sua dashboard, un clic su un repository lo apre. Quando un repository è aperto, sotto compaiono i suoi branch,
   remote, tag e stash.
 - **Toolbar**: i comandi Git più usati. Agiscono sul repository aperto o, nella dashboard, su tutto il workspace
-  (o sui repo selezionati).
+  (o sui repo selezionati, o su quelli che passano il filtro).
 - **Pannelli**: si ridimensionano trascinandone il bordo. Le dimensioni vengono ricordate per ogni workspace.
 
 ## Schermata iniziale

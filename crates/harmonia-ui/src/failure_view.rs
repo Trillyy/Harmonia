@@ -1,4 +1,4 @@
-//! Errore completo di un comando `git` fallito, aperto dal pulsante "Dettagli" nel report delle operazioni.
+//! Testo completo di un esito (errore di un comando `git` fallito, output di un comando), aperto dal pulsante "Dettagli" nel report delle operazioni.
 
 use std::sync::Arc;
 
@@ -43,6 +43,25 @@ pub fn details_button(
         });
     }
     None
+}
+
+/// L'output non sta nella riga del report.
+fn is_long(output: &str) -> bool {
+    output.trim().lines().nth(1).is_some() || output.chars().nth(80).is_some()
+}
+
+/// Pulsante "Dettagli" accanto a un esito riuscito: al clic restituisce la finestra con l'output completo, da leggere e
+/// copiare. Non disegna nulla se l'output sta nella riga.
+pub fn output_button(ui: &mut egui::Ui, what: &str, output: &str) -> Option<FailureWindow> {
+    let clicked = is_long(output)
+        && ui
+            .small_button(tr().fail_details())
+            .on_hover_text(tr().fail_output_hint())
+            .clicked();
+    clicked.then(|| FailureWindow {
+        title: what.to_owned(),
+        text: output.trim_end().to_owned(),
+    })
 }
 
 impl FailureWindow {

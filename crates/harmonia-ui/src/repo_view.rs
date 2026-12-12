@@ -339,6 +339,9 @@ impl RepoView {
                     if let Some(file) = &mut open.file {
                         file.reload();
                     }
+                    if let Some(compare) = &mut open.compare {
+                        compare.reload();
+                    }
                 }
                 if let Some(reflog) = &mut open.reflog {
                     reflog.poll();
@@ -441,6 +444,9 @@ impl RepoView {
                     if let Some(file) = &mut open.file {
                         file.reload();
                     }
+                    if let Some(compare) = &mut open.compare {
+                        compare.reload();
+                    }
                 }
                 if after.refresh_status {
                     open.refresh_again = true;
@@ -507,6 +513,15 @@ impl RepoView {
                 .map(|b| (b.name.clone(), b.upstream.clone()))
                 .collect(),
         })
+    }
+
+    /// Perché [`Self::net_info`] non ha dati, se l'apertura o la lettura dello stato è fallita.
+    pub fn read_error(&self) -> Option<String> {
+        match &self.state {
+            State::Failed(e) => Some(e.clone()),
+            State::Open(open) if open.info.is_none() => open.info_error.clone(),
+            _ => None,
+        }
     }
 
     pub fn remote_names(&self) -> Vec<String> {
@@ -670,9 +685,7 @@ impl RepoView {
                 if open.mode == Mode::WorkingCopy {
                     match &open.info {
                         Some(info) => open.working.show(ui, theme, &info.status),
-                        None => {
-                            ui.label(RichText::new(tr().repo_reading_status()).color(theme.ui.text_muted));
-                        }
+                        None => open.no_info_label(ui, theme),
                     }
                     return;
                 }
@@ -779,7 +792,7 @@ impl RepoView {
             return;
         };
         let Some(info) = &open.info else {
-            ui.label(RichText::new(tr().repo_reading_status()).color(muted).small());
+            open.no_info_label(ui, theme);
             return;
         };
 
@@ -2231,6 +2244,8 @@ struct UndoPlan {
     branch: String,
     /// Ultima voce del reflog del branch (`commit: Fix lint`, `rebase (finish): …`).
     description: String,
+    /// La voce da annullare: alla conferma deve essere ancora l'ultima.
+    entry: harmonia_core::repo::ReflogEntry,
     target: harmonia_core::Oid,
     mode: ResetMode,
 }
@@ -2626,6 +2641,15 @@ impl OpenRepo {
                 let target = plan.target.to_string();
                 self.working
                     .submit_msg(tr().action_undo(), true, ctx, move |b, r| {
+                        // Il piano può essere vecchio (commit o checkout fatti a finestra aperta): annullerebbe altro.
+                        let status = b.status(r)?;
+                        let last = b.reflog(r, &format!("refs/heads/{}", plan.branch), 1)?;
+                        if status.head.branch_name() != Some(plan.branch.as_str())
+                            || status.in_progress.is_some()
+                            || last.first() != Some(&plan.entry)
+                        {
+                            return Err(harmonia_git::GitError::Command(tr().undo_moved().into()));
+                        }
                         b.reset(r, &target, plan.mode)?;
                         Ok(tr().undo_done(&plan.description))
                     });
@@ -2856,6 +2880,15 @@ impl OpenRepo {
         }
     }
 
+    /// Al posto dello stato non ancora letto: l'attesa, o l'errore se la lettura è fallita.
+    fn no_info_label(&self, ui: &mut egui::Ui, theme: &Theme) {
+        let text = match &self.info_error {
+            Some(e) => RichText::new(e.as_str()).color(theme.ui.error),
+            None => RichText::new(tr().repo_reading_status()).color(theme.ui.text_muted),
+        };
+        ui.label(text);
+    }
+
     /// Piano di "Annulla ultima operazione", o il motivo per cui non si può.
     fn undo_plan(&self, backend: &dyn GitBackend) -> Result<UndoPlan, String> {
         let info = self
@@ -2885,6 +2918,7 @@ impl OpenRepo {
         Ok(UndoPlan {
             branch,
             description: crate::reflog_view::short_shas(&last.message),
+            entry: last.clone(),
             target,
             mode,
         })

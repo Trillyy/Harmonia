@@ -23,6 +23,8 @@ pub struct CompareView {
     from_merge_base: bool,
     /// Lati del confronto mostrato (i campi possono essere stati cambiati dopo).
     shown: Option<(String, String)>,
+    /// I riferimenti sono cambiati: il confronto si ricalcola quando la scheda è in vista.
+    stale: bool,
     detail: DetailView,
 }
 
@@ -40,6 +42,7 @@ impl CompareView {
             target,
             from_merge_base: true,
             shown: None,
+            stale: false,
             detail: DetailView::new(backend, repo),
         };
         view.run(ctx);
@@ -63,6 +66,7 @@ impl CompareView {
         }
         let (base, target) = (self.base.trim().to_owned(), self.target.trim().to_owned());
         self.shown = Some((base.clone(), target.clone()));
+        self.stale = false;
         // Sempre riletto, anche se è lo stesso confronto: i branch potrebbero essersi spostati.
         self.detail.load(
             Subject::Compare {
@@ -72,6 +76,11 @@ impl CompareView {
             },
             ctx,
         );
+    }
+
+    /// I riferimenti sono cambiati (commit, fetch…): i branch confrontati potrebbero essersi spostati.
+    pub fn reload(&mut self) {
+        self.stale = true;
     }
 
     /// Titolo della scheda.
@@ -125,6 +134,9 @@ impl CompareView {
         });
         if go {
             self.run(ui.ctx());
+        }
+        if std::mem::take(&mut self.stale) {
+            self.detail.refresh(ui.ctx());
         }
         ui.add_space(4.0);
         if self.shown.is_none() {

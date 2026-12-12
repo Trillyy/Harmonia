@@ -272,7 +272,6 @@ pub fn push_all_op(
     })
 }
 
-/// Stesso messaggio in ogni repo, con ciò che ognuno ha in stage.
 /// Il branch da cui fare merge: quello locale `name`, il branch remoto con nome completo `name` (`origin/main`)
 /// oppure, se `name` esiste solo sui remote, la sua copia sul remote preferito (`origin` o il primo).
 pub fn merge_source(n: &harmonia_git::BranchNames, name: &str) -> Option<String> {
@@ -361,6 +360,7 @@ pub fn stage_all_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
     })
 }
 
+/// Stesso messaggio in ogni repo, con ciò che ognuno ha in stage.
 pub fn commit_op(backend: Arc<dyn GitBackend>, message: String, signoff: bool) -> Arc<RepoOp<String>> {
     with_repo(backend, move |b, repo, _, _, _| {
         let st = status(b, repo)?;
@@ -470,6 +470,14 @@ fn set_identity(b: &dyn GitBackend, repo: &RepoHandle, identity: &Identity) -> R
     )
 }
 
+/// La cartella manca o è vuota: ci si può clonare dentro.
+pub fn can_clone_into(path: &std::path::Path) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(mut dir) => dir.next().is_none(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Clona i repo che hanno un URL e una cartella mancante (o vuota). Con `identity` (quella del workspace) la
 /// scrive nella configurazione del repo appena clonato.
 pub fn clone_op(backend: Arc<dyn GitBackend>, identity: Option<Identity>) -> Arc<RepoOp<String>> {
@@ -478,8 +486,7 @@ pub fn clone_op(backend: Arc<dyn GitBackend>, identity: Option<Identity>) -> Arc
             let Some(url) = &entry.url else {
                 return Outcome::Skipped(tr().out_no_url().into());
             };
-            let non_empty = std::fs::read_dir(&entry.path).is_ok_and(|mut d| d.next().is_some());
-            if non_empty {
+            if !can_clone_into(&entry.path) {
                 return Outcome::Skipped(tr().out_folder_exists().into());
             }
             let cloned = backend.clone_repo(

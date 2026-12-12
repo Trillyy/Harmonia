@@ -93,6 +93,15 @@ pub(crate) fn typed_path(text: &str) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
+/// Sul pulsante disabilitato perché una ricerca è già in corso, lo dice.
+fn wait_hint(button: egui::Response, wait: bool) -> egui::Response {
+    if wait {
+        button.on_disabled_hover_text(tr().ws_scan_busy())
+    } else {
+        button
+    }
+}
+
 /// Dove mettere i repo trovati.
 #[derive(Debug, Clone)]
 enum Target {
@@ -544,6 +553,8 @@ impl WorkspacePanel {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context, list: &mut WorkspaceList) -> Vec<PanelAction> {
+        // Una ricerca alla volta: avviandone un'altra si perderebbe il risultato della prima.
+        let idle = self.job.is_none();
         let Some(dialog) = &mut self.dialog else {
             return Vec::new();
         };
@@ -596,9 +607,10 @@ impl WorkspacePanel {
                         );
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let ok = !name.trim().is_empty() || !manifest.trim().is_empty();
-                        if ui.add_enabled(ok, egui::Button::new(tr().ws_create())).clicked() || (ok && enter)
-                        {
+                        let wait = !idle && !(folder.trim().is_empty() && manifest.trim().is_empty());
+                        let ok = !wait && !(name.trim().is_empty() && manifest.trim().is_empty());
+                        let button = ui.add_enabled(ok, egui::Button::new(tr().ws_create()));
+                        if wait_hint(button, wait).clicked() || (ok && enter) {
                             if folder.trim().is_empty() && manifest.trim().is_empty() {
                                 let ws = Workspace::new(name.trim());
                                 actions.push(PanelAction::Select(ws.id.clone()));
@@ -623,12 +635,9 @@ impl WorkspacePanel {
                     ui.label(RichText::new(tr().ws_scan_depth(depth)).small());
                     let enter = path_field(ui, tr().ws_folder(), folder, tr().ws_folder_hint(), Pick::Folder);
                     ui.horizontal(|ui| {
-                        let ok = !folder.trim().is_empty();
-                        if ui
-                            .add_enabled(ok, egui::Button::new(tr().ws_search_and_add()))
-                            .clicked()
-                            || (ok && enter)
-                        {
+                        let ok = idle && !folder.trim().is_empty();
+                        let button = ui.add_enabled(ok, egui::Button::new(tr().ws_search_and_add()));
+                        if wait_hint(button, !idle).clicked() || (ok && enter) {
                             start = Some((Target::Existing(ws.clone()), folder.clone(), String::new()));
                             close = true;
                         }
@@ -698,9 +707,9 @@ impl WorkspacePanel {
                         Pick::Manifest,
                     );
                     ui.horizontal(|ui| {
-                        let ok = !manifest.trim().is_empty();
-                        if ui.add_enabled(ok, egui::Button::new(tr().ws_import())).clicked() || (ok && enter)
-                        {
+                        let ok = idle && !manifest.trim().is_empty();
+                        let button = ui.add_enabled(ok, egui::Button::new(tr().ws_import()));
+                        if wait_hint(button, !idle).clicked() || (ok && enter) {
                             start = Some((Target::Existing(ws.clone()), String::new(), manifest.clone()));
                             close = true;
                         }

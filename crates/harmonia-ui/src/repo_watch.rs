@@ -25,8 +25,9 @@ pub const STATUS: u8 = 1;
 pub const FULL: u8 = 2;
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
-/// Path della working tree controllati con `.gitignore` per raffica di eventi: oltre, si assume un cambiamento.
-const MAX_CHECKED_PATHS: usize = 512;
+/// Path della working tree controllati insieme con `.gitignore`. Una raffica più grande si controlla a blocchi, fino al
+/// primo con un path non escluso.
+const CHECKED_TOGETHER: usize = 512;
 
 #[derive(Debug)]
 pub struct RepoWatch {
@@ -59,10 +60,15 @@ impl RepoWatch {
             .iter()
             .filter_map(|root| {
                 let (classifier, pending, ctx) = (Arc::clone(&classifier), Arc::clone(&pending), ctx.clone());
-                DirWatcher::new(root, true, DEBOUNCE, move |paths| {
-                    let flags = classifier.classify(&paths);
+                DirWatcher::new(root, true, DEBOUNCE, move |changes| {
+                    // Eventi persi: non si sa cosa è cambiato, si rilegge tutto.
+                    let flags = if changes.missed {
+                        FULL | STATUS
+                    } else {
+                        classifier.classify(&changes.paths)
+                    };
                     if flags != 0 {
-                        tracing::debug!(flags, events = paths.len(), "repository modificato");
+                        tracing::debug!(flags, events = changes.paths.len(), missed = changes.missed, "repository modificato");
                         pending.fetch_or(flags, Ordering::AcqRel);
                         ctx.request_repaint();
                     }
@@ -104,24 +110,25 @@ impl Classifier {
                 .as_ref()
                 .and_then(|w| path.strip_prefix(w).ok())
                 && !rel.as_os_str().is_empty()
-                && worktree.len() < MAX_CHECKED_PATHS
             {
                 worktree.push(rel.to_path_buf());
             }
         }
-        if flags & STATUS == 0 && !worktree.is_empty() {
-            let relevant = match self.backend.ignored(&self.repo, &worktree) {
-                Ok(ignored) => ignored.iter().any(|i| !i),
-                Err(error) => {
-                    tracing::debug!(%error, "controllo .gitignore fallito, aggiorno comunque");
-                    true
-                }
-            };
-            if relevant {
-                flags |= STATUS;
-            }
+        if flags & STATUS == 0 && worktree.chunks(CHECKED_TOGETHER).any(|c| self.relevant(c)) {
+            flags |= STATUS;
         }
         flags
+    }
+
+    /// Almeno un path non è escluso da `.gitignore`.
+    fn relevant(&self, worktree: &[PathBuf]) -> bool {
+        match self.backend.ignored(&self.repo, worktree) {
+            Ok(ignored) => ignored.iter().any(|i| !i),
+            Err(error) => {
+                tracing::debug!(%error, "controllo .gitignore fallito, aggiorno comunque");
+                true
+            }
+        }
     }
 }
 
