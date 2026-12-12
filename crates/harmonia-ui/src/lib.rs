@@ -72,6 +72,8 @@ enum Center {
 
 /// Dimensione minima della finestra in punti (pixel logici a zoom 100%); con lo zoom cresce in proporzione.
 pub const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 480.0];
+/// Zoom ammesso, uguale da Impostazioni, menu e tastiera (egui da solo arriverebbe da 0,2 a 5).
+pub(crate) const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.5..=2.5;
 
 /// Opzioni di avvio passate dal binario.
 #[derive(Debug, Clone)]
@@ -345,6 +347,42 @@ impl HarmoniaApp {
             .as_ref()
             .and_then(|id| self.workspaces.get(id))
             .and_then(|w| w.theme.clone())
+    }
+
+    /// Torna al repository aperto. Se nel frattempo si è scelto un altro workspace si rientra nel suo (o in
+    /// nessuno): altrimenti tema, dashboard e ricerca sarebbero quelli di un workspace che non lo contiene.
+    fn show_repo(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.repo.as_ref().map(|r| r.path().to_path_buf()) else {
+            return;
+        };
+        let outside = self
+            .active_ws
+            .as_ref()
+            .is_some_and(|id| !self.workspaces.get(id).is_some_and(|w| w.contains(&path)));
+        if outside {
+            let owner = self
+                .workspaces
+                .workspaces
+                .iter()
+                .find(|w| w.contains(&path))
+                .map(|w| w.id.clone());
+            match owner {
+                Some(id) => {
+                    self.dashboard = None; // era quella dell'altro workspace
+                    self.set_workspace(Some(id), ctx);
+                }
+                None => self.leave_workspace(ctx),
+            }
+        }
+        self.center = Center::Repo;
+    }
+
+    /// Un tema (o la modalità) scelto per tutta l'app non si vede se il workspace attivo ne ha uno suo: lo si dice.
+    fn warn_theme_covered(&mut self) {
+        if self.workspace_theme().is_some() {
+            self.toasts
+                .push(toast::Kind::Warning, tr().ws_theme(), tr().set_theme_covered());
+        }
     }
 
     /// Apre un repository recente: dentro il suo workspace, se fa parte di uno (tema e barra laterale).
@@ -743,16 +781,24 @@ impl HarmoniaApp {
         harmonia_workspace::ops::set_network_timeout(Duration::from_secs(self.settings.network.timeout_secs));
         self.panel.scan_depth = self.settings.bulk.scan_depth;
         self.panel.clone_dir = self.settings.bulk.clone_dir.clone();
-        let zoom = self.settings.appearance.zoom.clamp(0.5, 2.5);
+        let zoom = self
+            .settings
+            .appearance
+            .zoom
+            .clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
         if (zoom - self.zoom_applied).abs() > f32::EPSILON {
             ctx.set_zoom_factor(zoom);
             self.zoom_applied = zoom;
         }
     }
 
-    /// Zoom cambiato da tastiera (Ctrl +/−, gestito da egui): lo si salva.
+    /// Zoom cambiato da tastiera (Ctrl +/−, gestito da egui): lo si riporta nei limiti e lo si salva.
     fn sync_zoom(&mut self, ctx: &egui::Context) {
-        let current = (ctx.zoom_factor() * 100.0).round() / 100.0;
+        let wanted = (ctx.zoom_factor() * 100.0).round() / 100.0;
+        let current = wanted.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
+        if (current - wanted).abs() > 0.001 {
+            ctx.set_zoom_factor(current);
+        }
         if (current - self.zoom_applied).abs() > 0.001 {
             self.zoom_applied = current;
             self.settings.appearance.zoom = current;
@@ -777,12 +823,14 @@ impl HarmoniaApp {
     }
 
     fn show_settings_window(&mut self, ctx: &egui::Context) {
+        let theme_covered = self.workspace_theme().is_some();
         let Some(window) = &mut self.settings_window else {
             return;
         };
         let theme = harmonia_theme::current(ctx);
         let before = self.settings.clone();
         let env = settings_window::Env {
+            theme_covered,
             dirs: &self.dirs,
             themes: &self.themes,
             font_problems: &self.font_problems,
@@ -1101,7 +1149,7 @@ impl HarmoniaApp {
             A::History | A::WorkingCopy => {
                 if let Some(repo) = &mut self.repo {
                     repo.show_working_copy(action == A::WorkingCopy);
-                    self.center = Center::Repo;
+                    self.show_repo(ctx);
                 }
             }
             A::Search | A::Timeline => {
@@ -1123,8 +1171,8 @@ impl HarmoniaApp {
             A::Settings => self.open_settings(settings_window::Section::General),
             A::OpenRepo => self.open_repo_dialog(),
             A::Undo | A::Reflog => {
+                self.show_repo(ctx);
                 if let Some(repo) = &mut self.repo {
-                    self.center = Center::Repo;
                     if action == A::Undo {
                         repo.open_undo();
                     } else {
@@ -1341,6 +1389,7 @@ impl HarmoniaApp {
                 }
                 self.save_settings();
                 self.apply_theme(ctx);
+                self.warn_theme_covered();
             }
             C::ShortcutWindow => self.shortcut_window = Some(shortcut_window::ShortcutWindow::default()),
             C::ThemeEditor => self.open_theme_editor(ctx),
@@ -1363,6 +1412,7 @@ impl HarmoniaApp {
                 self.settings.appearance.mode = mode;
                 self.save_settings();
                 self.apply_theme(ctx);
+                self.warn_theme_covered();
             }
             C::Zoom(step) => match step {
                 menu_bar::Zoom::In => egui::gui_zoom::zoom_in(ctx),
@@ -1473,6 +1523,7 @@ impl HarmoniaApp {
                 }
                 self.save_settings();
                 self.reload_themes(ctx);
+                self.warn_theme_covered();
             }
             Some(theme_editor::EditorEvent::Deleted(id)) => {
                 let a = &mut self.settings.appearance;
@@ -1784,17 +1835,18 @@ impl eframe::App for HarmoniaApp {
                     ui.add_space(4.0);
                     repo.sidebar(ui, &theme);
                 }
-                if let Some(path) = self.repo.as_mut().and_then(|r| r.take_open_request()) {
-                    self.open_recent(&path, ui.ctx());
-                }
-                if let Some(change) = self.repo.as_mut().and_then(|r| r.take_co_author_change()) {
-                    self.change_co_authors(change, ui.ctx());
-                }
             });
         if let Some(panel) = &sidebar_panel {
             crate::layout::remember_width(ui.ctx(), "sidebar", panel);
         }
         self.sidebar_visible = sidebar_visible;
+        // Fuori dal pannello: con la barra laterale nascosta le richieste andrebbero perse.
+        if let Some(path) = self.repo.as_mut().and_then(|r| r.take_open_request()) {
+            self.open_recent(&path, ui.ctx());
+        }
+        if let Some(change) = self.repo.as_mut().and_then(|r| r.take_co_author_change()) {
+            self.change_co_authors(change, ui.ctx());
+        }
 
         let central = egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.window_bg))

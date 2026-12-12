@@ -27,6 +27,7 @@ strings! {
 
     // Aspetto
     set_zoom => "Zoom", "Zoom";
+    set_theme_covered => "Il workspace attivo ha un tema suo, che copre modalità e temi scelti qui: si toglie dal menu del workspace nella barra laterale.", "The active workspace has its own theme, which covers the mode and themes chosen here: remove it from the workspace's menu in the sidebar.";
     set_open_theme_editor => "Apri l'editor dei temi…", "Open the theme editor…";
 
     // Git

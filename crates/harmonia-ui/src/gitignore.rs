@@ -44,6 +44,8 @@ pub struct GitignoreEditor {
     loading: Option<Task<Result<String, String>>>,
     saving: Option<Task<Result<String, String>>>,
     error: Option<String>,
+    /// Il file c'è ma non si è potuto leggere: niente modifiche, salvando lo si sovrascriverebbe.
+    unreadable: bool,
 }
 
 /// Esito del frame per la vista del repo.
@@ -72,6 +74,7 @@ impl GitignoreEditor {
             loading: None,
             saving: None,
             error: None,
+            unreadable: false,
         };
         editor.load(ctx);
         editor
@@ -79,7 +82,7 @@ impl GitignoreEditor {
 
     /// Aggiunge regole al testo (o al file da caricare, se la lettura è in corso).
     pub fn add_rules(&mut self, rules: Vec<String>) {
-        if self.loading.is_some() {
+        if self.loading.is_some() || self.unreadable {
             self.pending.extend(rules);
         } else {
             append_rules(&mut self.text, &rules);
@@ -91,6 +94,10 @@ impl GitignoreEditor {
             return;
         };
         self.error = None;
+        // Il testo dell'altro file non deve restare se la lettura di questo fallisce.
+        self.text.clear();
+        self.saved.clear();
+        self.unreadable = false;
         self.loading = Some(Task::spawn("gitignore-read", ctx, move || {
             match std::fs::read(&path) {
                 Ok(bytes) => String::from_utf8(bytes).map_err(|_| tr().wc_binary_or_not_utf8().to_owned()),
@@ -127,7 +134,10 @@ impl GitignoreEditor {
                     let rules = std::mem::take(&mut self.pending);
                     append_rules(&mut self.text, &rules);
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => {
+                    self.error = Some(e);
+                    self.unreadable = true;
+                }
             }
         }
         if let Some(result) = self.saving.as_ref().and_then(Task::take) {
@@ -183,7 +193,7 @@ impl GitignoreEditor {
             ui.add_space(4.0);
             if self.loading.is_some() {
                 ui.label(RichText::new(tr().detail_loading()).color(muted));
-            } else {
+            } else if !self.unreadable {
                 egui::ScrollArea::vertical()
                     .max_height(360.0)
                     .auto_shrink([false, true])

@@ -3,7 +3,8 @@
 //! - italiano: `2 dic 2026 14:30`, numeri `1.234.567`
 //! - inglese: `Dec 2, 2026 2:30 PM`, numeri `1,234,567`
 //!
-//! I secondi sono Unix (UTC): chi vuole un fuso li sposta prima di chiamare.
+//! Gli istanti sono secondi Unix e si mostrano nell'ora locale del computer ([`Tr::format_date`],
+//! [`Tr::format_date_time`]). Chi vuole un altro fuso li sposta e usa [`Tr::civil_date_time`].
 
 use crate::{Lang, Tr};
 
@@ -61,7 +62,36 @@ pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// Componenti di data e ora (UTC) di un istante Unix.
+/// Secondi a est di UTC dell'ora locale nell'istante `secs` (ora legale compresa). jiff tiene in memoria il fuso
+/// del sistema: costa poco anche chiamata per ogni riga visibile. 0 per istanti fuori dal suo intervallo.
+fn local_offset(secs: i64) -> i64 {
+    jiff::Timestamp::from_second(secs).map_or(0, |t| {
+        i64::from(jiff::tz::TimeZone::system().to_offset(t).seconds())
+    })
+}
+
+/// Giorno (contato dal 1° gennaio 1970) in cui cade l'istante `secs` nell'ora locale.
+pub fn local_day(secs: i64) -> i64 {
+    (secs + local_offset(secs)).div_euclid(86_400)
+}
+
+/// Istante Unix in cui comincia un giorno nell'ora locale.
+pub fn local_day_start(day: i64) -> i64 {
+    let (year, month, d) = civil_from_days(day);
+    let start = || {
+        let date = jiff::civil::Date::new(
+            i16::try_from(year).ok()?,
+            i8::try_from(month).ok()?,
+            i8::try_from(d).ok()?,
+        )
+        .ok()?;
+        let start = date.to_zoned_datetime(jiff::tz::TimeZone::system()).ok()?;
+        Some(start.timestamp().as_second())
+    };
+    start().unwrap_or(day * 86_400)
+}
+
+/// Componenti di data e ora di un istante Unix, così com'è (senza applicare un fuso).
 struct Civil {
     year: i64,
     /// 1-12
@@ -96,8 +126,18 @@ impl Civil {
 }
 
 impl Tr {
-    /// Solo la data: `2 dic 2026` / `Dec 2, 2026`.
+    /// Solo la data, nell'ora locale: `2 dic 2026` / `Dec 2, 2026`.
     pub fn format_date(self, secs: i64) -> String {
+        self.civil_date(secs + local_offset(secs))
+    }
+
+    /// Data e ora locali: `2 dic 2026 14:30` / `Dec 2, 2026 2:30 PM`.
+    pub fn format_date_time(self, secs: i64) -> String {
+        self.civil_date_time(secs + local_offset(secs))
+    }
+
+    /// Come [`Self::format_date`], senza applicare un fuso.
+    pub fn civil_date(self, secs: i64) -> String {
         let c = Civil::from_unix(secs);
         let m = c.month - 1;
         match self.lang() {
@@ -106,10 +146,10 @@ impl Tr {
         }
     }
 
-    /// Data e ora: `2 dic 2026 14:30` / `Dec 2, 2026 2:30 PM`.
-    pub fn format_date_time(self, secs: i64) -> String {
+    /// Come [`Self::format_date_time`], senza applicare un fuso.
+    pub fn civil_date_time(self, secs: i64) -> String {
         let c = Civil::from_unix(secs);
-        let date = self.format_date(secs);
+        let date = self.civil_date(secs);
         match self.lang() {
             Lang::It => format!("{date} {:02}:{:02}", c.hour, c.minute),
             Lang::En => {
@@ -164,21 +204,21 @@ mod tests {
 
     #[test]
     fn dates_in_italian() {
-        assert_eq!(IT.format_date_time(0), "1 gen 1970 00:00");
-        assert_eq!(IT.format_date_time(951_782_400), "29 feb 2000 00:00"); // anno bisestile secolare
-        assert_eq!(IT.format_date_time(1_709_164_799), "28 feb 2024 23:59");
-        assert_eq!(IT.format_date_time(1_798_761_599), "31 dic 2026 23:59");
-        assert_eq!(IT.format_date_time(-1), "31 dic 1969 23:59"); // commit con data prima del 1970
-        assert_eq!(IT.format_date(1_798_761_599), "31 dic 2026");
+        assert_eq!(IT.civil_date_time(0), "1 gen 1970 00:00");
+        assert_eq!(IT.civil_date_time(951_782_400), "29 feb 2000 00:00"); // anno bisestile secolare
+        assert_eq!(IT.civil_date_time(1_709_164_799), "28 feb 2024 23:59");
+        assert_eq!(IT.civil_date_time(1_798_761_599), "31 dic 2026 23:59");
+        assert_eq!(IT.civil_date_time(-1), "31 dic 1969 23:59"); // commit con data prima del 1970
+        assert_eq!(IT.civil_date(1_798_761_599), "31 dic 2026");
     }
 
     #[test]
     fn dates_in_english() {
-        assert_eq!(EN.format_date_time(0), "Jan 1, 1970 12:00 AM");
-        assert_eq!(EN.format_date_time(43_200), "Jan 1, 1970 12:00 PM");
-        assert_eq!(EN.format_date_time(1_709_164_799), "Feb 28, 2024 11:59 PM");
-        assert_eq!(EN.format_date_time(1_798_761_599), "Dec 31, 2026 11:59 PM");
-        assert_eq!(EN.format_date(1_798_761_599), "Dec 31, 2026");
+        assert_eq!(EN.civil_date_time(0), "Jan 1, 1970 12:00 AM");
+        assert_eq!(EN.civil_date_time(43_200), "Jan 1, 1970 12:00 PM");
+        assert_eq!(EN.civil_date_time(1_709_164_799), "Feb 28, 2024 11:59 PM");
+        assert_eq!(EN.civil_date_time(1_798_761_599), "Dec 31, 2026 11:59 PM");
+        assert_eq!(EN.civil_date(1_798_761_599), "Dec 31, 2026");
     }
 
     #[test]

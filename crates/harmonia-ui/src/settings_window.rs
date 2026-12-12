@@ -145,6 +145,8 @@ struct GitState {
 
 /// Dati dell'app che la finestra mostra ma non possiede.
 pub struct Env<'a> {
+    /// Il workspace attivo ha un tema suo: quelli scelti qui non si vedono.
+    pub theme_covered: bool,
     pub dirs: &'a AppDirs,
     pub themes: &'a ThemeSet,
     pub font_problems: &'a [String],
@@ -374,6 +376,14 @@ impl SettingsWindow {
         events: &mut Vec<Event>,
     ) {
         let a = &mut settings.appearance;
+        if env.theme_covered {
+            ui.label(
+                RichText::new(tr().set_theme_covered())
+                    .small()
+                    .color(theme.ui.warning),
+            );
+            ui.add_space(4.0);
+        }
         ui.label(RichText::new(tr().mode()).strong());
         ui.horizontal(|ui| {
             ui.radio_value(&mut a.mode, ThemeMode::System, tr().mode_system());
@@ -620,9 +630,21 @@ impl SettingsWindow {
     }
 }
 
-/// Riporta ai valori predefiniti ciò che si cambia da questa finestra; workspace, layout e recenti restano.
+/// Riporta ai valori predefiniti ciò che si cambia da questa finestra; restano workspace, layout, recenti,
+/// co-autori salvati e stato degli aggiornamenti.
 fn reset(settings: &mut Settings) {
+    let defaults = Settings::default();
     let keep = Settings {
+        git: harmonia_store::GitSettings {
+            co_authors: std::mem::take(&mut settings.git.co_authors),
+            ..defaults.git
+        },
+        updates: harmonia_store::UpdateSettings {
+            last_check: settings.updates.last_check,
+            skipped_version: settings.updates.skipped_version.take(),
+            ..defaults.updates
+        },
+        recent_repos: std::mem::take(&mut settings.recent_repos),
         last_workspace: settings.last_workspace.take(),
         recent_commands: std::mem::take(&mut settings.recent_commands),
         layouts: std::mem::take(&mut settings.layouts),

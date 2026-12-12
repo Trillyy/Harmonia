@@ -60,6 +60,6 @@ Si possono combinare: `JIRA-123 author:ada repo:pagamenti`. Maiuscole e minuscol
 
 Tutti i commit dei repository del workspace in un'unica lista ordinata per data: utile per vedere cosa è
 cambiato nel progetto, per esempio dopo un fetch. All'apertura mostra gli ultimi 7 giorni; con i calendari
-**Da** e **A** scegli un altro intervallo (estremi inclusi, date in UTC come quelle dei commit). Più la data
+**Da** e **A** scegli un altro intervallo (estremi inclusi, nell'ora locale del computer, come tutte le date dell'app). Più la data
 *Da* è lontana, più commit vanno letti. La lista si aggiorna da sola quando cambiano i ref dei repository.
 Doppio clic per aprire un commit. Si apre anche con Ctrl+T.

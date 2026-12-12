@@ -11,7 +11,7 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
 mod date;
-pub use date::{civil_from_days, days_from_civil};
+pub use date::{civil_from_days, days_from_civil, local_day, local_day_start};
 mod git;
 mod ui;
 mod workspace;

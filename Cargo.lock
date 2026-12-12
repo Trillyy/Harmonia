@@ -2637,6 +2637,7 @@ dependencies = [
 name = "harmonia-i18n"
 version = "0.6.0"
 dependencies = [
+ "jiff",
  "sys-locale",
 ]
 

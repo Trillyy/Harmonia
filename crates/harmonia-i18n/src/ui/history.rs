@@ -78,6 +78,7 @@ strings! {
     detail_committer => "Committer", "Committer";
     detail_sha => "SHA", "SHA";
     detail_date => "Data", "Date";
+    detail_author_time => "Ora dell'autore, nel suo fuso", "Author's time, in their time zone";
     detail_parents => "Genitori", "Parents";
     detail_merge_note => "Merge: i file sono confrontati con il primo genitore", "Merge: files are compared with the first parent";
     detail_file_history => "History del file", "File history";

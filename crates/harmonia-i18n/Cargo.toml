@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 sys-locale = "0.3"
+jiff = { workspace = true }
 
 [lints]
 workspace = true

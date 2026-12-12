@@ -73,6 +73,7 @@ strings! {
     conflict_mark_resolved => "Segna come risolto", "Mark as resolved";
     conflict_mark_resolved_hint => "Dopo aver modificato il file a mano: controlla che non restino marcatori", "After editing the file by hand: checks that no markers are left";
     conflict_markers_left => "il file contiene ancora marcatori di conflitto", "the file still contains conflict markers";
+    conflict_changed_on_disk => "il file è cambiato dopo l'apertura del conflitto: non è stato sovrascritto. È stato riletto, ripeti le scelte", "the file changed after the conflict was opened: it was not overwritten. It has been read again, make your choices again";
     conflict_reading => "Lettura del file…", "Reading the file…";
     conflict_use_buttons => "Usa i pulsanti sopra o il merge tool.", "Use the buttons above or the merge tool.";
     conflict_save_resolved => "Salva e segna come risolto", "Save and mark as resolved";

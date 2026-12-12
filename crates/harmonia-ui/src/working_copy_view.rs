@@ -77,6 +77,14 @@ struct ConflictState {
     /// Blocchi letti dal file, o il motivo per cui non è stato possibile (binario, marcatori non validi).
     segments: Result<Vec<Segment>, String>,
     choices: Vec<Option<Choice>>,
+    /// Testo da cui vengono i blocchi: prima di salvare si controlla che sul disco ci sia ancora questo.
+    text: String,
+}
+
+impl ConflictState {
+    fn has_choices(&self) -> bool {
+        self.choices.iter().any(Option::is_some)
+    }
 }
 
 type JobResult = (Result<String, String>, Vec<Arc<CommandFailure>>);
@@ -334,8 +342,8 @@ impl WorkingCopyView {
                 }
             });
         if still_there {
-            // Un conflitto già aperto non va riletto: si perderebbero le scelte fatte.
-            if !(sel.conflicted && self.conflict.is_some()) {
+            // Con delle scelte già fatte un conflitto non va riletto: si perderebbero.
+            if !(sel.conflicted && self.conflict.as_ref().is_some_and(ConflictState::has_choices)) {
                 self.select(sel, ctx);
             }
         } else if let Some(f) = file {
@@ -432,12 +440,18 @@ impl WorkingCopyView {
         if let Some((sel, task)) = &self.conflict_task
             && let Some(result) = task.take()
         {
-            if Some(sel) == self.selected.as_ref() {
-                let segments = result.and_then(|text| parse_conflicts(&text).map_err(|e| e.to_string()));
+            // Le scelte fatte mentre il file si rileggeva restano valide per il testo da cui vengono.
+            let keep = self.conflict.as_ref().is_some_and(ConflictState::has_choices);
+            if Some(sel) == self.selected.as_ref() && !keep {
+                let (segments, text) = match result {
+                    Ok(text) => (parse_conflicts(&text).map_err(|e| e.to_string()), text),
+                    Err(e) => (Err(e), String::new()),
+                };
                 let n = segments.as_ref().map_or(0, |s| conflict_count(s));
                 self.conflict = Some(ConflictState {
                     segments,
                     choices: vec![None; n],
+                    text,
                 });
             }
             self.conflict_task = None;
@@ -912,7 +926,8 @@ impl WorkingCopyView {
                         };
                         if ui
                             .add_enabled(
-                                !busy && !files.is_empty(),
+                                // Un file in conflitto non si scarta: si risolve.
+                                !busy && files.iter().any(|f| f.unstaged.is_some()),
                                 egui::Button::new(discard_label).small(),
                             )
                             .clicked()
@@ -1072,12 +1087,13 @@ impl WorkingCopyView {
         let Some(pos) = list.iter().position(|f| f.path == sel.path) else {
             return;
         };
-        let (up, down, ext_up, ext_down, all, esc) = ui.input_mut(|i| {
+        // Prima le combinazioni con Maiusc: egui ignora un Maiusc in più, quindi le frecce semplici le prenderebbero.
+        let (ext_up, ext_down, up, down, all, esc) = ui.input_mut(|i| {
             (
-                i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.consume_key(Modifiers::SHIFT, Key::ArrowUp),
                 i.consume_key(Modifiers::SHIFT, Key::ArrowDown),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.consume_key(Modifiers::COMMAND, Key::A),
                 i.consume_key(Modifiers::NONE, Key::Escape),
             )
@@ -1271,7 +1287,10 @@ impl WorkingCopyView {
                 if !staged {
                     ui.separator();
                     if ui
-                        .add_enabled(!busy, egui::Button::new(tr().wc_discard_changes()))
+                        .add_enabled(
+                            !busy && f.unstaged.is_some(),
+                            egui::Button::new(tr().wc_discard_changes()),
+                        )
                         .clicked()
                     {
                         action = Some(RowAction::Discard);
@@ -2186,8 +2205,14 @@ impl WorkingCopyView {
                 }
             });
         if save && let Some(text) = harmonia_core::conflict::resolve(&segments, &state.choices) {
+            let original = std::mem::take(&mut state.text);
             let (p, full) = (path.clone(), self.full_path(&path));
             self.submit(tr().conflict_resolved_label(), false, ctx, move |b, r| {
+                // Modificato altrove nel frattempo (editor, merge tool): scriverci sopra perderebbe quelle modifiche.
+                let now = std::fs::read(&full).map_err(|e| GitError::Command(e.to_string()))?;
+                if now != original.as_bytes() {
+                    return Err(GitError::Command(tr().conflict_changed_on_disk().into()));
+                }
                 std::fs::write(&full, text).map_err(|e| GitError::Command(e.to_string()))?;
                 b.stage(r, &[p])
             });

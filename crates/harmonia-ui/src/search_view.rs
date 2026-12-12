@@ -101,7 +101,7 @@ pub struct SearchView {
     body_edited: Option<Instant>,
     body: Option<(String, Pending<Vec<CommitSummary>>)>,
     body_hits: Vec<Row>,
-    /// Intervallo della timeline: giorni dal 1970 (UTC), estremi inclusi.
+    /// Intervallo della timeline: giorni dal 1970 nell'ora locale, estremi inclusi.
     timeline_from: i64,
     timeline_to: i64,
     timeline: Option<Pending<Vec<CommitSummary>>>,
@@ -150,6 +150,9 @@ impl SearchView {
             .filter(|e| !self.entries.iter().any(|old| same_path(&old.path, &e.path)))
             .cloned()
             .collect();
+        if !added.is_empty() || self.entries.len() != entries.len() {
+            self.timeline_loaded = false; // repo aggiunti o tolti: si rilegge quando la si guarda
+        }
         self.entries = entries;
         if self.index_started.is_some() && !added.is_empty() {
             self.start_indexing(added, ctx);
@@ -337,8 +340,8 @@ impl SearchView {
         if let Some(old) = self.timeline.take() {
             old.bulk.cancel();
         }
-        let since = self.timeline_from * 86_400;
-        let until = self.timeline_to * 86_400 + 86_399;
+        let since = harmonia_i18n::local_day_start(self.timeline_from);
+        let until = harmonia_i18n::local_day_start(self.timeline_to + 1) - 1;
         self.timeline_rows.clear();
         self.timeline_loaded = true;
         let ctx = ctx.clone();
@@ -424,7 +427,9 @@ impl SearchView {
                 .strong(),
             );
         }
-        let mut open = results_table(ui, theme, "search-hits", &self.hits);
+        // Con la ricerca nel corpo le liste sono due: la prima non deve spingere l'altra fuori dalla finestra.
+        let share = if self.body.is_some() { 0.5 } else { 1.0 };
+        let mut open = results_table(ui, theme, "search-hits", &self.hits, share);
         if let Some((text, pending)) = &self.body {
             ui.separator();
             let running = !pending.finished();
@@ -434,7 +439,7 @@ impl SearchView {
                 }
                 ui.label(RichText::new(tr().search_body_results(text, self.body_hits.len())).strong());
             });
-            open = open.or(results_table(ui, theme, "body-hits", &self.body_hits));
+            open = open.or(results_table(ui, theme, "body-hits", &self.body_hits, 1.0));
         }
         open
     }
@@ -466,13 +471,14 @@ impl SearchView {
         if changed || !self.timeline_loaded {
             self.start_timeline(&ctx);
         }
-        results_table(ui, theme, "timeline", &self.timeline_rows)
+        results_table(ui, theme, "timeline", &self.timeline_rows, 1.0)
     }
 }
 
 /// Lista di commit di più repo, disegnata come la history di un repo (stesse righe, intestazione e colonne
-/// configurabili, senza grafo). Clic: seleziona; doppio clic: restituisce il commit da aprire.
-fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Option<OpenCommit> {
+/// configurabili, senza grafo), alta al più `share` dello spazio rimasto. Clic: seleziona; doppio clic: restituisce
+/// il commit da aprire.
+fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row], share: f32) -> Option<OpenCommit> {
     if rows.is_empty() {
         return None;
     }
@@ -483,12 +489,13 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
     let columns = Column::visible(ui.ctx(), &Column::WORKSPACE, ui.available_width());
     ui.push_id(id, |ui| {
         let selected_id = ui.scope_id().with("selected");
-        let mut selected: Option<usize> = ui.data(|d| d.get_temp(selected_id));
+        // Il commit e non la posizione: i risultati arrivano un repo alla volta e le righe si spostano.
+        let mut selected: Option<(PathBuf, Oid)> = ui.data(|d| d.get_temp(selected_id));
+        let height = (ui.available_height() * share).max(row_h * 5.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         header(ui, theme, &Column::WORKSPACE, &columns);
-        let height = ui.available_height().max(200.0);
         egui::ScrollArea::vertical()
-            .max_height(height)
+            .max_height((height - ui.min_rect().height()).max(row_h))
             .auto_shrink([false, true])
             .show_rows(ui, row_h, rows.len(), |ui, range| {
                 let width = ui.available_width();
@@ -507,7 +514,7 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
                     (range.start + offset).min(rows.len() - 1)
                 });
                 if response.clicked() {
-                    selected = pointer_row;
+                    selected = pointer_row.map(|i| (rows[i].repo.path.clone(), rows[i].commit.id));
                 }
                 if response.double_clicked()
                     && let Some(r) = pointer_row.map(|i| &rows[i])
@@ -516,7 +523,10 @@ fn results_table(ui: &mut egui::Ui, theme: &Theme, id: &str, rows: &[Row]) -> Op
                 }
                 response.on_hover_text(tr().open_commit_hint());
                 for i in range.clone() {
-                    let fill = if Some(i) == selected {
+                    let is_selected = selected
+                        .as_ref()
+                        .is_some_and(|(path, id)| *id == rows[i].commit.id && *path == rows[i].repo.path);
+                    let fill = if is_selected {
                         theme.ui.selection_bg
                     } else if Some(i) == pointer_row {
                         theme.ui.surface_hover_bg

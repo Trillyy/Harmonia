@@ -582,5 +582,5 @@ Problemi trovati e decisioni da prendere in M1:
 - **Lock condiviso** al posto dello snapshot immutabile previsto al §4.2: accettabile per i dati in streaming,
   da formalizzare quando arriva il JobRunner.
 - Da fare con la vista definitiva: curve al posto delle diagonali, colonna del grafo ridimensionabile,
-  date nel fuso locale, `oid → riga` per "vai al genitore" e ricerca.
+  `oid → riga` per "vai al genitore" e ricerca.
 

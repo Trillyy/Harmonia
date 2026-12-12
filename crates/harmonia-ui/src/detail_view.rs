@@ -87,6 +87,8 @@ pub struct DetailView {
     diff: Option<Result<Arc<FileDiff>, String>>,
     diff_task: Option<Pending<Result<FileDiff, String>>>,
     highlights: Highlights,
+    /// Tema di sintassi di `highlights`: se l'app ne usa un altro i colori vanno ricalcolati.
+    highlights_theme: String,
     highlight_task: Option<Pending<HighlightResults>>,
     cache: VecDeque<(HighlightKey, Option<Arc<Highlighted>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
@@ -110,6 +112,7 @@ impl DetailView {
             diff: None,
             diff_task: None,
             highlights: (None, None),
+            highlights_theme: String::new(),
             highlight_task: None,
             cache: VecDeque::new(),
             file_request: None,
@@ -215,6 +218,7 @@ impl DetailView {
         syntax_theme: &str,
         ctx: &egui::Context,
     ) {
+        syntax_theme.clone_into(&mut self.highlights_theme);
         let path = diff.path.display().into_owned();
         let sides = [
             (change.old, diff.old_text.clone()),
@@ -304,6 +308,17 @@ impl DetailView {
                 if self.cache.len() > HIGHLIGHT_CACHE {
                     self.cache.pop_front();
                 }
+            }
+        }
+        // Tema cambiato con un diff aperto. Un lavoro alla volta: scorrendo le anteprime dei temi nella palette se
+        // ne accumulerebbero.
+        if self.highlight_task.is_none()
+            && let (Some(Ok(diff)), Some(Ok(loaded)), Some(i)) = (&self.diff, &self.commit, self.file)
+        {
+            let theme = harmonia_theme::current(ctx);
+            if theme.diff.syntax_theme != self.highlights_theme {
+                let (diff, change) = (Arc::clone(diff), loaded.files()[i].clone());
+                self.start_highlight(&diff, &change, &theme.diff.syntax_theme, ctx);
             }
         }
     }
@@ -411,8 +426,9 @@ fn stash(
     Ok(detail)
 }
 
+/// Data e ora di una firma nel fuso di chi l'ha scritta: `2 dic 2026 14:30 +0100`.
 fn format_signature(s: &Signature) -> String {
-    let local = tr().format_date_time(s.time + i64::from(s.offset_seconds));
+    let local = tr().civil_date_time(s.time + i64::from(s.offset_seconds));
     let (sign, off) = if s.offset_seconds < 0 {
         ('-', -s.offset_seconds)
     } else {
@@ -465,11 +481,16 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
             });
             ui.end_row();
             ui.label(RichText::new(tr().detail_author()).color(muted).small());
-            ui.label(RichText::new(format!("{} <{}>", c.author.name, c.author.email)).color(theme.ui.text))
-                .on_hover_text(format_signature(&c.author));
+            ui.label(RichText::new(format!("{} <{}>", c.author.name, c.author.email)).color(theme.ui.text));
             ui.end_row();
             ui.label(RichText::new(tr().detail_date()).color(muted).small());
-            ui.label(RichText::new(format_signature(&c.author)).color(theme.ui.text));
+            // Ora locale come nelle liste; quella dell'autore, che può essere altrove, al passaggio del mouse.
+            ui.label(RichText::new(tr().format_date_time(c.author.time)).color(theme.ui.text))
+                .on_hover_text(format!(
+                    "{}: {}",
+                    tr().detail_author_time(),
+                    format_signature(&c.author)
+                ));
             ui.end_row();
             if c.committer.name != c.author.name || c.committer.email != c.author.email {
                 ui.label(RichText::new(tr().detail_committer()).color(muted).small());
@@ -478,7 +499,7 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
                     RichText::new(format!("{} <{}>", c.committer.name, c.committer.email))
                         .color(theme.ui.text),
                 )
-                .on_hover_text(format_signature(&c.committer));
+                .on_hover_text(tr().format_date_time(c.committer.time));
                 ui.end_row();
             }
             ui.label(RichText::new(tr().detail_parents()).color(muted).small())

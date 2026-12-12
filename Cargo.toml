@@ -34,6 +34,8 @@ eframe = { version = "0.37", default-features = false, features = [
     "x11",
 ] }
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+# Fuso orario del computer (ora legale compresa); la stessa versione che usa già gix.
+jiff = "1"
 egui_extras = { version = "0.37", default-features = false }
 notify-debouncer-full = "0.8"
 # Dialoghi nativi per scegliere file e cartelle (solo al clic su «Sfoglia…»). Linux: portale XDG, niente GTK.

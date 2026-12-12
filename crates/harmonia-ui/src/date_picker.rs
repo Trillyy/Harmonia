@@ -1,20 +1,20 @@
 //! Scelta di una data: un bottone con la data che apre un calendario mensile.
 //!
-//! Le date sono giorni contati dal 1° gennaio 1970 (UTC), come le date dei commit mostrate nell'app.
+//! Le date sono giorni contati dal 1° gennaio 1970, nell'ora locale come le date dei commit mostrate nell'app.
 //! Niente dipendenze esterne: i calcoli di calendario sono in `harmonia_i18n`.
 
 use egui::RichText;
 use harmonia_i18n::{civil_from_days, days_from_civil, tr};
 use harmonia_theme::Theme;
 
-/// Giorno di oggi (UTC).
+/// Giorno di oggi, nell'ora locale.
 pub fn today() -> i64 {
-    crate::dashboard_view::now_unix().div_euclid(86_400)
+    harmonia_i18n::local_day(crate::dashboard_view::now_unix())
 }
 
 /// Bottone con la data `day`; al clic apre il calendario. Restituisce `true` se la data è cambiata.
 pub fn date_picker(ui: &mut egui::Ui, theme: &Theme, id_salt: &str, day: &mut i64) -> bool {
-    let button = ui.button(tr().format_date(*day * 86_400));
+    let button = ui.button(tr().civil_date(*day * 86_400));
     // Mese mostrato nel calendario (anno, mese), separato dalla data scelta: si sfoglia senza cambiarla.
     let shown_id = ui.make_persistent_id(("date-picker-month", id_salt));
     if button.clicked() {

@@ -1573,12 +1573,17 @@ fn first_line(text: &str) -> &str {
 /// Nome di branch o tag accettabile per git (`git check-ref-format`, regole principali).
 pub(crate) fn valid_branch_name(name: &str) -> bool {
     let n = name.trim();
-    !n.is_empty()
+    !matches!(n, "" | "@" | "HEAD")
         && !n.starts_with('-')
-        && !n.ends_with('/')
-        && !n.ends_with(".lock")
+        && !n.ends_with('.')
         && !n.contains("..")
-        && !n.chars().any(|c| c.is_whitespace() || "~^:?*[\\".contains(c))
+        && !n.contains("@{")
+        // Ogni parte tra le `/`: non vuota, senza punto iniziale né `.lock` finale.
+        && n.split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+        && !n
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
 }
 
 /// Checkout di un branch locale in background (sidebar e status bar).
@@ -1612,6 +1617,11 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             .as_ref()
             .is_some_and(|i| i.refs.tags.iter().any(|t| t.name == name))
     };
+    // Senza commit git può solo passare al nuovo branch (`switch -c`): crearlo senza passarci fallisce.
+    let unborn = open
+        .info
+        .as_ref()
+        .is_some_and(|i| matches!(i.status.head, Head::Unborn { .. }));
     let mut close = false;
     let mut submit: Option<BranchDialog> = None;
     let warning = harmonia_theme::current(ctx).ui.warning;
@@ -1633,7 +1643,9 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     )
                     .text_menu();
                 focus_on_open(&edit);
-                ui.checkbox(checkout, tr().branch_switch());
+                let must_switch = unborn && start.is_none();
+                *checkout |= must_switch;
+                ui.add_enabled(!must_switch, egui::Checkbox::new(checkout, tr().branch_switch()));
                 let ok = name_feedback(ui, name, None, &local_exists, warning);
                 let enter = submitted(&edit);
                 ui.horizontal(|ui| {
