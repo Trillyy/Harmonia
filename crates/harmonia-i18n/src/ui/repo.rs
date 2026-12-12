@@ -63,7 +63,7 @@ strings! {
     integration_done => "completato", "completed";
     integration_conflicts => "conflitti da risolvere nella Working copy", "conflicts to resolve in the Working copy";
     op_open_working_copy => "Apri working copy", "Open working copy";
-    op_conflicts_resolved => "conflitti risolti: puoi continuare", "conflicts resolved: you can continue";
+    op_no_conflicts => "nessun conflitto da risolvere: puoi continuare", "no conflicts to resolve: you can continue";
     op_continue => "Continua", "Continue";
     op_skip => "Salta", "Skip";
     op_skip_hint => "Salta il commit corrente e prosegue con i successivi", "Skip the current commit and go on with the next ones";

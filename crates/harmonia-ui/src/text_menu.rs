@@ -220,14 +220,7 @@ pub(crate) fn submitted(field: &Response) -> bool {
 /// Mette il cursore nel campo al primo frame in cui compare (apertura di una finestra): un campo non disegnato
 /// nel frame precedente è appena comparso.
 pub(crate) fn focus_on_open(field: &Response) {
-    let frame = field.ctx.cumulative_frame_nr();
-    let slot = field.id.with("focus-on-open");
-    let previous = field.ctx.data_mut(|d| {
-        let previous = d.get_temp::<u64>(slot);
-        d.insert_temp(slot, frame);
-        previous
-    });
-    if previous.is_none_or(|p| p + 1 < frame) {
+    if crate::layout::appeared(&field.ctx, field.id) {
         field.request_focus();
     }
 }

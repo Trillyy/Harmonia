@@ -11,6 +11,7 @@ publish = false
 # Controllo, download, verifica della firma minisign e installazione dei pacchetti di cargo-packager.
 # Porta con sé reqwest (bloccante) e rustls: si usano solo sul thread del controllo, mai all'avvio.
 cargo-packager-updater = { version = "0.2", default-features = false, features = ["rustls-tls"] }
+harmonia-i18n.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

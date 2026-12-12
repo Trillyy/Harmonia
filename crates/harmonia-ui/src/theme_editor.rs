@@ -60,6 +60,8 @@ pub struct ThemeEditor {
     /// Densità personale scelta nelle impostazioni di Aspetto: copre quella del tema.
     density_overridden: bool,
     selected: String,
+    /// Tema scelto prima di duplicare o importare: annullando la bozza nuova si torna lì.
+    previous: String,
     /// Bozza del tema utente selezionato (`None` per un tema integrato).
     draft: Option<ThemeDraft>,
     /// Ultima versione salvata della bozza, per sapere se ci sono modifiche.
@@ -86,6 +88,7 @@ impl ThemeEditor {
             fonts_overridden: false,
             density_overridden: false,
             selected: String::new(),
+            previous: String::new(),
             draft: None,
             saved: None,
             preview_set: None,
@@ -204,6 +207,7 @@ impl ThemeEditor {
     fn contents(&mut self, ui: &mut egui::Ui, set: &ThemeSet, theme: &Theme) -> Option<EditorEvent> {
         let muted = theme.ui.text_muted;
         let before = self.draft.clone();
+        let message_before = self.message.clone();
         let mut event = None;
 
         // --- Scelta del tema e azioni ---
@@ -248,7 +252,7 @@ impl ThemeEditor {
                         .map_or(tr().te_theme(), |s| s.name.as_str()),
                 );
                 let draft = ThemeDraft::duplicate(set, &self.selected, &name);
-                self.selected = draft.id.clone();
+                self.previous = std::mem::replace(&mut self.selected, draft.id.clone());
                 self.draft = Some(draft);
                 self.saved = None; // mai salvato
                 self.buffers.clear();
@@ -288,10 +292,14 @@ impl ThemeEditor {
                 )
                 .text_menu();
                 ui.horizontal(|ui| {
-                    if ui.button(tr().te_import()).clicked() {
+                    if ui
+                        .add_enabled(!self.dirty(), egui::Button::new(tr().te_import()))
+                        .on_disabled_hover_text(tr().te_save_or_cancel())
+                        .clicked()
+                    {
                         match ThemeDraft::import(set, &self.import_text) {
                             Ok(draft) => {
-                                self.selected = draft.id.clone();
+                                self.previous = std::mem::replace(&mut self.selected, draft.id.clone());
                                 self.draft = Some(draft);
                                 self.saved = None;
                                 self.buffers.clear();
@@ -410,14 +418,16 @@ impl ThemeEditor {
                 }
             }
             if ui
-                .add_enabled(
-                    self.dirty() && !is_new,
-                    egui::Button::new(tr().te_discard_changes()),
-                )
+                .add_enabled(self.dirty(), egui::Button::new(tr().te_discard_changes()))
                 .clicked()
             {
-                self.draft = self.saved.clone();
-                self.buffers.clear();
+                if is_new {
+                    let previous = std::mem::take(&mut self.previous);
+                    self.select(set, &previous);
+                } else {
+                    self.draft = self.saved.clone();
+                    self.buffers.clear();
+                }
             }
             let deletable = self.draft.is_some() && !is_new;
             if deletable {
@@ -447,7 +457,10 @@ impl ThemeEditor {
         });
 
         if self.draft != before {
-            self.message = None;
+            // Il messaggio precedente è superato, non quello appena scritto (duplicato, importato).
+            if self.message == message_before {
+                self.message = None;
+            }
             self.confirm_delete = false;
             self.refresh(set);
             return Some(EditorEvent::PreviewChanged);
@@ -683,10 +696,10 @@ impl ThemeEditor {
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
+                    let fonts_dir = &self.fonts_dir;
                     let fonts = self
                         .font_list
-                        .get_or_insert_with(|| crate::fonts::list(&self.fonts_dir))
-                        .clone();
+                        .get_or_insert_with(|| crate::fonts::list(fonts_dir));
                     for (label, key, current) in [
                         (tr().font_text(), "ui_font", &t.ui_font),
                         (tr().font_code(), "mono_font", &t.mono_font),
@@ -702,12 +715,16 @@ impl ThemeEditor {
                             .selected_text(shown.to_owned())
                             .width(220.0)
                             .show_ui(ui, |ui| {
+                                // Menu appena aperto: si vedono anche i font aggiunti nel frattempo alla cartella.
+                                if crate::layout::appeared(ui.ctx(), ui.scope_id()) {
+                                    *fonts = crate::fonts::list(fonts_dir);
+                                }
                                 ui.selectable_value(
                                     &mut chosen,
                                     "default".to_owned(),
                                     tr().te_font_default(),
                                 );
-                                for f in &fonts {
+                                for f in fonts.iter() {
                                     ui.selectable_value(&mut chosen, f.clone(), f);
                                 }
                             });

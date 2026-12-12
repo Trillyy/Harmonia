@@ -6,7 +6,7 @@ use harmonia_i18n::tr;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::text_menu::TextMenuExt;
+use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
 use harmonia_core::repo::{Head, PullMode};
@@ -198,21 +198,24 @@ impl BulkDialog {
         self.name = name.to_owned();
     }
 
+    /// Il nome scritto è accettabile per git (branch, tag o remote, secondo l'operazione).
+    fn valid_name(&self) -> bool {
+        let n = self.name.trim();
+        crate::repo_view::valid_branch_name(n) && (self.kind != BulkKind::AddRemote || !n.contains('/'))
+    }
+
     fn valid(&self) -> bool {
         match self.kind {
-            BulkKind::CreateBranch | BulkKind::Checkout | BulkKind::DeleteBranch | BulkKind::Merge => {
-                crate::repo_view::valid_branch_name(&self.name)
-            }
-            BulkKind::Tag | BulkKind::DeleteTag => crate::repo_view::valid_branch_name(&self.name),
+            BulkKind::CreateBranch
+            | BulkKind::Checkout
+            | BulkKind::DeleteBranch
+            | BulkKind::Merge
+            | BulkKind::Tag
+            | BulkKind::DeleteTag => self.valid_name(),
             BulkKind::Commit => !self.message.trim().is_empty(),
             BulkKind::Command => !self.command.trim().is_empty(),
             BulkKind::Identity => self.typed_identity().is_valid(),
-            BulkKind::AddRemote => {
-                let n = self.name.trim();
-                crate::repo_view::valid_branch_name(n)
-                    && !n.contains('/')
-                    && !self.url_template.trim().is_empty()
-            }
+            BulkKind::AddRemote => self.valid_name() && !self.url_template.trim().is_empty(),
             BulkKind::PullAll | BulkKind::PushAll | BulkKind::StageAll | BulkKind::Clone => true,
         }
     }
@@ -427,28 +430,49 @@ impl BulkDialog {
         }
     }
 
-    fn params(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+    /// Parametri dell'operazione. `true` se in un campo si è premuto Invio per confermare: non vale per eliminare né
+    /// per eseguire un comando in tutti i repo, che chiedono un clic.
+    fn params(&mut self, ui: &mut egui::Ui, theme: &Theme) -> bool {
+        let mut enter = false;
         let warn = |ui: &mut egui::Ui, text: &str| {
             ui.label(RichText::new(text).color(theme.ui.warning));
         };
+        // Con un nome non valido il pulsante resta spento: si dice perché.
+        let name_note = |ui: &mut egui::Ui, name: &str, valid: bool| {
+            if !name.trim().is_empty() && !valid {
+                ui.label(
+                    RichText::new(tr().branch_invalid_name())
+                        .small()
+                        .color(theme.ui.warning),
+                );
+            }
+        };
         match self.kind {
             BulkKind::CreateBranch => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("feature/JIRA-123")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.name)
+                            .hint_text("feature/JIRA-123")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
+                enter = submitted(&edit);
+                name_note(ui, &self.name, self.valid_name());
                 ui.checkbox(&mut self.checkout, tr().bulk_checkout_new());
                 ui.label(RichText::new(tr().bulk_branch_from_current()).small());
             }
             BulkKind::Checkout => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("feature/JIRA-123")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.name)
+                            .hint_text("feature/JIRA-123")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
+                enter = submitted(&edit);
+                name_note(ui, &self.name, self.valid_name());
                 ui.label(tr().bulk_missing_branch());
                 ui.radio_value(&mut self.missing, MissingBranch::Skip, tr().bulk_missing_skip());
                 ui.radio_value(
@@ -459,12 +483,15 @@ impl BulkDialog {
                 ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
             }
             BulkKind::DeleteBranch => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("feature/JIRA-123")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.name)
+                            .hint_text("feature/JIRA-123")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
+                name_note(ui, &self.name, self.valid_name());
                 ui.label(RichText::new(tr().bulk_delete_note()).small());
                 ui.checkbox(&mut self.force, tr().bulk_force_delete())
                     .on_hover_text(tr().help_force_delete());
@@ -473,12 +500,16 @@ impl BulkDialog {
                 }
             }
             BulkKind::Merge => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("develop")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.name)
+                            .hint_text("develop")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
+                enter = submitted(&edit);
+                name_note(ui, &self.name, self.valid_name());
                 ui.label(RichText::new(tr().bulk_merge_note()).small());
                 ui.checkbox(&mut self.no_ff, tr().bulk_merge_no_ff())
                     .on_hover_text(tr().help_merge());
@@ -519,24 +550,30 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_stage_all_note()).small());
             }
             BulkKind::Commit => {
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.message)
-                        .hint_text(tr().bulk_commit_message_hint())
-                        .desired_rows(3)
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::multiline(&mut self.message)
+                            .hint_text(tr().bulk_commit_message_hint())
+                            .desired_rows(3)
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
                 ui.checkbox(&mut self.signoff, "Sign-off")
                     .on_hover_text(tr().help_signoff());
                 ui.label(RichText::new(tr().bulk_commit_note()).small());
             }
             BulkKind::Tag => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("v1.4.0")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.name)
+                            .hint_text("v1.4.0")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
+                enter = submitted(&edit);
+                name_note(ui, &self.name, self.valid_name());
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
                         .hint_text(tr().bulk_tag_message_hint())
@@ -548,12 +585,15 @@ impl BulkDialog {
                 ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
             BulkKind::DeleteTag => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("v1.4.0")
-                        .desired_width(400.0),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.name)
+                            .hint_text("v1.4.0")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
+                name_note(ui, &self.name, self.valid_name());
                 ui.label(RichText::new(tr().bulk_delete_tag_note()).small());
                 ui.checkbox(&mut self.delete_remote, tr().bulk_delete_tag_remote());
                 if self.delete_remote {
@@ -564,52 +604,65 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_clone_note()).small());
             }
             BulkKind::AddRemote => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("upstream")
-                        .desired_width(400.0),
-                )
-                .text_menu();
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.url_template)
-                        .hint_text("git@github.com:acme-fork/{repo}.git")
-                        .desired_width(400.0)
-                        .font(egui::TextStyle::Monospace),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.name)
+                            .hint_text("upstream")
+                            .desired_width(400.0),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
+                enter = submitted(&edit);
+                name_note(ui, &self.name, self.valid_name());
+                let url = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.url_template)
+                            .hint_text("git@github.com:acme-fork/{repo}.git")
+                            .desired_width(400.0)
+                            .font(egui::TextStyle::Monospace),
+                    )
+                    .text_menu();
+                enter |= submitted(&url);
                 ui.label(RichText::new(tr().bulk_remote_template_note()).small());
                 ui.checkbox(&mut self.fetch_after, tr().remote_fetch_after());
             }
             BulkKind::Identity => {
                 egui::Grid::new("bulk-identity").num_columns(2).show(ui, |ui| {
                     ui.label(tr().bulk_identity_name());
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.identity_name)
-                            .hint_text("Ada Lovelace")
-                            .desired_width(320.0),
-                    )
-                    .text_menu();
+                    let edit = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.identity_name)
+                                .hint_text("Ada Lovelace")
+                                .desired_width(320.0),
+                        )
+                        .text_menu();
+                    focus_on_open(&edit);
+                    enter |= submitted(&edit);
                     ui.end_row();
                     ui.label(tr().bulk_identity_email());
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.identity_email)
-                            .hint_text("ada@example.com")
-                            .desired_width(320.0),
-                    )
-                    .text_menu();
+                    let edit = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.identity_email)
+                                .hint_text("ada@example.com")
+                                .desired_width(320.0),
+                        )
+                        .text_menu();
+                    enter |= submitted(&edit);
                     ui.end_row();
                 });
                 ui.label(RichText::new(tr().bulk_identity_note()).small());
                 ui.checkbox(&mut self.remember_identity, tr().bulk_identity_remember());
             }
             BulkKind::Command => {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.command)
-                        .hint_text(tr().bulk_command_hint())
-                        .desired_width(400.0)
-                        .font(egui::TextStyle::Monospace),
-                )
-                .text_menu();
+                let edit = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.command)
+                            .hint_text(tr().bulk_command_hint())
+                            .desired_width(400.0)
+                            .font(egui::TextStyle::Monospace),
+                    )
+                    .text_menu();
+                focus_on_open(&edit);
                 if !self.recent_commands.is_empty() {
                     egui::ComboBox::from_id_salt("recent-commands")
                         .selected_text(tr().bulk_recent())
@@ -622,6 +675,7 @@ impl BulkDialog {
                 warn(ui, tr().bulk_command_warning());
             }
         }
+        enter
     }
 
     fn launch(&self, backend: Arc<dyn GitBackend>, repos: Vec<RepoEntry>) -> Launch {
@@ -735,7 +789,7 @@ impl BulkDialog {
             ui.heading(self.kind.title());
             ui.label(RichText::new(&self.scope).color(theme.ui.text_muted));
             ui.add_space(4.0);
-            self.params(ui, theme);
+            let enter = self.params(ui, theme);
             ui.separator();
 
             // Stato letto a ogni frame: l'anteprima resta valida se un repo cambia con la finestra aperta.
@@ -757,10 +811,11 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_wait_status()).color(theme.ui.warning));
             }
             let row_h = ui.spacing().interact_size.y;
+            let height = crate::layout::modal_list_height(ui, 260.0, 50.0);
             ui.push_id("bulk-preview", |ui| {
                 TableBuilder::new(ui)
                     .striped(true)
-                    .max_scroll_height(260.0)
+                    .max_scroll_height(height)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                     .column(Column::initial(200.0).clip(true))
                     .column(Column::exact(70.0))
@@ -789,10 +844,8 @@ impl BulkDialog {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let go = tr().bulk_run_on(runs);
-                if ui
-                    .add_enabled(self.valid() && runs > 0 && unknown == 0, egui::Button::new(go))
-                    .clicked()
-                {
+                let ready = self.valid() && runs > 0 && unknown == 0;
+                if ui.add_enabled(ready, egui::Button::new(go)).clicked() || (ready && enter) {
                     // Tutti i repo, anche quelli che l'anteprima salta: il report li elenca con il motivo e
                     // l'operazione ricontrolla comunque lo stato reale (che può essere cambiato nel frattempo).
                     let repos = self.targets.clone();

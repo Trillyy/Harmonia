@@ -4,7 +4,7 @@
 //! parte pronta e si ripete quando arrivano altri repo. La ricerca vera e propria gira su un thread a parte.
 
 use harmonia_i18n::tr;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -69,6 +69,9 @@ impl<T: Clone + Send + 'static> Pending<T> {
     }
 }
 
+/// Repo che non si sono potuti leggere, con l'errore.
+type Failures = BTreeMap<PathBuf, String>;
+
 /// Riga di risultati (ricerca, corpo o timeline).
 #[derive(Debug, Clone)]
 struct Row {
@@ -83,7 +86,7 @@ pub struct SearchView {
     entries: Vec<RepoEntry>,
     indices: HashMap<PathBuf, Arc<RepoIndex>>,
     indexing: Vec<Pending<Arc<RepoIndex>>>,
-    index_errors: usize,
+    index_failures: Failures,
     index_started: Option<Instant>,
     query: String,
     edited: Option<Instant>,
@@ -101,11 +104,16 @@ pub struct SearchView {
     body_edited: Option<Instant>,
     body: Option<(String, Pending<Vec<CommitSummary>>)>,
     body_hits: Vec<Row>,
+    body_failures: Failures,
     /// Intervallo della timeline: giorni dal 1970 nell'ora locale, estremi inclusi.
     timeline_from: i64,
     timeline_to: i64,
+    /// Oggi, quando l'intervallo è stato aggiornato l'ultima volta: con l'app aperta da ieri la fine segue il giorno
+    /// nuovo.
+    timeline_today: i64,
     timeline: Option<Pending<Vec<CommitSummary>>>,
     timeline_rows: Vec<Row>,
+    timeline_failures: Failures,
     timeline_loaded: bool,
 }
 
@@ -114,13 +122,14 @@ pub type OpenCommit = (RepoEntry, Oid);
 
 impl SearchView {
     pub fn new(backend: Arc<dyn GitBackend>, runner: Arc<JobRunner>) -> Self {
+        let today = crate::date_picker::today();
         Self {
             backend,
             runner,
             entries: Vec::new(),
             indices: HashMap::new(),
             indexing: Vec::new(),
-            index_errors: 0,
+            index_failures: Failures::new(),
             index_started: None,
             query: String::new(),
             edited: None,
@@ -133,18 +142,28 @@ impl SearchView {
             body_edited: None,
             body: None,
             body_hits: Vec::new(),
-            timeline_from: crate::date_picker::today() - TIMELINE_DEFAULT_DAYS,
-            timeline_to: crate::date_picker::today(),
+            body_failures: Failures::new(),
+            timeline_from: today - TIMELINE_DEFAULT_DAYS,
+            timeline_to: today,
+            timeline_today: today,
             timeline: None,
             timeline_rows: Vec::new(),
+            timeline_failures: Failures::new(),
             timeline_loaded: false,
         }
     }
 
     /// Aggiorna l'elenco dei repo del workspace (aggiunte e rimozioni).
     pub fn set_entries(&mut self, entries: Vec<RepoEntry>, ctx: &egui::Context) {
-        self.indices
-            .retain(|p, _| entries.iter().any(|e| same_path(&e.path, p)));
+        let kept = |p: &Path| entries.iter().any(|e| same_path(&e.path, p));
+        if !self.entries.iter().all(|e| kept(&e.path)) {
+            // Repo tolti: i loro commit non devono restare tra i risultati.
+            self.stale = true;
+            self.body_hits.retain(|r| kept(&r.repo.path));
+            self.body_failures.retain(|p, _| kept(p));
+            self.index_failures.retain(|p, _| kept(p));
+        }
+        self.indices.retain(|p, _| kept(p));
         let added: Vec<RepoEntry> = entries
             .iter()
             .filter(|e| !self.entries.iter().any(|old| same_path(&old.path, &e.path)))
@@ -198,10 +217,13 @@ impl SearchView {
             for (entry, outcome) in p.drain() {
                 match outcome {
                     Outcome::Ok(index) => {
+                        self.index_failures.remove(&entry.path);
                         self.indices.insert(entry.path.clone(), index);
                         grew = true;
                     }
-                    Outcome::Failed(_) => self.index_errors += 1,
+                    Outcome::Failed(e) => {
+                        self.index_failures.insert(entry.path.clone(), e);
+                    }
                     Outcome::Skipped(_) => {}
                 }
             }
@@ -272,22 +294,32 @@ impl SearchView {
         }
         if let Some((_, pending)) = &mut self.body {
             for (repo, outcome) in pending.drain() {
-                if let Outcome::Ok(commits) = outcome {
-                    self.body_hits.extend(commits.into_iter().map(|commit| Row {
+                match outcome {
+                    Outcome::Ok(commits) => self.body_hits.extend(commits.into_iter().map(|commit| Row {
                         repo: repo.clone(),
                         commit,
-                    }));
+                    })),
+                    Outcome::Failed(e) => {
+                        self.body_failures.insert(repo.path.clone(), e);
+                    }
+                    Outcome::Skipped(_) => {}
                 }
             }
             self.body_hits.sort_by_key(|r| std::cmp::Reverse(r.commit.time));
         }
         if let Some(pending) = &mut self.timeline {
             for (repo, outcome) in pending.drain() {
-                if let Outcome::Ok(commits) = outcome {
-                    self.timeline_rows.extend(commits.into_iter().map(|commit| Row {
-                        repo: repo.clone(),
-                        commit,
-                    }));
+                match outcome {
+                    Outcome::Ok(commits) => {
+                        self.timeline_rows.extend(commits.into_iter().map(|commit| Row {
+                            repo: repo.clone(),
+                            commit,
+                        }))
+                    }
+                    Outcome::Failed(e) => {
+                        self.timeline_failures.insert(repo.path.clone(), e);
+                    }
+                    Outcome::Skipped(_) => {}
                 }
             }
             self.timeline_rows
@@ -304,6 +336,7 @@ impl SearchView {
             pending.bulk.cancel();
         }
         self.body_hits.clear();
+        self.body_failures.clear();
     }
 
     /// Ricerca nel corpo dei messaggi con git, sui repo che passano `repo:`.
@@ -343,6 +376,7 @@ impl SearchView {
         let since = harmonia_i18n::local_day_start(self.timeline_from);
         let until = harmonia_i18n::local_day_start(self.timeline_to + 1) - 1;
         self.timeline_rows.clear();
+        self.timeline_failures.clear();
         self.timeline_loaded = true;
         let ctx = ctx.clone();
         let op = search::timeline_op(Arc::clone(&self.backend), since, until, TIMELINE_PER_REPO);
@@ -404,14 +438,12 @@ impl SearchView {
         if !self.indexing.is_empty() {
             status.push_str(tr().search_indexing());
         }
-        if self.index_errors > 0 {
-            status.push_str(&tr().search_not_indexed(self.index_errors));
-        }
         ui.horizontal(|ui| {
             if !self.indexing.is_empty() || self.search_task.is_some() {
                 ui.spinner();
             }
             ui.label(RichText::new(status).small().color(muted));
+            failures_note(ui, theme, &self.index_failures);
         });
         if let Some(text) = &self.searched {
             ui.label(
@@ -438,16 +470,32 @@ impl SearchView {
                     ui.spinner();
                 }
                 ui.label(RichText::new(tr().search_body_results(text, self.body_hits.len())).strong());
+                failures_note(ui, theme, &self.body_failures);
             });
             open = open.or(results_table(ui, theme, "body-hits", &self.body_hits, 1.0));
         }
         open
     }
 
+    /// Passata la mezzanotte, un intervallo che arrivava a oggi arriva al giorno nuovo (e l'inizio scorre con lui, se è
+    /// quello proposto all'apertura). `true` se è cambiato.
+    fn follow_today(&mut self) -> bool {
+        let today = crate::date_picker::today();
+        let before = std::mem::replace(&mut self.timeline_today, today);
+        if today == before || self.timeline_to != before {
+            return false;
+        }
+        if self.timeline_from == before - TIMELINE_DEFAULT_DAYS {
+            self.timeline_from = today - TIMELINE_DEFAULT_DAYS;
+        }
+        self.timeline_to = today;
+        true
+    }
+
     /// Scheda "Timeline".
     pub fn show_timeline(&mut self, ui: &mut egui::Ui, theme: &Theme) -> Option<OpenCommit> {
         let ctx = ui.ctx().clone();
-        let mut changed = false;
+        let mut changed = self.follow_today();
         ui.horizontal_wrapped(|ui| {
             ui.label(tr().timeline_from());
             if crate::date_picker::date_picker(ui, theme, "timeline-from", &mut self.timeline_from) {
@@ -467,12 +515,31 @@ impl SearchView {
                     .small()
                     .color(theme.ui.text_muted),
             );
+            failures_note(ui, theme, &self.timeline_failures);
         });
         if changed || !self.timeline_loaded {
             self.start_timeline(&ctx);
         }
         results_table(ui, theme, "timeline", &self.timeline_rows, 1.0)
     }
+}
+
+/// Quanti repo non si sono potuti leggere; quali e perché al passaggio del mouse.
+fn failures_note(ui: &mut egui::Ui, theme: &Theme, failures: &Failures) {
+    if failures.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new(tr().search_unreadable(failures.len()))
+            .small()
+            .color(theme.ui.warning),
+    )
+    .on_hover_ui(|ui| {
+        for (path, error) in failures {
+            ui.label(RichText::new(path.display().to_string()).strong());
+            ui.label(error);
+        }
+    });
 }
 
 /// Lista di commit di più repo, disegnata come la history di un repo (stesse righe, intestazione e colonne

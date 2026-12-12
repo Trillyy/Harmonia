@@ -51,12 +51,12 @@ impl ThemeDraft {
 
     /// Tema incollato (TOML completo). L'id deriva dal nome e non sovrascrive temi esistenti.
     pub fn import(set: &ThemeSet, text: &str) -> Result<Self, String> {
-        let table: Table = toml::from_str(text).map_err(|e| format!("TOML non valido: {e}"))?;
+        let table: Table = toml::from_str(text).map_err(|e| harmonia_i18n::tr().theme_bad_toml(e))?;
         let name = table
             .get("meta")
             .and_then(|m| m.get("name"))
             .and_then(Value::as_str)
-            .ok_or("manca `[meta] name`")?
+            .ok_or_else(|| harmonia_i18n::tr().theme_missing_name())?
             .to_owned();
         let draft = Self {
             id: unique_id(set, &slug(&name)),
@@ -253,9 +253,10 @@ pub fn contrast_report(t: &Theme) -> Vec<ContrastCheck> {
             min,
         });
     };
+    let pair = |text: &str, background: &str| harmonia_i18n::tr().theme_contrast_pair(text, background);
     for (bg_name, bg) in [("window_bg", t.ui.window_bg), ("panel_bg", t.ui.panel_bg)] {
-        check(format!("ui.text su {bg_name}"), t.ui.text, bg, 4.5);
-        check(format!("ui.text_muted su {bg_name}"), t.ui.text_muted, bg, 3.0);
+        check(pair("ui.text", bg_name), t.ui.text, bg, 4.5);
+        check(pair("ui.text_muted", bg_name), t.ui.text_muted, bg, 3.0);
         for (name, c) in [
             ("status.ok", t.status.ok),
             ("status.dirty", t.status.dirty),
@@ -267,12 +268,12 @@ pub fn contrast_report(t: &Theme) -> Vec<ContrastCheck> {
             ("refs.remote_branch", t.refs.remote_branch),
             ("refs.tag", t.refs.tag),
         ] {
-            check(format!("{name} su {bg_name}"), c, bg, 3.0);
+            check(pair(name, bg_name), c, bg, 3.0);
         }
     }
-    check("ui.text su surface_bg".into(), t.ui.text, t.ui.surface_bg, 4.5);
+    check(pair("ui.text", "surface_bg"), t.ui.text, t.ui.surface_bg, 4.5);
     check(
-        "ui.accent_text su accent".into(),
+        pair("ui.accent_text", "accent"),
         t.ui.accent_text,
         t.ui.accent,
         4.5,

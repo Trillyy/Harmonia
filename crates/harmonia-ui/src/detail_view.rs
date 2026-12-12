@@ -445,7 +445,7 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
     if !body.is_empty() {
         // Il corpo può essere lungo: fino a metà del pannello, poi scorre (barra sempre visibile, così si capisce
         // che c'è dell'altro).
-        let max_height = (ui.ctx().content_rect().height() * 0.4).max(120.0);
+        let max_height = (ui.available_height() * 0.5).max(48.0);
         egui::ScrollArea::vertical()
             .id_salt("message_body")
             .max_height(max_height)
@@ -555,7 +555,8 @@ fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, 
         );
     }
     let mut reveal = None;
-    let max_height = (ui.ctx().content_rect().height() * 0.2).max(100.0);
+    // Due liste e sotto i file: nel pannello ci devono stare tutte.
+    let max_height = (ui.available_height() * 0.25).max(48.0);
     for (side, commits, name) in [
         ("only_target", &c.only_target, target),
         ("only_base", &c.only_base, base),
@@ -806,10 +807,24 @@ pub(crate) fn too_large_note(ui: &mut egui::Ui, text: impl Into<egui::WidgetText
         .inner
 }
 
+/// Cifre del numero di riga più alto del diff (almeno 4), per la larghezza delle colonne dei numeri. I numeri crescono:
+/// basta l'ultima riga, e l'altro lato se ne scosta al massimo della differenza tra righe aggiunte e tolte.
+pub(crate) fn number_digits(rows: &[DiffRow], additions: u32, deletions: u32) -> usize {
+    let last = rows.iter().rev().find_map(|r| match r {
+        DiffRow::Line(l) => l.old_no.max(l.new_no),
+        DiffRow::Hunk(_) => None,
+    });
+    last.unwrap_or(0)
+        .saturating_add(additions.abs_diff(deletions))
+        .max(9999)
+        .to_string()
+        .len()
+}
+
 /// Disegna il diff; `true` se l'utente chiede di calcolarlo comunque per un file troppo grande.
 pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) -> bool {
     let muted = theme.ui.text_muted;
-    let rows = match &diff.content {
+    let (rows, digits) = match &diff.content {
         DiffContent::Text {
             rows,
             additions,
@@ -818,10 +833,13 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
         } => {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(
+                // Un percorso lungo si accorcia: i contatori devono restare in vista.
+                crate::layout::truncated_label(
+                    ui,
                     RichText::new(diff.path.display())
                         .strong()
                         .color(theme.ui.text_strong),
+                    if *truncated { 420.0 } else { 120.0 },
                 );
                 ui.label(
                     RichText::new(format!("+{additions}"))
@@ -839,7 +857,7 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
                     );
                 }
             });
-            rows
+            (rows, number_digits(rows, *additions, *deletions))
         }
         DiffContent::Binary { old_size, new_size } => {
             let size = |s: &Option<u64>| s.map_or("—".to_owned(), |n| tr().detail_bytes(n));
@@ -873,7 +891,6 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
 
     let font = FontId::monospace(theme.typography.size);
     let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();
-    let digits = rows.len().max(9999).to_string().len();
     #[allow(clippy::cast_precision_loss)]
     let num_w = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * digits as f32;
     // Colonne: [n. vecchio] 8 [n. nuovo] 8 | 8 [segno] 8 [testo]

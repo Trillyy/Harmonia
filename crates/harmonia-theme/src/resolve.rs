@@ -41,30 +41,29 @@ impl Resolver<'_> {
 
     fn palette_color(&self, name: &str, depth: usize) -> Result<Color32, String> {
         if depth > MAX_PALETTE_DEPTH {
-            return Err(format!(
-                "riferimenti di palette troppo annidati (ciclo?) su `${name}`"
-            ));
+            return Err(harmonia_i18n::tr().theme_palette_cycle(name));
         }
         let value = Self::values(&self.layers, "palette", name)
             .into_iter()
             .next()
-            .ok_or_else(|| format!("colore di palette `${name}` non definito"))?;
+            .ok_or_else(|| harmonia_i18n::tr().theme_palette_undefined(name))?;
         let text = value
             .as_str()
-            .ok_or_else(|| format!("palette.{name} deve essere una stringa"))?;
+            .ok_or_else(|| harmonia_i18n::tr().theme_palette_not_string(name))?;
         self.parse_color(text, depth + 1)
     }
 
     fn parse_color(&self, text: &str, depth: usize) -> Result<Color32, String> {
         match text.strip_prefix('$') {
             Some(name) => self.palette_color(name, depth),
-            None => parse_hex(text)
-                .ok_or_else(|| format!("`{text}` non è un colore valido (#rgb, #rrggbb, #rrggbbaa)")),
+            None => parse_hex(text).ok_or_else(|| harmonia_i18n::tr().theme_bad_color(text)),
         }
     }
 
     fn value_color(&self, value: &Value) -> Result<Color32, String> {
-        let text = value.as_str().ok_or("deve essere una stringa colore")?;
+        let text = value
+            .as_str()
+            .ok_or_else(|| harmonia_i18n::tr().theme_not_a_color())?;
         self.parse_color(text, 0)
     }
 
@@ -74,13 +73,13 @@ impl Resolver<'_> {
                 Ok(c) => return c,
                 Err(e) => self.diag(
                     Level::Error,
-                    format!("{section}.{key}: {e}; uso il valore ereditato"),
+                    harmonia_i18n::tr().theme_using_inherited(&format!("{section}.{key}"), &e),
                 ),
             }
         }
         self.diag(
             Level::Error,
-            format!("{section}.{key}: token mancante anche nel tema base"),
+            harmonia_i18n::tr().theme_token_missing(&format!("{section}.{key}")),
         );
         MISSING
     }
@@ -90,7 +89,7 @@ impl Resolver<'_> {
             let Some(items) = value.as_array() else {
                 self.diag(
                     Level::Error,
-                    format!("{section}.{key}: deve essere una lista di colori"),
+                    harmonia_i18n::tr().theme_not_a_color_list(&format!("{section}.{key}")),
                 );
                 continue;
             };
@@ -105,7 +104,10 @@ impl Resolver<'_> {
                 return colors;
             }
         }
-        self.diag(Level::Error, format!("{section}.{key}: lista mancante o vuota"));
+        self.diag(
+            Level::Error,
+            harmonia_i18n::tr().theme_list_empty(&format!("{section}.{key}")),
+        );
         vec![MISSING]
     }
 
@@ -123,13 +125,13 @@ impl Resolver<'_> {
                 Some(v) => return v,
                 None => self.diag(
                     Level::Error,
-                    format!("{section}.{key}: atteso {expected}; uso il valore ereditato"),
+                    harmonia_i18n::tr().theme_expected(&format!("{section}.{key}"), expected),
                 ),
             }
         }
         self.diag(
             Level::Error,
-            format!("{section}.{key}: token mancante anche nel tema base"),
+            harmonia_i18n::tr().theme_token_missing(&format!("{section}.{key}")),
         );
         default
     }
@@ -138,7 +140,7 @@ impl Resolver<'_> {
         self.typed(
             section,
             key,
-            "una stringa",
+            harmonia_i18n::tr().theme_a_string(),
             |v| v.as_str().map(str::to_owned),
             default.to_owned(),
         )
@@ -146,7 +148,7 @@ impl Resolver<'_> {
 
     pub fn number(&mut self, section: &str, key: &str, range: (f32, f32), default: f32) -> f32 {
         let (lo, hi) = range;
-        let expected = format!("un numero tra {lo} e {hi}");
+        let expected = harmonia_i18n::tr().theme_a_number(lo, hi);
         #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
         self.typed(
             section,
@@ -161,7 +163,13 @@ impl Resolver<'_> {
     }
 
     pub fn boolean(&mut self, section: &str, key: &str, default: bool) -> bool {
-        self.typed(section, key, "true o false", Value::as_bool, default)
+        self.typed(
+            section,
+            key,
+            harmonia_i18n::tr().theme_a_boolean(),
+            Value::as_bool,
+            default,
+        )
     }
 
     pub fn parsed<T>(

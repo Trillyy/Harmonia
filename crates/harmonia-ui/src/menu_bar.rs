@@ -108,6 +108,14 @@ impl HarmoniaApp {
                     true,
                     C::OpenRepoDialog,
                 );
+                item(
+                    ui,
+                    c,
+                    tr().single_add(),
+                    "",
+                    true,
+                    C::Panel(PanelRequest::AddSingle),
+                );
                 item(ui, c, tr().menu_clone_repo(), "", !net_busy, C::CloneDialog);
                 match &ws {
                     Some(id) => item(
@@ -415,6 +423,33 @@ impl HarmoniaApp {
                         }
                     }
                 });
+                let identity = self.workspaces.get(&id).and_then(|w| w.identity.clone());
+                ui.menu_button(tr().ws_identity(), |ui| {
+                    let c = &mut chosen;
+                    let current = identity
+                        .as_ref()
+                        .map_or_else(|| tr().ws_identity_none().to_owned(), ToString::to_string);
+                    ui.label(RichText::new(current).small());
+                    ui.separator();
+                    item(
+                        ui,
+                        c,
+                        tr().ws_identity_apply(),
+                        "",
+                        true,
+                        C::WorkspaceIdentity(id.clone()),
+                    );
+                    if identity.is_some() {
+                        item(
+                            ui,
+                            c,
+                            tr().ws_identity_forget(),
+                            "",
+                            true,
+                            C::ForgetWorkspaceIdentity(id.clone()),
+                        );
+                    }
+                });
                 ui.separator();
                 let c = &mut chosen;
                 item(
@@ -462,7 +497,7 @@ impl HarmoniaApp {
                     ui.horizontal(|ui| {
                         let ok = !path.trim().is_empty();
                         if ui.add_enabled(ok, egui::Button::new(tr().open())).clicked() || (ok && enter) {
-                            open_path = Some(PathBuf::from(path.trim()));
+                            open_path = Some(crate::workspace_panel::typed_path(path));
                             close = true;
                         }
                         if ui.button(tr().cancel()).clicked() {
@@ -487,7 +522,7 @@ impl HarmoniaApp {
                             .submitted;
                     let target = manifest::dir_from_url(url.trim())
                         .filter(|_| !parent.trim().is_empty())
-                        .map(|name| PathBuf::from(parent.trim()).join(name));
+                        .map(|name| crate::workspace_panel::typed_path(parent).join(name));
                     if let Some(t) = &target {
                         ui.label(RichText::new(tr().clone_into(t.display())).small());
                     }

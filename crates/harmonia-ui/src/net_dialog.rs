@@ -345,9 +345,11 @@ impl NetDialog {
             })
             .collect();
         let remote = self.remote.clone();
+        // Sotto la tabella ci sono ancora la modalità (o il push forzato), gli avvisi e i pulsanti.
+        let height = crate::layout::modal_list_height(ui, TABLE_HEIGHT, 210.0);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             egui::ScrollArea::vertical()
-                .max_height(TABLE_HEIGHT)
+                .max_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     egui::Grid::new("net-branches")

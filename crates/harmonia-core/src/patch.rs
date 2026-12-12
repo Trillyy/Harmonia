@@ -441,6 +441,58 @@ impl FilePatch {
         }
     }
 
+    /// La patch crea o cancella il file: contiene già tutto il testo dei due lati.
+    pub fn covers_whole_file(&self) -> bool {
+        self.header
+            .iter()
+            .any(|l| l.starts_with(b"new file mode") || l.starts_with(b"deleted file mode"))
+    }
+
+    /// Testo dei due lati (vecchio, nuovo) dall'inizio del file all'ultima riga del diff, con fine riga `\n`.
+    /// `new_text` è il contenuto del lato nuovo: il vecchio si ricava dalla patch. Può mancare solo se
+    /// [`Self::covers_whole_file`]. `None` se testo e patch non corrispondono (file cambiato nel frattempo).
+    pub fn sides(&self, new_text: Option<&str>) -> Option<(String, String)> {
+        let mut file = new_text.map(str::lines);
+        let (mut old, mut new) = (String::new(), String::new());
+        let (mut old_lines, mut new_lines) = (0_i64, 0_i64);
+        let push = |side: &mut String, line: &str| {
+            side.push_str(line);
+            side.push('\n');
+        };
+        for hunk in &self.hunks {
+            // Righe uguali nei due lati prima del blocco: non sono nella patch.
+            let before = first_line(hunk.new_start, hunk.new_len) - 1;
+            while new_lines < before {
+                let line = file.as_mut()?.next()?.trim_end_matches('\r');
+                push(&mut old, line);
+                push(&mut new, line);
+                old_lines += 1;
+                new_lines += 1;
+            }
+            if new_lines != before || old_lines != first_line(hunk.old_start, hunk.old_len) - 1 {
+                return None;
+            }
+            for line in &hunk.lines {
+                let text = String::from_utf8_lossy(&line.content);
+                let text = text.trim_end_matches('\r');
+                if line.kind != LineKind::Added {
+                    push(&mut old, text);
+                    old_lines += 1;
+                }
+                if line.kind != LineKind::Removed {
+                    if let Some(file) = &mut file
+                        && file.next()?.trim_end_matches('\r') != text
+                    {
+                        return None;
+                    }
+                    push(&mut new, text);
+                    new_lines += 1;
+                }
+            }
+        }
+        Some((old, new))
+    }
+
     /// Posizione di ogni riga di `to_file_diff` nella patch: `(hunk, riga)` per le righe, `None` per le intestazioni.
     pub fn row_positions(&self) -> Vec<Option<(usize, usize)>> {
         let mut out = Vec::new();

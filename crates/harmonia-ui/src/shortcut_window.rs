@@ -11,6 +11,8 @@ use crate::shortcuts::{Action, Keymap, Preset, format};
 pub struct ShortcutWindow {
     /// Azione in attesa del tasto da assegnare.
     capturing: Option<Action>,
+    /// In cattura è stato premuto un tasto senza Ctrl o Alt: si spiega perché non vale.
+    rejected: bool,
 }
 
 impl ShortcutWindow {
@@ -81,7 +83,11 @@ impl ShortcutWindow {
                     let in_conflict = map
                         .binding(a)
                         .is_some_and(|b| conflicts.iter().any(|(k, _)| *k == b));
-                    let text = if self.capturing == Some(a) {
+                    let text = if self.capturing == Some(a) && self.rejected {
+                        RichText::new(tr().shortcuts_needs_modifier())
+                            .italics()
+                            .color(theme.ui.warning)
+                    } else if self.capturing == Some(a) {
                         RichText::new(tr().shortcuts_capturing())
                             .italics()
                             .color(theme.ui.accent)
@@ -103,6 +109,7 @@ impl ShortcutWindow {
                     ui.horizontal(|ui| {
                         if ui.small_button(tr().shortcuts_change()).clicked() {
                             self.capturing = Some(a);
+                            self.rejected = false;
                         }
                         if map.binding(a).is_some() && ui.small_button(tr().shortcuts_none()).clicked() {
                             settings.overrides.insert(a.key().into(), String::new());
@@ -158,11 +165,47 @@ impl ShortcutWindow {
             found
         });
         let Some((key, modifiers)) = pressed else { return };
-        self.capturing = None;
         if key == egui::Key::Escape && modifiers.is_none() {
+            self.capturing = None;
             return;
         }
+        if !assignable(key, modifiers) {
+            self.rejected = true;
+            return;
+        }
+        self.capturing = None;
         let shortcut = egui::KeyboardShortcut::new(modifiers, key);
         settings.overrides.insert(action.key().into(), format(&shortcut));
+    }
+}
+
+/// Una scorciatoia vale in tutta l'app, anche mentre si scrive in un campo: serve Ctrl (Cmd) o Alt, oppure un tasto
+/// funzione. Una lettera da sola o con Maiusc renderebbe impossibile digitarla.
+fn assignable(key: egui::Key, modifiers: egui::Modifiers) -> bool {
+    let function_key = key
+        .name()
+        .strip_prefix('F')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    function_key || modifiers.ctrl || modifiers.command || modifiers.alt
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Key, Modifiers};
+
+    use super::assignable;
+
+    #[test]
+    fn plain_keys_cannot_be_shortcuts() {
+        assert!(!assignable(Key::A, Modifiers::NONE));
+        assert!(!assignable(Key::A, Modifiers::SHIFT));
+        assert!(
+            !assignable(Key::F, Modifiers::NONE),
+            "la lettera F non è un tasto funzione"
+        );
+        assert!(!assignable(Key::Enter, Modifiers::NONE));
+        assert!(assignable(Key::F5, Modifiers::NONE));
+        assert!(assignable(Key::A, Modifiers::CTRL));
+        assert!(assignable(Key::A, Modifiers::ALT));
     }
 }

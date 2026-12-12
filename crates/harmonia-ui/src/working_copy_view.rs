@@ -21,8 +21,9 @@ use harmonia_theme::Theme;
 use harmonia_workspace::JobRunner;
 
 use crate::detail_view::pane_note;
+use crate::patch_colors::{self, RowColors};
 use crate::task::Task;
-use crate::text_menu::TextMenuExt;
+use crate::text_menu::{TextMenuExt, submitted};
 
 /// Patch del file selezionato con quello che serve a mostrarla (diff con le parole cambiate, posizione di ogni
 /// riga nella patch), calcolati una volta nel thread di caricamento invece che a ogni frame.
@@ -31,16 +32,28 @@ struct LoadedPatch {
     patch: FilePatch,
     diff: harmonia_core::diff::FileDiff,
     positions: Vec<Option<(usize, usize)>>,
+    /// Cifre del numero di riga più alto.
+    digits: usize,
 }
 
 impl LoadedPatch {
     fn new(patch: FilePatch, path: GitPath) -> Self {
         let diff = patch.to_file_diff(path);
         let positions = patch.row_positions();
+        let digits = match &diff.content {
+            DiffContent::Text {
+                rows,
+                additions,
+                deletions,
+                ..
+            } => crate::detail_view::number_digits(rows, *additions, *deletions),
+            _ => 0,
+        };
         Self {
             patch,
             diff,
             positions,
+            digits,
         }
     }
 }
@@ -51,6 +64,17 @@ impl std::ops::Deref for LoadedPatch {
     fn deref(&self) -> &FilePatch {
         &self.patch
     }
+}
+
+/// Patch letta, con i colori provvisori presi da quella mostrata prima.
+type PatchResult = Result<(LoadedPatch, RowColors), String>;
+
+/// Calcolo dei colori di sintassi in corso.
+#[derive(Debug)]
+struct ColorTask {
+    patch: Arc<LoadedPatch>,
+    syntax_theme: String,
+    task: Task<Option<RowColors>>,
 }
 
 /// File mostrato nel diff: quale lato (in stage / non in stage).
@@ -152,7 +176,12 @@ pub struct WorkingCopyView {
     /// Selezione spostata dalla tastiera: la riga va portata in vista.
     scroll_to_selected: bool,
     patch: Option<Result<Arc<LoadedPatch>, String>>,
-    patch_task: Option<(Selected, Task<Result<LoadedPatch, String>>)>,
+    patch_task: Option<(Selected, Task<PatchResult>)>,
+    /// Colori di sintassi delle righe di `patch` (vuoto finché non arrivano, o se il file non si colora).
+    colors: Arc<RowColors>,
+    /// Tema di sintassi di `colors`; `None` se vanno (ri)calcolati per la patch mostrata.
+    colors_theme: Option<String>,
+    color_task: Option<ColorTask>,
     conflict: Option<ConflictState>,
     conflict_task: Option<(Selected, Task<Result<String, String>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
@@ -207,6 +236,9 @@ impl WorkingCopyView {
             scroll_to_selected: false,
             patch: None,
             patch_task: None,
+            colors: Arc::default(),
+            colors_theme: None,
+            color_task: None,
             conflict: None,
             conflict_task: None,
             file_request: None,
@@ -291,11 +323,22 @@ impl WorkingCopyView {
             ignore_size_limit: self.show_large.as_ref() == Some(&sel.path),
             ..self.diff_options
         };
+        let shown = match &self.patch {
+            Some(Ok(p)) if self.selected.as_ref() == Some(&sel) => {
+                Some((Arc::clone(p), Arc::clone(&self.colors)))
+            }
+            _ => None,
+        };
         let task = Task::spawn("working-patch", ctx, move || {
-            backend
+            let patch = backend
                 .working_patch_with(&repo, &s.path, s.staged, s.untracked, &options)
-                .map(|patch| LoadedPatch::new(patch, s.path.clone()))
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            let loaded = LoadedPatch::new(patch, s.path.clone());
+            let colors = shown
+                .filter(|(old, _)| old.patch != loaded.patch)
+                .map(|(old, colors)| patch_colors::carry(&old.diff, &colors, &loaded.diff))
+                .unwrap_or_default();
+            Ok((loaded, colors))
         });
         if self.selected.as_ref() != Some(&sel) {
             self.lines.clear();
@@ -422,18 +465,24 @@ impl WorkingCopyView {
             && let Some(result) = task.take()
         {
             if Some(sel) == self.selected.as_ref() {
-                self.patch = Some(result.map(Arc::new));
-                // Le righe scelte valgono per il diff precedente.
-                self.lines.retain(|(h, l)| {
-                    self.patch
-                        .as_ref()
-                        .and_then(|p| p.as_ref().ok())
-                        .is_some_and(|p| {
-                            p.hunks.get(*h).is_some_and(|hunk| {
-                                hunk.lines.get(*l).is_some_and(|x| x.kind != LineKind::Context)
-                            })
-                        })
-                });
+                // Le righe scelte sono posizioni nel diff: se il contenuto è cambiato (modifica esterna) indicherebbero
+                // altre righe, e «Scarta» perderebbe quelle sbagliate.
+                let (same_lines, same_patch) = match (&self.patch, &result) {
+                    (Some(Ok(old)), Ok((new, _))) => (old.hunks == new.hunks, old.patch == new.patch),
+                    _ => (false, false),
+                };
+                if !same_lines {
+                    self.lines.clear();
+                    self.anchor = None;
+                }
+                // Patch identica (cambiava altro nel repo): si tiene quella mostrata, con i colori già calcolati.
+                if !same_patch {
+                    self.colors_theme = None;
+                    self.patch = Some(result.map(|(patch, colors)| {
+                        self.colors = Arc::new(colors);
+                        Arc::new(patch)
+                    }));
+                }
             }
             self.patch_task = None;
         }
@@ -510,6 +559,45 @@ impl WorkingCopyView {
             }
         }
         after
+    }
+
+    /// Ritira i colori di sintassi pronti e li chiede se mancano o se il tema è cambiato. Un calcolo alla volta: con
+    /// un file riscritto di continuo se ne accumulerebbero.
+    fn update_colors(
+        &mut self,
+        patch: &Arc<LoadedPatch>,
+        sel: &Selected,
+        theme: &Theme,
+        ctx: &egui::Context,
+    ) {
+        if let Some(job) = &self.color_task {
+            let Some(colors) = job.task.take() else { return };
+            if Arc::ptr_eq(&job.patch, patch) {
+                self.colors = Arc::new(colors.unwrap_or_default());
+                self.colors_theme = Some(job.syntax_theme.clone());
+            }
+            self.color_task = None;
+        }
+        let syntax_theme = &theme.diff.syntax_theme;
+        if self.colors_theme.as_ref() == Some(syntax_theme) || patch.hunks.is_empty() {
+            return;
+        }
+        let (backend, repo, loaded) = (Arc::clone(&self.backend), self.repo.clone(), Arc::clone(patch));
+        let (name, staged) = (syntax_theme.clone(), sel.staged);
+        self.color_task = Some(ColorTask {
+            patch: Arc::clone(patch),
+            syntax_theme: syntax_theme.clone(),
+            task: Task::spawn("wc-highlight", ctx, move || {
+                patch_colors::compute(
+                    backend.as_ref(),
+                    &repo,
+                    &loaded.patch,
+                    &loaded.diff,
+                    staged,
+                    &name,
+                )
+            }),
+        });
     }
 
     /// Raccoglie gli aiuti letti in background; il modello si chiede una volta sola e, all'arrivo, riempie il
@@ -705,7 +793,7 @@ impl WorkingCopyView {
                     .color(theme.ui.text_muted),
             );
             ui.add_space(6.0);
-            egui::Grid::new("co-author-fields")
+            let enter = egui::Grid::new("co-author-fields")
                 .num_columns(2)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
@@ -717,11 +805,14 @@ impl WorkingCopyView {
                     crate::text_menu::focus_on_open(&first);
                     ui.end_row();
                     ui.label(tr().wc_co_author_email());
-                    ui.add(egui::TextEdit::singleline(email).desired_width(260.0))
+                    let second = ui
+                        .add(egui::TextEdit::singleline(email).desired_width(260.0))
                         .text_menu()
                         .on_hover_text(tr().wc_co_author_email_help());
                     ui.end_row();
-                });
+                    submitted(&first) || submitted(&second)
+                })
+                .inner;
             let author = manual_co_author(name, email);
             let blank = name.trim().is_empty() && email.trim().is_empty();
             if !blank && author.is_none() {
@@ -741,7 +832,6 @@ impl WorkingCopyView {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui
                     .add_enabled(author.is_some(), egui::Button::new(tr().wc_co_author_save()))
                     .clicked()
@@ -1333,13 +1423,20 @@ impl WorkingCopyView {
                     .color(theme.ui.warning),
             );
         }
-        ui.add(
-            egui::TextEdit::multiline(&mut self.body)
-                .hint_text(tr().wc_body_hint())
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        )
-        .text_menu();
+        // Un messaggio lungo scorre: il pulsante Commit e la lista dei file devono restare visibili.
+        egui::ScrollArea::vertical()
+            .id_salt("wc_body")
+            .max_height((ui.available_height() * 0.35).max(48.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.body)
+                        .hint_text(tr().wc_body_hint())
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                )
+                .text_menu();
+            });
         ui.horizontal(|ui| {
             // Senza commit (repo appena creato) non c'è niente da correggere.
             let unborn = matches!(status.head, Head::Unborn { .. });
@@ -1388,14 +1485,27 @@ impl WorkingCopyView {
                     .color(theme.ui.warning),
             );
         }
-        let can_commit = !self.is_busy()
-            && !template_unchanged
-            && !self.subject.trim().is_empty()
-            && (staged > 0 || self.amend)
-            && status.conflicts() == 0;
+        // Perché non si può fare il commit adesso, se non si può.
+        let blocked = if self.is_busy() {
+            Some(tr().wc_busy())
+        } else if status.conflicts() > 0 {
+            Some(tr().wc_resolve_conflicts_first())
+        } else if staged == 0 && !self.amend {
+            Some(tr().out_nothing_staged())
+        } else if self.subject.trim().is_empty() {
+            Some(tr().wc_subject_missing())
+        } else if template_unchanged {
+            Some(tr().wc_template_unchanged())
+        } else {
+            None
+        };
+        let can_commit = blocked.is_none();
         ui.horizontal(|ui| {
             let label = if self.amend { "Amend commit" } else { "Commit" };
             let requested = std::mem::take(&mut self.commit_requested);
+            if requested && let Some(reason) = blocked {
+                self.message = Some((reason.to_owned(), true));
+            }
             if ui.add_enabled(can_commit, egui::Button::new(label)).clicked() || (requested && can_commit) {
                 let options = CommitOptions {
                     amend: self.amend,
@@ -1457,10 +1567,10 @@ impl WorkingCopyView {
             }
             Some(Ok(p)) => Arc::clone(p),
         };
+        self.update_colors(&patch, &sel, theme, ctx);
         let busy = self.is_busy();
         let mut back = None;
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
+        crate::layout::wrapped_header(ui, |ui| {
             if let Some(folder) = self.folder_back.as_ref().filter(|f| **f != sel.path)
                 && ui
                     .small_button(tr().wc_back_to_folder(folder.display().trim_end_matches('/')))
@@ -1473,10 +1583,12 @@ impl WorkingCopyView {
             } else {
                 tr().wc_unstaged()
             };
-            ui.label(
+            crate::layout::truncated_label(
+                ui,
                 RichText::new(sel.path.display())
                     .strong()
                     .color(theme.ui.text_strong),
+                110.0,
             );
             ui.label(RichText::new(side).small().color(muted));
             if !self.lines.is_empty() {
@@ -1552,13 +1664,14 @@ impl WorkingCopyView {
         }
         if self.diff_options.ignore_whitespace {
             // La patch senza spazi non corrisponde al file: niente staging per blocchi o righe.
-            ui.label(
+            help_line(
+                ui,
                 RichText::new(tr().wc_whitespace_whole_file())
                     .small()
                     .color(muted),
             );
         } else {
-            ui.label(RichText::new(tr().wc_line_help()).small().color(muted));
+            help_line(ui, RichText::new(tr().wc_line_help()).small().color(muted));
         }
         self.patch_rows(ui, theme, &patch, &sel, busy, ctx);
     }
@@ -1577,8 +1690,7 @@ impl WorkingCopyView {
     ) {
         let muted = theme.ui.text_muted;
         let mut stage = false;
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
+        crate::layout::wrapped_header(ui, |ui| {
             ui.label(RichText::new(tr().wc_folder_header(files.len() + more)).color(theme.ui.text_strong));
             stage = ui
                 .add_enabled(
@@ -1595,10 +1707,7 @@ impl WorkingCopyView {
             pane_note(ui, RichText::new(tr().wc_folder_empty()).color(muted));
             return;
         }
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(RichText::new(tr().wc_folder_help()).small().color(muted));
-        });
+        help_line(ui, RichText::new(tr().wc_folder_help()).small().color(muted));
         // I percorsi si mostrano relativi alla cartella.
         let base = folder.as_bytes();
         let skip = base.strip_suffix(b"/").unwrap_or(base).len() + 1;
@@ -1725,10 +1834,12 @@ impl WorkingCopyView {
             return;
         };
         let positions = &patch.positions;
+        let colors = Arc::clone(&self.colors);
         let muted = theme.ui.text_muted;
         let font = FontId::monospace(theme.typography.size);
         let row_h = (theme.typography.size * theme.typography.line_height + 4.0).round();
-        let num_w = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * 5.0;
+        #[allow(clippy::cast_precision_loss)]
+        let num_w = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * patch.digits.max(5) as f32;
         let gutter = num_w * 2.0 + 40.0;
         let mut clicked: Option<((usize, usize), bool)> = None;
         let mut hunk_action: Option<(usize, PatchTarget)> = None;
@@ -1748,7 +1859,7 @@ impl WorkingCopyView {
                             DiffRow::Line(line) => Some(ui.fonts_mut(|f| {
                                 f.layout_job(crate::detail_view::line_job(
                                     &line.text,
-                                    None,
+                                    colors.get(i).map(Vec::as_slice),
                                     &crate::detail_view::WordChanges::of(line, theme),
                                     theme.ui.text,
                                     &font,
@@ -1766,7 +1877,16 @@ impl WorkingCopyView {
                                 let hunk = positions[i + 1..].iter().flatten().next().map_or(0, |(h, _)| *h);
                                 ui.horizontal(|ui| {
                                     ui.set_min_height(row_h);
-                                    ui.label(RichText::new(header).monospace().color(muted));
+                                    // Accorciata: i pulsanti del blocco devono vedersi senza scorrere di lato.
+                                    let header = RichText::new(header).monospace().color(muted);
+                                    if partial {
+                                        ui.scope(|ui| {
+                                            ui.set_max_width((ui.clip_rect().width() - 240.0).max(100.0));
+                                            ui.add(egui::Label::new(header).truncate());
+                                        });
+                                    } else {
+                                        ui.label(header);
+                                    }
                                     ui.add_space(12.0);
                                     if !partial {
                                     } else if sel.staged {
@@ -2018,23 +2138,32 @@ fn list(ui: &mut egui::Ui, id: &str, paths: &[GitPath]) {
         });
 }
 
+/// Riga di aiuto sopra un diff, rientrata come le intestazioni.
+fn help_line(ui: &mut egui::Ui, text: RichText) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(8, 0))
+        .show(ui, |ui| ui.label(text));
+}
+
 /// Risoluzione dei conflitti di un file.
 impl WorkingCopyView {
     fn conflict_panel(&mut self, ui: &mut egui::Ui, theme: &Theme, sel: &Selected, ctx: &egui::Context) {
         let muted = theme.ui.text_muted;
         let busy = self.is_busy();
         let path = sel.path.clone();
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(RichText::new(path.display()).strong().color(theme.ui.text_strong));
+        crate::layout::wrapped_header(ui, |ui| {
+            crate::layout::truncated_label(
+                ui,
+                RichText::new(path.display()).strong().color(theme.ui.text_strong),
+                90.0,
+            );
             ui.label(
                 RichText::new(tr().conflict_in_conflict())
                     .small()
                     .color(theme.status.conflict),
             );
         });
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
+        crate::layout::wrapped_header(ui, |ui| {
             if ui
                 .add_enabled(!busy, egui::Button::new(tr().conflict_all_ours()))
                 .on_hover_text(tr().conflict_all_ours_hint())
@@ -2089,16 +2218,18 @@ impl WorkingCopyView {
         let segments = match &state.segments {
             Ok(s) => s.clone(),
             Err(e) => {
-                ui.label(RichText::new(tr().conflict_by_hunk_unavailable(e)).color(theme.ui.warning));
-                ui.label(RichText::new(tr().conflict_use_buttons()).color(muted));
+                pane_note(
+                    ui,
+                    RichText::new(tr().conflict_by_hunk_unavailable(e)).color(theme.ui.warning),
+                );
+                pane_note(ui, RichText::new(tr().conflict_use_buttons()).color(muted));
                 return;
             }
         };
         let total = state.choices.len();
         let chosen = state.choices.iter().filter(|c| c.is_some()).count();
         let mut save = false;
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
+        crate::layout::wrapped_header(ui, |ui| {
             ui.label(tr().conflict_progress(chosen, total));
             if ui
                 .add_enabled(
@@ -2133,7 +2264,7 @@ impl WorkingCopyView {
                                 .corner_radius(4)
                                 .inner_margin(egui::Margin::same(6))
                                 .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
+                                    crate::layout::wrapped(ui, |ui| {
                                         ui.label(RichText::new(tr().conflict_number(i + 1)).strong());
                                         ui.selectable_value(choice, Some(Choice::Ours), tr().conflict_ours())
                                             .on_hover_text(tr().conflict_all_ours_hint());

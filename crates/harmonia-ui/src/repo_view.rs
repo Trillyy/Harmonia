@@ -336,6 +336,9 @@ impl RepoView {
                     if let Some(reflog) = &mut open.reflog {
                         reflog.reload(ctx);
                     }
+                    if let Some(file) = &mut open.file {
+                        file.reload();
+                    }
                 }
                 if let Some(reflog) = &mut open.reflog {
                     reflog.poll();
@@ -435,6 +438,9 @@ impl RepoView {
                 }
                 if after.reload_history {
                     open.history.reload(ctx);
+                    if let Some(file) = &mut open.file {
+                        file.reload();
+                    }
                 }
                 if after.refresh_status {
                     open.refresh_again = true;
@@ -545,7 +551,11 @@ impl RepoView {
         // Sopra il pannello la lista deve restare usabile: schede, filtri (anche su due righe), intestazione,
         // margini e qualche riga. Nelle finestre basse il pannello si accorcia invece di coprirla.
         const LIST_MIN_HEIGHT: f32 = 240.0;
-        let max = (height * 0.85).min(height - LIST_MIN_HEIGHT).max(120.0);
+        // Con un merge o un rebase in corso c'è anche la sua barra, su due righe se la finestra è stretta.
+        const BANNER_HEIGHT: f32 = 64.0;
+        let banner = open.info.as_ref().is_some_and(|i| i.status.in_progress.is_some());
+        let list_min = LIST_MIN_HEIGHT + if banner { BANNER_HEIGHT } else { 0.0 };
+        let max = (height * 0.85).min(height - list_min).max(120.0);
         let commit_detail_panel = crate::layout::bottom(ui, "commit_detail", height * 0.5)
             .resizable(true)
             .size_range(120.0_f32.min(max)..=max)
@@ -594,7 +604,7 @@ impl RepoView {
                 let mut close_file = false;
                 let mut close_compare = false;
                 let mut close_reflog = false;
-                ui.horizontal(|ui| {
+                crate::layout::wrapped(ui, |ui| {
                     ui.selectable_value(
                         &mut open.mode,
                         Mode::History,
@@ -745,8 +755,16 @@ impl RepoView {
         }
         if let Some((text, error)) = open.working.last_message() {
             let color = if error { theme.ui.error } else { theme.status.ok };
-            ui.label(RichText::new(first_line(text)).color(color).small())
+            // Un errore di git può essere lungo: non deve spingere fuori il resto della barra.
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() * 0.6).max(80.0));
+                ui.add(
+                    egui::Label::new(RichText::new(first_line(text)).color(color).small())
+                        .truncate()
+                        .show_tooltip_when_elided(false),
+                )
                 .on_hover_text(text);
+            });
             ui.separator();
         }
         ui.label(RichText::new(open.history.status()).color(muted).small());
@@ -1732,7 +1750,11 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 )
                 .text_menu()
                 .on_hover_text(tr().help_tag_annotated());
-                ui.checkbox(push, tr().tag_push());
+                if remote_name.is_some() {
+                    ui.checkbox(push, tr().tag_push());
+                } else {
+                    *push = false;
+                }
                 let n = name.trim();
                 let valid = valid_branch_name(n);
                 let exists = tag_exists(n);
@@ -2356,7 +2378,7 @@ impl OpenRepo {
             .corner_radius(4)
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                crate::layout::wrapped(ui, |ui| {
                     ui.label(crate::icons::text(
                         ui.style(),
                         crate::icons::Icon::Merge,
@@ -2373,7 +2395,7 @@ impl OpenRepo {
                             self.mode = Mode::WorkingCopy;
                         }
                     } else {
-                        ui.label(RichText::new(tr().op_conflicts_resolved()).color(theme.status.ok));
+                        ui.label(RichText::new(tr().op_no_conflicts()).color(theme.status.ok));
                     }
                     ui.separator();
                     if ui
@@ -2699,7 +2721,7 @@ impl OpenRepo {
             .corner_radius(4)
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                crate::layout::wrapped(ui, |ui| {
                     let text = match step {
                         Some(BisectStep::Testing {
                             commit,
@@ -2923,10 +2945,12 @@ impl OpenRepo {
             });
             let eligible = dialog.eligible().count();
             let selected = dialog.eligible().filter(|(_, on, _)| *on).count();
+            let enter = submitted(&message);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(selected > 0, egui::Button::new(tr().stash_title()))
                     .clicked()
+                    || (selected > 0 && enter)
                 {
                     // Tutti i file scelti = stash completo (senza elenco: include anche ciò che non compare nello status).
                     let paths = if selected == eligible {
@@ -3059,18 +3083,29 @@ impl OpenRepo {
             .fill(theme.ui.panel_bg)
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(crate::icons::Icon::Stash.rich().color(theme.refs.stash));
-                    ui.label(match text {
-                        Some(t) => RichText::new(t).strong().color(theme.ui.text_strong),
-                        None => RichText::new(tr().stash_untitled())
-                            .italics()
-                            .color(theme.ui.text_muted),
-                    });
-                    if let Some(b) = branch {
-                        ui.label(RichText::new(tr().stash_on_branch(b)).color(theme.ui.text_muted));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::layout::header_row(
+                    ui,
+                    "stash_bar",
+                    |ui| {
+                        ui.label(crate::icons::Icon::Stash.rich().color(theme.refs.stash));
+                        let title = match text {
+                            Some(t) => RichText::new(t).strong().color(theme.ui.text_strong),
+                            None => RichText::new(tr().stash_untitled())
+                                .italics()
+                                .color(theme.ui.text_muted),
+                        };
+                        // Una descrizione lunga si accorcia: branch e pulsanti restano in vista.
+                        crate::layout::truncated_label(ui, title, if branch.is_some() { 140.0 } else { 0.0 });
+                        if let Some(b) = branch {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(tr().stash_on_branch(b)).color(theme.ui.text_muted),
+                                )
+                                .truncate(),
+                            );
+                        }
+                    },
+                    |ui| {
                         if ui.small_button("×").on_hover_text(tr().stash_close()).clicked() {
                             self.stash_shown = None;
                         }
@@ -3094,8 +3129,8 @@ impl OpenRepo {
                         {
                             action = Some(StashAction::Apply);
                         }
-                    });
-                });
+                    },
+                );
             });
         if let Some(action) = action {
             self.stash_action(stash.index, stash.target, action, &ui.ctx().clone());
@@ -3111,12 +3146,15 @@ impl RepoView {
         }
     }
 
-    /// Commit da scorciatoia: solo se la working copy è in vista.
+    /// Commit da scorciatoia o palette. Fuori dalla working copy la apre soltanto: il commit parte con messaggio e
+    /// file in vista, mai alla cieca.
     pub fn request_commit(&mut self) {
-        if let State::Open(open) = &mut self.state
-            && open.mode == Mode::WorkingCopy
-        {
-            open.working.request_commit();
+        if let State::Open(open) = &mut self.state {
+            if open.mode == Mode::WorkingCopy {
+                open.working.request_commit();
+            } else {
+                open.mode = Mode::WorkingCopy;
+            }
         }
     }
 

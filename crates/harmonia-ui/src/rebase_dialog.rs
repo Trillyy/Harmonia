@@ -14,6 +14,7 @@ use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
 use crate::task::Task;
+use crate::text_menu::TextMenuExt;
 
 /// Oltre questo numero di commit il rebase interattivo da UI non è pratico.
 const LIMIT: usize = 300;
@@ -244,7 +245,7 @@ impl RebaseDialog {
                 let mut swap: Option<usize> = None;
                 let count = rows.len();
                 egui::ScrollArea::vertical()
-                    .max_height(LIST_HEIGHT)
+                    .max_height(crate::layout::modal_list_height(ui, LIST_HEIGHT, 80.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for (i, (row, role)) in rows.iter_mut().zip(&roles).enumerate() {
@@ -347,11 +348,13 @@ fn row_ui(
     }
     if role.default_message.is_some() && !row.kind.joins() && row.kind != Kind::Drop {
         ui.indent(("rebase-message", row.commit.summary.id), |ui| {
-            let edit = ui.add(
-                egui::TextEdit::multiline(&mut row.message)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            );
+            let edit = ui
+                .add(
+                    egui::TextEdit::multiline(&mut row.message)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY),
+                )
+                .text_menu();
             if edit.changed() {
                 row.edited = true;
             }

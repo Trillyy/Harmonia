@@ -265,6 +265,21 @@ fn compare_tips(
     summary
 }
 
+/// Toglie i `..` dal path senza leggere il disco: nei worktree collegati gix dà `.git/worktrees/x/../..`, che non
+/// sarebbe riconosciuto come prefisso dei path degli eventi del filesystem.
+fn without_parent_components(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 impl GitBackend for GixBackend {
     fn open(&self, path: &Path) -> Result<RepoHandle, GitError> {
         // Path assoluti: il nome mostrato e la chiave del repo non devono dipendere dalla cartella corrente.
@@ -275,6 +290,7 @@ impl GitBackend for GixBackend {
         let repo = gix::discover(path).map_err(|e| GitError::Open(e.to_string()))?;
         Ok(RepoHandle {
             git_dir: repo.git_dir().to_path_buf(),
+            common_dir: without_parent_components(repo.common_dir()),
             work_dir: repo.workdir().map(Path::to_path_buf),
         })
     }
@@ -375,6 +391,42 @@ impl GitBackend for GixBackend {
         options: &harmonia_core::diff::DiffOptions,
     ) -> Result<harmonia_core::patch::FilePatch, GitError> {
         crate::write::working_patch(handle, path, staged, untracked, options)
+    }
+
+    fn working_text(
+        &self,
+        handle: &RepoHandle,
+        path: &harmonia_core::repo::GitPath,
+        staged: bool,
+        max_bytes: u64,
+    ) -> Result<Option<String>, GitError> {
+        let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());
+        let data = if staged {
+            let repo = Self::repo(handle)?;
+            let index = repo.index_or_empty().map_err(|e| err(&e))?;
+            let Some(entry) = index
+                .entry_by_path(path.as_bytes().into())
+                .filter(|e| e.mode.contains(gix::index::entry::Mode::FILE))
+            else {
+                return Ok(None);
+            };
+            if repo.find_header(entry.id).map_err(|e| err(&e))?.size() > max_bytes {
+                return Ok(None);
+            }
+            repo.find_object(entry.id).map_err(|e| err(&e))?.detach().data
+        } else {
+            let Some(dir) = &handle.work_dir else {
+                return Ok(None);
+            };
+            let full = dir.join(path.display().as_ref());
+            // Senza seguire i collegamenti simbolici: di quelli git confronta la destinazione, non il contenuto.
+            let meta = std::fs::symlink_metadata(&full).map_err(|e| err(&e))?;
+            if !meta.is_file() || meta.len() > max_bytes {
+                return Ok(None);
+            }
+            std::fs::read(&full).map_err(|e| err(&e))?
+        };
+        Ok(Some(String::from_utf8_lossy(&data).into_owned()))
     }
 
     fn stage(&self, handle: &RepoHandle, paths: &[harmonia_core::repo::GitPath]) -> Result<(), GitError> {

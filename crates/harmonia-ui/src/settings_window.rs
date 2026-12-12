@@ -418,8 +418,9 @@ impl SettingsWindow {
         let fonts = self
             .font_list
             .get_or_insert_with(|| crate::fonts::list(&env.dirs.fonts()));
-        font_combo(ui, tr().font_text(), fonts, &mut a.ui_font);
-        font_combo(ui, tr().font_code(), fonts, &mut a.mono_font);
+        let dir = env.dirs.fonts();
+        font_combo(ui, tr().font_text(), &dir, fonts, &mut a.ui_font);
+        font_combo(ui, tr().font_code(), &dir, fonts, &mut a.mono_font);
         for p in env.font_problems {
             ui.label(RichText::new(p).small().color(theme.ui.warning));
         }
@@ -430,7 +431,6 @@ impl SettingsWindow {
                 .clicked()
             {
                 crate::open_in_file_manager(&env.dirs.fonts());
-                self.font_list = None; // si rilegge la cartella alla prossima apertura della sezione
             }
         });
         ui.horizontal(|ui| {
@@ -677,15 +677,26 @@ pub(crate) fn theme_combo(
     });
 }
 
-pub(crate) fn font_combo(ui: &mut egui::Ui, label: &str, fonts: &[String], selected: &mut Option<String>) {
+/// Scelta di un font. `fonts` è l'elenco letto da `dir`, riletto ogni volta che il menu si apre: chi ha appena copiato
+/// un font nella cartella lo trova.
+fn font_combo(
+    ui: &mut egui::Ui,
+    label: &str,
+    dir: &std::path::Path,
+    fonts: &mut Vec<String>,
+    selected: &mut Option<String>,
+) {
     ui.horizontal(|ui| {
         ui.add_sized([110.0, 18.0], egui::Label::new(label));
         egui::ComboBox::from_id_salt(("font", label))
             .selected_text(selected.as_deref().unwrap_or(tr().from_theme()))
             .width(220.0)
             .show_ui(ui, |ui| {
+                if crate::layout::appeared(ui.ctx(), ui.scope_id()) {
+                    *fonts = crate::fonts::list(dir);
+                }
                 ui.selectable_value(selected, None, tr().from_theme());
-                for f in fonts {
+                for f in fonts.iter() {
                     ui.selectable_value(selected, Some(f.clone()), f);
                 }
                 if fonts.is_empty() {

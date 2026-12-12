@@ -4,11 +4,13 @@ use harmonia_i18n::tr;
 use std::sync::Arc;
 
 use egui::{FontId, RichText, Sense, vec2};
+use harmonia_core::Oid;
 use harmonia_core::diff::FileDiff;
 use harmonia_core::repo::{BlameLine, Cancel, FileCommit, GitPath, RepoHandle};
 use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
 
+use crate::detail_view::Highlights;
 use crate::task::Task;
 
 /// Commit mostrati al massimo nella history di un file.
@@ -21,6 +23,30 @@ pub enum FileTab {
 }
 
 type DiffResult = Result<FileDiff, String>;
+type HistoryResult = Result<Arc<Vec<FileCommit>>, String>;
+
+/// Blame con quello che serve a disegnarlo, calcolato una volta sola nel thread di lettura.
+#[derive(Debug)]
+struct Blame {
+    lines: Vec<BlameLine>,
+    /// Gruppi di righe consecutive dello stesso commit, a fondi alterni: la riga è in un gruppo dispari.
+    shaded: Vec<bool>,
+}
+
+impl Blame {
+    fn new(lines: Vec<BlameLine>) -> Self {
+        let mut on = false;
+        let shaded = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                on ^= i > 0 && lines[i - 1].commit != l.commit;
+                on
+            })
+            .collect();
+        Self { lines, shaded }
+    }
+}
 
 #[derive(Debug)]
 pub struct FileView {
@@ -28,17 +54,26 @@ pub struct FileView {
     repo: RepoHandle,
     pub path: GitPath,
     pub tab: FileTab,
-    history: Option<Result<Vec<FileCommit>, String>>,
-    history_task: Option<Task<Result<Vec<FileCommit>, String>>>,
-    selected: Option<usize>,
+    history: Option<HistoryResult>,
+    history_task: Option<Task<HistoryResult>>,
+    /// Commit scelto: l'id e non la posizione, che cambia quando la history si rilegge.
+    selected: Option<Oid>,
     diff: Option<Result<Arc<FileDiff>, String>>,
-    diff_task: Option<(usize, Task<DiffResult>)>,
-    blame: Option<Result<Vec<BlameLine>, String>>,
-    blame_task: Option<Task<Result<Vec<BlameLine>, String>>>,
+    diff_task: Option<(Oid, Task<DiffResult>)>,
+    highlights: Highlights,
+    /// Tema di sintassi di `highlights`: se l'app ne usa un altro i colori vanno ricalcolati.
+    highlights_theme: String,
+    highlight_task: Option<(Oid, Task<Highlights>)>,
+    blame: Option<Result<Blame, String>>,
+    blame_task: Option<Task<Result<Blame, String>>>,
+    /// Il repository è cambiato dopo la lettura: history e blame si rileggono quando la loro scheda è in vista
+    /// (intanto restano quelli vecchi).
+    history_stale: bool,
+    blame_stale: bool,
     cancel: Cancel,
     diff_options: harmonia_core::diff::DiffOptions,
-    /// Commit (indice) di cui l'utente ha chiesto il diff nonostante la dimensione del file.
-    show_large: Option<usize>,
+    /// Commit di cui l'utente ha chiesto il diff nonostante la dimensione del file.
+    show_large: Option<Oid>,
 }
 
 impl Drop for FileView {
@@ -60,8 +95,13 @@ impl FileView {
             selected: None,
             diff: None,
             diff_task: None,
+            highlights: (None, None),
+            highlights_theme: String::new(),
+            highlight_task: None,
             blame: None,
             blame_task: None,
+            history_stale: false,
+            blame_stale: false,
             cancel: Cancel::default(),
             diff_options: crate::prefs::get().diff_options(),
             show_large: None,
@@ -73,21 +113,34 @@ impl FileView {
         self.path.file_name().into_owned()
     }
 
+    /// I riferimenti sono cambiati (commit, checkout, fetch…): history e blame vanno riletti.
+    pub fn reload(&mut self) {
+        self.history_stale = true;
+        self.blame_stale = true;
+    }
+
+    /// Avvia la lettura della scheda in vista, se manca o è vecchia.
     fn ensure_loaded(&mut self, ctx: &egui::Context) {
         let (backend, repo, path) = (Arc::clone(&self.backend), self.repo.clone(), self.path.clone());
         match self.tab {
-            FileTab::History if self.history.is_none() && self.history_task.is_none() => {
+            FileTab::History
+                if (self.history.is_none() || self.history_stale) && self.history_task.is_none() =>
+            {
+                self.history_stale = false;
                 self.history_task = Some(Task::spawn("file-history", ctx, move || {
                     backend
                         .file_history(&repo, &path, HISTORY_LIMIT)
+                        .map(Arc::new)
                         .map_err(|e| e.to_string())
                 }));
             }
-            FileTab::Blame if self.blame.is_none() && self.blame_task.is_none() => {
+            FileTab::Blame if (self.blame.is_none() || self.blame_stale) && self.blame_task.is_none() => {
+                self.blame_stale = false;
                 let cancel = self.cancel.clone();
                 self.blame_task = Some(Task::spawn("blame", ctx, move || {
                     backend
                         .blame(&repo, &path, None, &cancel)
+                        .map(Blame::new)
                         .map_err(|e| e.to_string())
                 }));
             }
@@ -96,42 +149,86 @@ impl FileView {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
-        self.ensure_loaded(ctx);
         let options = crate::prefs::get().diff_options();
         if options != self.diff_options {
             self.diff_options = options;
-            if let Some(index) = self.selected {
-                self.select_commit(index, ctx);
+            if let Some(id) = self.selected {
+                self.select_commit(id, ctx);
             }
         }
         if let Some(r) = self.history_task.as_ref().and_then(Task::take) {
             self.history_task = None;
+            let kept = self
+                .selected
+                .is_some_and(|id| r.as_ref().is_ok_and(|h| h.iter().any(|fc| fc.commit.id == id)));
+            if !kept {
+                // Commit non più nella history (amend, rebase): niente diff di una riga che non c'è.
+                self.selected = None;
+                self.diff = None;
+            }
             self.history = Some(r);
         }
         if let Some(r) = self.blame_task.as_ref().and_then(Task::take) {
             self.blame_task = None;
             self.blame = Some(r);
         }
-        if let Some((i, task)) = &self.diff_task
+        if let Some((id, task)) = &self.diff_task
             && let Some(r) = task.take()
         {
-            if Some(*i) == self.selected {
-                self.diff = Some(r.map(Arc::new));
-            }
+            let current = Some(*id) == self.selected;
             self.diff_task = None;
+            if current {
+                self.diff = Some(r.map(Arc::new));
+                self.start_highlight(ctx);
+            }
+        }
+        if let Some((id, task)) = &self.highlight_task
+            && let Some(h) = task.take()
+        {
+            if Some(*id) == self.selected {
+                self.highlights = h;
+            }
+            self.highlight_task = None;
+        }
+        // Tema cambiato con un diff aperto (un lavoro alla volta, come nel dettaglio dei commit).
+        if self.highlight_task.is_none()
+            && matches!(self.diff, Some(Ok(_)))
+            && harmonia_theme::current(ctx).diff.syntax_theme != self.highlights_theme
+        {
+            self.start_highlight(ctx);
         }
     }
 
-    fn select_commit(&mut self, index: usize, ctx: &egui::Context) {
-        let Some(Ok(history)) = &self.history else { return };
-        let Some(fc) = history.get(index).cloned() else {
+    /// Colora i due lati del diff mostrato, in background.
+    fn start_highlight(&mut self, ctx: &egui::Context) {
+        let (Some(id), Some(Ok(diff))) = (self.selected, &self.diff) else {
             return;
         };
-        self.selected = Some(index);
+        self.highlights_theme
+            .clone_from(&harmonia_theme::current(ctx).diff.syntax_theme);
+        let (diff, syntax_theme) = (Arc::clone(diff), self.highlights_theme.clone());
+        let task = Task::spawn("highlight", ctx, move || {
+            let path = diff.path.display();
+            let side = |text: &Option<Arc<str>>| {
+                harmonia_syntax::highlight(text.as_deref()?, &path, &syntax_theme).map(Arc::new)
+            };
+            (side(&diff.old_text), side(&diff.new_text))
+        });
+        self.highlight_task = Some((id, task));
+    }
+
+    fn select_commit(&mut self, id: Oid, ctx: &egui::Context) {
+        let Some(Ok(history)) = &self.history else { return };
+        let Some(fc) = history.iter().find(|fc| fc.commit.id == id).cloned() else {
+            return;
+        };
+        self.selected = Some(id);
         self.diff = None;
+        self.highlights = (None, None);
+        self.highlight_task = None;
         let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
         let options = harmonia_core::diff::DiffOptions {
-            ignore_size_limit: self.show_large == Some(index),
+            ignore_size_limit: self.show_large == Some(id),
             ..self.diff_options
         };
         let task = Task::spawn("file-commit-diff", ctx, move || {
@@ -145,16 +242,19 @@ impl FileView {
                 .file_diff_with(&repo, change, &options)
                 .map_err(|e| e.to_string())
         });
-        self.diff_task = Some((index, task));
+        self.diff_task = Some((id, task));
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
-            ui.label(
+            // Un percorso lungo si accorcia: le schede devono restare raggiungibili.
+            crate::layout::truncated_label(
+                ui,
                 RichText::new(self.path.display())
                     .strong()
                     .color(theme.ui.text_strong),
+                150.0,
             );
             ui.selectable_value(&mut self.tab, FileTab::History, "History");
             ui.selectable_value(&mut self.tab, FileTab::Blame, "Blame");
@@ -181,7 +281,7 @@ impl FileView {
                 ui.label(RichText::new(e.as_str()).color(theme.ui.error));
                 return;
             }
-            Some(Ok(h)) => h.clone(),
+            Some(Ok(h)) => Arc::clone(h),
         };
         let mut clicked = None;
         let file_history_list_panel = crate::layout::left(ui, "file_history_list", 380.0)
@@ -206,7 +306,7 @@ impl FileView {
                         for i in range {
                             let fc = &history[i];
                             let c = &fc.commit;
-                            let selected = self.selected == Some(i);
+                            let selected = self.selected == Some(c.id);
                             let (rect, response) = ui
                                 .allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::click());
                             if ui.is_rect_visible(rect) {
@@ -242,16 +342,16 @@ impl FileView {
                                 tip.push_str(&tr().file_path_in_commit(fc.path.display()));
                             }
                             if response.on_hover_text(tip).clicked() {
-                                clicked = Some(i);
+                                clicked = Some(c.id);
                             }
                         }
                     },
                 );
             });
         crate::layout::remember_width(ui.ctx(), "file_history_list", &file_history_list_panel);
-        if let Some(i) = clicked {
+        if let Some(id) = clicked {
             self.show_large = None;
-            self.select_commit(i, ctx);
+            self.select_commit(id, ctx);
         }
         let show_large = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme.ui.window_bg))
@@ -268,18 +368,18 @@ impl FileView {
                     crate::detail_view::pane_note(ui, RichText::new(e.as_str()).color(theme.ui.warning));
                     false
                 }
-                Some(Ok(diff)) => crate::detail_view::diff_view(ui, theme, diff, &(None, None)),
+                Some(Ok(diff)) => crate::detail_view::diff_view(ui, theme, diff, &self.highlights),
             })
             .inner;
-        if show_large && let Some(i) = self.selected {
-            self.show_large = Some(i);
-            self.select_commit(i, ctx);
+        if show_large && let Some(id) = self.selected {
+            self.show_large = Some(id);
+            self.select_commit(id, ctx);
         }
     }
 
     fn blame_view(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let muted = theme.ui.text_muted;
-        let lines = match &self.blame {
+        let Blame { lines, shaded } = match &self.blame {
             None => {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -291,22 +391,13 @@ impl FileView {
                 ui.label(RichText::new(e.as_str()).color(theme.ui.error));
                 return;
             }
-            Some(Ok(l)) => l,
+            Some(Ok(b)) => b,
         };
         let font = FontId::monospace(theme.typography.size);
         let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();
         let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
         let meta_w = char_w * 42.0;
         let num_w = char_w * 6.0;
-        // Gruppi di righe consecutive dello stesso commit, a fondi alterni.
-        let mut group = Vec::with_capacity(lines.len());
-        let mut g = 0usize;
-        for (i, l) in lines.iter().enumerate() {
-            if i > 0 && lines[i - 1].commit != l.commit {
-                g += 1;
-            }
-            group.push(g);
-        }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::both()
@@ -323,7 +414,7 @@ impl FileView {
                         let width = (meta_w + num_w + 16.0 + galley.size().x).max(min_w);
                         let (rect, response) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
                         let painter = ui.painter_at(rect);
-                        if group[i] % 2 == 1 {
+                        if shaded[i] {
                             painter.rect_filled(rect, 0.0, theme.ui.code_bg);
                         }
                         let cy = rect.center().y;

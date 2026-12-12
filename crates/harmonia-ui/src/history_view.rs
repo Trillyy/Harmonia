@@ -80,6 +80,7 @@ impl HistoryView {
     /// I filtri vengono tolti, altrimenti il commit potrebbe non essere nella lista.
     pub fn reveal(&mut self, id: harmonia_core::Oid) {
         self.reveal = Some(id);
+        self.reselect = None;
         if self.filter.is_active() {
             self.filter.clear();
         }
@@ -109,6 +110,8 @@ impl HistoryView {
     /// Deseleziona il commit (es. quando si mostra uno stash nel pannello di dettaglio).
     pub fn clear_selection(&mut self) {
         self.selected = None;
+        // Anche quella in attesa di un ricaricamento, altrimenti tornerebbe da sola.
+        self.reselect = None;
     }
 
     /// Commit selezionato nella lista, se c'è.
@@ -231,6 +234,7 @@ impl HistoryView {
         {
             self.selected = Some(i);
             self.reveal = None;
+            self.reselect = None;
             #[allow(clippy::cast_precision_loss)]
             if let Some(d) = display_of(i) {
                 scroll_to = Some((d as f32 * row_h - row_h * 3.0).max(0.0));
@@ -285,6 +289,7 @@ impl HistoryView {
                     .map(abs);
                 if response.clicked() {
                     self.selected = pointer_row;
+                    self.reselect = None;
                 }
                 if response.secondary_clicked() {
                     self.menu_row = pointer_row;
@@ -327,29 +332,25 @@ impl HistoryView {
                         let target = branch.clone().unwrap_or_else(|| id.to_string());
                         // `help`: spiegazione del concetto git, mostrata come tooltip.
                         // `writes`: l'azione scrive sul repo, quindi non mentre un'altra scrittura è in corso.
-                        let mut item =
-                            |ui: &mut egui::Ui, text: &str, help: Option<&str>, action: HistoryAction| {
-                                let writes = !matches!(
-                                    action,
-                                    HistoryAction::CopySha(_)
-                                        | HistoryAction::Compare { .. }
-                                        | HistoryAction::NewBranch(_)
-                                        | HistoryAction::NewTag(_)
-                                        | HistoryAction::DeleteTag(_)
-                                );
-                                let self_target = *head_here
-                                    && matches!(action, HistoryAction::Merge(_) | HistoryAction::Rebase(_));
-                                let button = ui
-                                    .add_enabled(!(writes && busy) && !self_target, egui::Button::new(text));
-                                let button = match help {
-                                    Some(h) => button.on_hover_text(h),
-                                    None => button,
-                                };
-                                if button.clicked() {
-                                    chosen = Some(action);
-                                    ui.close();
-                                }
+                        let mut item = |ui: &mut egui::Ui,
+                                        text: &str,
+                                        help: Option<&str>,
+                                        action: HistoryAction| {
+                            let writes =
+                                !matches!(action, HistoryAction::CopySha(_) | HistoryAction::Compare { .. });
+                            let self_target = *head_here
+                                && matches!(action, HistoryAction::Merge(_) | HistoryAction::Rebase(_));
+                            let button =
+                                ui.add_enabled(!(writes && busy) && !self_target, egui::Button::new(text));
+                            let button = match help {
+                                Some(h) => button.on_hover_text(h),
+                                None => button,
                             };
+                            if button.clicked() {
+                                chosen = Some(action);
+                                ui.close();
+                            }
+                        };
                         item(
                             ui,
                             tr().hist_cherry_pick(),

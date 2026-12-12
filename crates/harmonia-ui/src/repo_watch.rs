@@ -3,6 +3,7 @@
 //! - `.git/objects`, `.git/logs`, file `*.lock`, hook: ignorati (cambiano insieme ad altro o non contano).
 //! - ref, `HEAD`, `packed-refs`: ricarica completa (status, riferimenti e history).
 //! - `index`, stato di merge/rebase, `config`: solo status e riferimenti.
+//! - worktree collegato: ref e `config` stanno nella `.git` del repository principale, osservata anche lei.
 //! - working tree: solo status, e solo se almeno un path non è escluso da `.gitignore` (così `target/`,
 //!   `node_modules/` e simili non fanno mai partire uno status durante build e install).
 //!
@@ -51,6 +52,9 @@ impl RepoWatch {
         {
             roots.push(repo.git_dir.clone()); // repo bare o `.git` esterna (worktree, submodule)
         }
+        if repo.common_dir != repo.git_dir {
+            roots.push(repo.common_dir.clone());
+        }
         let watchers = roots
             .iter()
             .filter_map(|root| {
@@ -92,6 +96,8 @@ impl Classifier {
         for path in paths {
             if let Ok(rel) = path.strip_prefix(&self.repo.git_dir) {
                 flags |= classify_git_dir(rel);
+            } else if let Ok(rel) = path.strip_prefix(&self.repo.common_dir) {
+                flags |= classify_common_dir(rel);
             } else if let Some(rel) = self
                 .repo
                 .work_dir
@@ -134,11 +140,22 @@ fn classify_git_dir(rel: &Path) -> u8 {
     }
 }
 
+/// Eventi nella `.git` del repository principale visti da un suo worktree collegato: contano solo i dati comuni, non
+/// `HEAD`, indice e operazioni in corso degli altri worktree.
+fn classify_common_dir(rel: &Path) -> u8 {
+    match rel.components().next() {
+        Some(Component::Normal(first)) if ["refs", "packed-refs", "config"].iter().any(|n| first == *n) => {
+            classify_git_dir(rel)
+        }
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{FULL, STATUS, classify_git_dir};
+    use super::{FULL, STATUS, classify_common_dir, classify_git_dir};
 
     #[test]
     fn git_dir_events_are_classified() {
@@ -161,6 +178,23 @@ mod tests {
         ];
         for (path, expected) in cases {
             assert_eq!(classify_git_dir(Path::new(path)), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn linked_worktrees_follow_only_shared_data() {
+        let cases = [
+            ("refs/heads/main", FULL | STATUS),
+            ("packed-refs", FULL | STATUS),
+            ("config", STATUS),
+            ("refs/heads/main.lock", 0),
+            ("HEAD", 0),
+            ("index", 0),
+            ("MERGE_HEAD", 0),
+            ("worktrees/altro/HEAD", 0),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(classify_common_dir(Path::new(path)), expected, "{path}");
         }
     }
 }

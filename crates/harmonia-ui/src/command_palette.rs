@@ -39,6 +39,8 @@ pub enum Command {
     CloneDialog,
     Panel(crate::workspace_panel::PanelRequest),
     WorkspaceTheme(WorkspaceId, Option<String>),
+    WorkspaceIdentity(WorkspaceId),
+    ForgetWorkspaceIdentity(WorkspaceId),
     Mode(harmonia_store::ThemeMode),
     Zoom(crate::menu_bar::Zoom),
     NewBranch,
@@ -238,26 +240,33 @@ impl CommandPalette {
                     ui.painter().rect_filled(rect, 3.0, theme.ui.surface_hover_bg);
                 }
                 let inner = rect.shrink2(egui::vec2(8.0, 0.0));
-                ui.painter().text(
-                    inner.left_center(),
-                    egui::Align2::LEFT_CENTER,
-                    &item.label,
-                    font.clone(),
-                    if selected {
-                        theme.ui.text_strong
-                    } else {
-                        theme.ui.text
-                    },
-                );
+                let mut room = inner.width();
                 if !item.hint.is_empty() {
-                    ui.painter().text(
+                    let hint = ui.painter().text(
                         inner.right_center(),
                         egui::Align2::RIGHT_CENTER,
                         &item.hint,
                         font.clone(),
                         theme.ui.text_muted,
                     );
+                    room -= hint.width() + 12.0;
                 }
+                let color = if selected {
+                    theme.ui.text_strong
+                } else {
+                    theme.ui.text
+                };
+                // Un nome lungo si accorcia invece di finire sopra la scorciatoia.
+                let label =
+                    egui::WidgetText::from(egui::RichText::new(&item.label).font(font.clone()).color(color))
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Truncate),
+                            room.max(40.0),
+                            egui::TextStyle::Body,
+                        );
+                let at = egui::pos2(inner.left(), inner.center().y - label.size().y / 2.0);
+                ui.painter().galley(at, label, color);
                 if response.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
                     self.selected = row; // il mouse segue la selezione (e l'anteprima dei temi)
                 }
@@ -299,10 +308,14 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
     let query: String = query.chars().flat_map(char::to_lowercase).collect();
     let mut total = 0;
     let mut from = 0;
+    let letters: Vec<char> = query.split_whitespace().flat_map(str::chars).collect();
+    let mut done = 0;
     for word in query.split_whitespace() {
-        let (s, end) = score_word(word, &text, from)?;
+        let len = word.chars().count();
+        let (s, end) = score_word(&letters[done..], len, &text, from)?;
         total += s;
         from = end;
+        done += len;
     }
     let joined: String = text.iter().collect();
     if !query.trim().is_empty() && joined.contains(query.trim()) {
@@ -311,20 +324,30 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
     Some(total)
 }
 
-/// Punteggio di una parola a partire da `from`; restituisce anche la posizione dopo l'ultimo carattere trovato.
-fn score_word(word: &str, text: &[char], from: usize) -> Option<(i32, usize)> {
+/// Le lettere compaiono tutte nel testo, in ordine.
+fn is_subsequence(letters: &[char], text: &[char]) -> bool {
+    let mut rest = text.iter();
+    letters.iter().all(|c| rest.any(|t| t == c))
+}
+
+/// Punteggio di una parola (le prime `len` di `letters`, che contiene anche le parole successive) a partire da `from`;
+/// restituisce anche la posizione dopo l'ultimo carattere trovato.
+fn score_word(letters: &[char], len: usize, text: &[char], from: usize) -> Option<(i32, usize)> {
     let is_boundary = |i: usize| i == 0 || !text[i - 1].is_alphanumeric();
     let mut score = 0;
     let mut pos = from;
     let mut previous: Option<usize> = None;
-    for c in word.chars() {
-        // Preferisce un inizio di parola se c'è più avanti, altrimenti la prima occorrenza.
+    for (k, &c) in letters[..len].iter().enumerate() {
+        // Preferisce un inizio di parola se c'è più avanti e dopo c'è ancora tutto il resto della ricerca («hub» in
+        // «github-helper» non deve saltare alla `h` di «helper»), altrimenti la prima occorrenza.
         let first = (pos..text.len()).find(|&i| text[i] == c)?;
         let at = if previous.is_some_and(|p| p + 1 == first) {
             first
         } else {
             (first..text.len())
-                .find(|&i| text[i] == c && is_boundary(i))
+                .find(|&i| {
+                    text[i] == c && is_boundary(i) && is_subsequence(&letters[k + 1..], &text[i + 1..])
+                })
                 .unwrap_or(first)
         };
         if at == 0 {
@@ -379,6 +402,11 @@ mod tests {
             score("città", "Repo: CITTÀ").is_some(),
             "minuscole anche fuori dall'ASCII"
         );
+        // Un inizio di parola più avanti non deve far perdere una corrispondenza già trovata.
+        assert!(score("hub", "Repo: github-helper").is_some());
+        assert!(score("pay", "Repo: epay-portal").is_some());
+        assert!(score("ush", "Push upstream").is_some());
+        assert!(score("repo hub", "Repo: github-repo-helper").is_some());
     }
 
     #[test]

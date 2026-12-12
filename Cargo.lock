@@ -2669,6 +2669,7 @@ name = "harmonia-theme"
 version = "0.6.0"
 dependencies = [
  "egui",
+ "harmonia-i18n",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -2699,6 +2700,7 @@ name = "harmonia-update"
 version = "0.6.0"
 dependencies = [
  "cargo-packager-updater",
+ "harmonia-i18n",
  "thiserror 2.0.21",
  "tracing",
 ]

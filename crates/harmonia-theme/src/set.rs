@@ -42,18 +42,21 @@ impl ThemeSource {
             message,
         };
         let table: Table = toml::from_str(text)
-            .map_err(|e| diag(Level::Error, format!("TOML non valido, tema ignorato: {e}")))?;
+            .map_err(|e| diag(Level::Error, harmonia_i18n::tr().theme_bad_toml_ignored(e)))?;
 
         let mut diagnostics = Vec::new();
         for (section, value) in &table {
             let Some((_, keys)) = KNOWN_SECTIONS.iter().find(|(s, _)| s == section) else {
-                diagnostics.push(diag(Level::Warning, format!("sezione sconosciuta `[{section}]`")));
+                diagnostics.push(diag(
+                    Level::Warning,
+                    harmonia_i18n::tr().theme_unknown_section(section),
+                ));
                 continue;
             };
             let Some(entries) = value.as_table() else {
                 diagnostics.push(diag(
                     Level::Error,
-                    format!("`{section}` deve essere una sezione `[{section}]`"),
+                    harmonia_i18n::tr().theme_not_a_section(section),
                 ));
                 continue;
             };
@@ -61,7 +64,7 @@ impl ThemeSource {
                 for key in entries.keys().filter(|k| !keys.contains(&k.as_str())) {
                     diagnostics.push(diag(
                         Level::Warning,
-                        format!("chiave sconosciuta `{section}.{key}`"),
+                        harmonia_i18n::tr().theme_unknown_key(section, key),
                     ));
                 }
             }
@@ -76,10 +79,7 @@ impl ThemeSource {
         let kind = match meta_str("kind") {
             None => None,
             Some(k) => ThemeKind::parse(&k).or_else(|| {
-                diagnostics.push(diag(
-                    Level::Warning,
-                    format!("meta.kind `{k}` non valido (dark | light)"),
-                ));
+                diagnostics.push(diag(Level::Warning, harmonia_i18n::tr().theme_bad_kind(&k)));
                 None
             }),
         };
@@ -156,7 +156,7 @@ impl ThemeSet {
                 set.load_diagnostics.push(Diagnostic {
                     theme: dir.display().to_string(),
                     level: Level::Error,
-                    message: format!("cartella dei temi illeggibile: {e}"),
+                    message: harmonia_i18n::tr().theme_folder_unreadable(e),
                 });
                 return set;
             }
@@ -183,14 +183,17 @@ impl ThemeSet {
             message,
         };
         if self.sources.get(id).is_some_and(|s| s.origin == Origin::Builtin) {
-            self.load_diagnostics.push(diag(format!(
-                "`{id}` è l'id di un tema integrato: rinomina il file per personalizzarlo"
-            )));
+            self.load_diagnostics
+                .push(diag(harmonia_i18n::tr().theme_builtin_id(id)));
             return;
         }
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
-            Err(e) => return self.load_diagnostics.push(diag(format!("file illeggibile: {e}"))),
+            Err(e) => {
+                return self
+                    .load_diagnostics
+                    .push(diag(harmonia_i18n::tr().theme_file_unreadable(e)));
+            }
         };
         match ThemeSource::parse(id, Origin::User(path.to_path_buf()), &text) {
             Ok((source, diags)) => {
@@ -301,7 +304,7 @@ impl ThemeSet {
                 diagnostics.push(Diagnostic {
                     theme: id.to_owned(),
                     level: Level::Error,
-                    message: format!("ciclo in `extends` su `{}`", source.id),
+                    message: harmonia_i18n::tr().theme_extends_cycle(&source.id),
                 });
                 break;
             }
@@ -314,7 +317,7 @@ impl ThemeSet {
                         diagnostics.push(Diagnostic {
                             theme: source.id.clone(),
                             level: Level::Error,
-                            message: format!("`extends = \"{parent}\"`: tema non trovato, uso il tema base"),
+                            message: harmonia_i18n::tr().theme_parent_missing(parent),
                         });
                     }
                     found
@@ -334,7 +337,7 @@ impl ThemeSet {
             diagnostics.push(Diagnostic {
                 theme: id.to_owned(),
                 level: Level::Error,
-                message: format!("tema non trovato, uso `{}`", fallback.base_id()),
+                message: harmonia_i18n::tr().theme_missing(fallback.base_id()),
             });
             fallback.base_id()
         };
@@ -346,7 +349,7 @@ impl ThemeSet {
             diagnostics.push(Diagnostic {
                 theme: id.to_owned(),
                 level: Level::Warning,
-                message: format!("`meta.kind` assente nella catena, assumo `{fallback:?}`"),
+                message: harmonia_i18n::tr().theme_kind_missing(&format!("{fallback:?}")),
             });
             fallback
         });

@@ -86,7 +86,8 @@ impl ResetDialog {
                 (ResetMode::Mixed, "Mixed", tr().reset_mixed_help()),
                 (ResetMode::Hard, "Hard", tr().reset_hard_help()),
             ] {
-                if ui.radio_value(&mut self.mode, mode, label).changed() {
+                // Anche il clic sulla modalità già attiva è una scelta: da lì in poi non si cambia più da sola.
+                if ui.radio_value(&mut self.mode, mode, label).clicked() {
                     self.mode_chosen = true;
                 }
                 ui.indent(label, |ui| {

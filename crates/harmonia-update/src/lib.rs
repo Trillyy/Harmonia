@@ -36,9 +36,9 @@ pub fn is_configured() -> bool {
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
-    #[error("questa build non ha la chiave pubblica degli aggiornamenti")]
+    #[error("{}", harmonia_i18n::tr().update_not_configured())]
     NotConfigured,
-    #[error("indirizzo degli aggiornamenti non valido: {0}")]
+    #[error("{}", harmonia_i18n::tr().update_bad_endpoint(.0))]
     Endpoint(String),
     #[error(transparent)]
     Updater(#[from] cargo_packager_updater::Error),

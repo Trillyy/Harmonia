@@ -224,11 +224,11 @@ impl Tr {
         )
     }
 
-    pub fn search_not_indexed(self, n: usize) -> String {
+    pub fn search_unreadable(self, n: usize) -> String {
         choose!(
             self,
-            format!(" · {n} repo non indicizzati"),
-            format!(" · {} not indexed", self.n_repos(n))
+            format!("{n} repo {}", if n == 1 { "non letto" } else { "non letti" }),
+            format!("{} could not be read", self.n_repos(n))
         )
     }
 

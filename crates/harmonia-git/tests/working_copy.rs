@@ -694,3 +694,60 @@ fn diff_options_context_and_whitespace() {
         "il file non cambia"
     );
 }
+
+/// I colori di sintassi si calcolano sui due lati ricostruiti da un solo testo più la patch: devono coincidere con i
+/// contenuti veri, anche con fine riga CRLF, spazi ignorati, file nuovi e cancellati.
+#[test]
+fn diff_sides_match_the_real_contents() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.git("r", &["config", "core.autocrlf", "false"]);
+    fx.write("r/doc.txt", &lines(60));
+    fx.commit_all("r", "base");
+    let (b, h) = fx.open("r");
+    let doc = gp("doc.txt");
+    let upto = |text: &str, n: usize| -> String { text.lines().take(n).map(|l| format!("{l}\n")).collect() };
+    let check = |staged: bool, old: &str, new: &str, what: &str| {
+        let patch = b.working_patch(&h, &doc, staged, false).unwrap();
+        assert!(!patch.hunks.is_empty(), "{what}");
+        let text =
+            (!patch.covers_whole_file()).then(|| b.working_text(&h, &doc, staged, 1 << 20).unwrap().unwrap());
+        let (a, z) = patch.sides(text.as_deref()).unwrap_or_else(|| panic!("{what}"));
+        assert_eq!(a, upto(old, a.lines().count()), "vecchio: {what}");
+        assert_eq!(z, upto(new, z.lines().count()), "nuovo: {what}");
+        let last = patch.hunks.last().unwrap();
+        assert!(z.lines().count() >= (last.new_start + last.new_len).saturating_sub(1) as usize);
+    };
+
+    let base = lines(60);
+    let index = base
+        .replace("riga 5\n", "")
+        .replace("riga 30\n", "riga 30\nriga nuova\n");
+    fx.write("r/doc.txt", &index);
+    check(false, &base, &index, "due blocchi");
+    fx.git("r", &["add", "."]);
+    let disk = index.replace("riga 50\n", "riga CINQUANTA\n");
+    fx.write("r/doc.txt", &disk);
+    check(true, &base, &index, "in stage");
+    check(false, &index, &disk, "non in stage");
+
+    // Testo cambiato dopo il calcolo della patch: nessun lato inventato.
+    let patch = b.working_patch(&h, &doc, false, false).unwrap();
+    assert!(patch.sides(Some(&disk.replace("CINQUANTA", "altro"))).is_none());
+    assert!(patch.sides(Some("corto\n")).is_none());
+    assert!(patch.sides(None).is_none());
+    assert!(
+        b.working_text(&h, &doc, false, 10).unwrap().is_none(),
+        "oltre il limite"
+    );
+    assert!(
+        b.working_text(&h, &doc, true, 10).unwrap().is_none(),
+        "oltre il limite, index"
+    );
+
+    fx.write("r/doc.txt", &disk.replace('\n', "\r\n"));
+    check(false, &index, &disk, "CRLF");
+
+    std::fs::remove_file(h.work_dir.as_ref().unwrap().join("doc.txt")).unwrap();
+    check(false, &index, "", "cancellato");
+}

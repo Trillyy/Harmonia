@@ -81,6 +81,8 @@ La stessa tabella che si apre da **Aiuto → Scorciatoie da tastiera**.
 - Scegli un **preset**: *Predefinito* (combinazioni con Ctrl) o *Tasti funzione* (F2–F9).
 - Per cambiare una scorciatoia premi **Cambia** e poi la combinazione desiderata (Esc annulla). **Nessuna** la
   toglie, **Preset** torna a quella del preset, **Ripristina tutto** toglie tutte le modifiche.
+- La combinazione deve contenere Ctrl o Alt, oppure essere un tasto funzione: una lettera da sola non si potrebbe più
+  scrivere nei campi di testo.
 - Se due azioni hanno la stessa combinazione, Harmonia lo segnala.
 
 L'elenco delle scorciatoie di ciascun preset è nel [Riferimento](riferimento.md#scorciatoie-da-tastiera).

@@ -142,6 +142,35 @@ fn head_states() {
     assert!(matches!(backend.open(&outside), Err(GitError::NotARepository(_))));
 }
 
+/// In un worktree collegato ref, configurazione e `info/exclude` stanno nella `.git` del repository principale.
+#[test]
+fn linked_worktree_knows_the_common_dir() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/a.txt", "1\n");
+    fx.commit_all("r", "uno");
+    let wt = fx.path("wt");
+    fx.git(
+        "r",
+        &["worktree", "add", "-q", "-b", "altro", wt.to_str().unwrap()],
+    );
+
+    let (backend, main) = fx.open("r");
+    assert_eq!(main.common_dir, main.git_dir);
+    let linked = backend.open(&wt).unwrap();
+    assert_ne!(linked.git_dir, linked.common_dir);
+    let canonical = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+    assert_eq!(canonical(&linked.common_dir), canonical(&main.git_dir));
+    assert!(
+        !linked
+            .common_dir
+            .components()
+            .any(|c| c == std::path::Component::ParentDir),
+        "{}",
+        linked.common_dir.display()
+    );
+}
+
 #[test]
 fn refs_upstream_tags_and_stashes() {
     let fx = Fixture::new();

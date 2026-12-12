@@ -227,3 +227,50 @@ pub fn header_row(ui: &mut Ui, id_salt: &str, left: impl FnOnce(&mut Ui), right:
         trailing(ui, Box::new(right));
     }
 }
+
+/// Riga che va a capo quando gli elementi non ci stanno (finestra stretta, zoom alto) invece di uscire dal bordo.
+/// I testi dei pulsanti non si spezzano: passa a capo l'elemento intero.
+pub fn wrapped<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal_wrapped(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        add(ui)
+    })
+    .inner
+}
+
+/// Come [`wrapped`], rientrata dai bordi: per le intestazioni nei pannelli senza margine interno (i diff).
+pub fn wrapped_header<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(8, 0))
+        .show(ui, |ui| wrapped(ui, add))
+        .inner
+}
+
+/// Testo tagliato con «…» per lasciare `reserve` punti a ciò che segue sulla stessa riga (contatori, pulsanti).
+pub fn truncated_label(ui: &mut Ui, text: egui::RichText, reserve: f32) {
+    ui.scope(|ui| {
+        ui.set_max_width((ui.available_width() - reserve).max(60.0));
+        ui.add(egui::Label::new(text).truncate());
+    });
+}
+
+/// Altezza di una lista dentro una finestra modale: quella voluta, ridotta perché la finestra stia nell'area visibile
+/// con sotto ancora `footer` punti di contenuto. Va chiamata subito prima della lista.
+pub fn modal_list_height(ui: &Ui, want: f32, footer: f32) -> f32 {
+    // Margini della finestra e un po' d'aria attorno.
+    const CHROME: f32 = 48.0;
+    let room = ui.ctx().content_rect().height() - CHROME - ui.min_rect().height() - footer;
+    room.clamp(80.0, want.max(80.0))
+}
+
+/// `true` al primo frame in cui `id` compare (menu o campo che nel frame precedente non c'era).
+pub fn appeared(ctx: &Context, id: Id) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    let slot = id.with("appeared");
+    let previous = ctx.data_mut(|d| {
+        let previous = d.get_temp::<u64>(slot);
+        d.insert_temp(slot, frame);
+        previous
+    });
+    previous.is_none_or(|p| p + 1 < frame)
+}

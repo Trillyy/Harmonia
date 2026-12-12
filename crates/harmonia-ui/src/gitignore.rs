@@ -27,7 +27,7 @@ impl IgnoreFile {
     fn path(self, repo: &RepoHandle) -> Option<PathBuf> {
         match self {
             Self::Shared => repo.work_dir.as_ref().map(|w| w.join(".gitignore")),
-            Self::Local => Some(repo.git_dir.join("info").join("exclude")),
+            Self::Local => Some(repo.common_dir.join("info").join("exclude")),
         }
     }
 }
@@ -195,7 +195,7 @@ impl GitignoreEditor {
                 ui.label(RichText::new(tr().detail_loading()).color(muted));
             } else if !self.unreadable {
                 egui::ScrollArea::vertical()
-                    .max_height(360.0)
+                    .max_height(crate::layout::modal_list_height(ui, 360.0, 120.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.add(

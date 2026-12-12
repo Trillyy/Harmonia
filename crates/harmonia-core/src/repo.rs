@@ -12,6 +12,9 @@ use crate::Oid;
 pub struct RepoHandle {
     /// Cartella `.git` (o la cartella del repo, se bare).
     pub git_dir: PathBuf,
+    /// Cartella con i dati comuni a tutti i worktree: ref, configurazione, `info/exclude`. Coincide con `git_dir`,
+    /// tranne in un worktree collegato (`git worktree add`), dove è la `.git` del repository principale.
+    pub common_dir: PathBuf,
     /// Working tree; `None` per i repo bare.
     pub work_dir: Option<PathBuf>,
 }

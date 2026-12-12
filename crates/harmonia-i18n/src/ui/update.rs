@@ -37,6 +37,14 @@ impl Tr {
         )
     }
 
+    pub fn update_bad_endpoint(self, error: &str) -> String {
+        choose!(
+            self,
+            format!("indirizzo degli aggiornamenti non valido: {error}"),
+            format!("invalid update address: {error}")
+        )
+    }
+
     pub fn update_up_to_date(self, version: &str) -> String {
         choose!(
             self,

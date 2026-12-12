@@ -23,6 +23,7 @@ mod icons;
 mod layout;
 mod menu_bar;
 mod net_dialog;
+mod patch_colors;
 mod prefs;
 mod rebase_dialog;
 mod reflog_view;
@@ -571,8 +572,17 @@ impl HarmoniaApp {
     }
 
     fn open_net_dialog(&mut self, kind: net_dialog::Kind) {
-        let info = self.repo.as_ref().and_then(repo_view::RepoView::net_info);
-        self.net_dialog = Some(net_dialog::NetDialog::new(kind, info.unwrap_or_default()));
+        let Some(info) = self.repo.as_ref().and_then(repo_view::RepoView::net_info) else {
+            // Repo appena aperto: senza branch e remote la finestra direbbe, sbagliando, che non ce ne sono.
+            let title = match kind {
+                net_dialog::Kind::Pull(_) => "Pull",
+                net_dialog::Kind::Push { .. } => "Push",
+            };
+            self.toasts
+                .push(toast::Kind::Warning, title, tr().repo_reading_status());
+            return;
+        };
+        self.net_dialog = Some(net_dialog::NetDialog::new(kind, info));
     }
 
     fn open_bulk(&mut self, kind: bulk_dialog::BulkKind) {
@@ -915,7 +925,7 @@ impl HarmoniaApp {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        layout::wrapped(ui, |ui| {
             let busy = self.fetch.as_ref().is_some_and(BulkRun::is_running);
             let fired = self.fired;
             let ctx = ui.ctx().clone();
@@ -1407,6 +1417,8 @@ impl HarmoniaApp {
                 self.sidebar_visible = true;
                 self.panel.request(request, &self.workspaces);
             }
+            C::WorkspaceIdentity(id) => self.handle_panel(vec![PanelAction::Identity(id)], ctx),
+            C::ForgetWorkspaceIdentity(id) => self.handle_panel(vec![PanelAction::ForgetIdentity(id)], ctx),
             C::WorkspaceTheme(id, theme) => self.handle_panel(vec![PanelAction::SetTheme(id, theme)], ctx),
             C::Mode(mode) => {
                 self.settings.appearance.mode = mode;
@@ -1532,6 +1544,17 @@ impl HarmoniaApp {
                 }
                 if a.dark_theme == id {
                     a.dark_theme = harmonia_theme::BASE_DARK.to_owned();
+                }
+                // Anche i workspace che lo usavano: tornano al tema globale.
+                let mut changed = false;
+                for ws in &mut self.workspaces.workspaces {
+                    if ws.theme.as_deref() == Some(id.as_str()) {
+                        ws.theme = None;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.save_workspaces();
                 }
                 self.save_settings();
                 self.reload_themes(ctx);
@@ -1773,11 +1796,21 @@ impl eframe::App for HarmoniaApp {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
+                        // Il nome del tema è la voce meno importante: se non ci sta non si mostra.
+                        let name = egui::WidgetText::from(
                             RichText::new(tr().theme_status(&theme.name))
                                 .color(tokens.text_muted)
                                 .small(),
+                        )
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Extend),
+                            f32::INFINITY,
+                            egui::TextStyle::Small,
                         );
+                        if name.size().x <= ui.available_width() {
+                            ui.label(name);
+                        }
                         // Layout da destra: la voce degli aggiornamenti sta a sinistra del tema.
                         self.updater.status_bar(ui, &theme);
                     });

@@ -68,6 +68,7 @@ strings! {
     shortcuts_reset_all => "Ripristina tutto", "Reset all";
     shortcuts_reset_all_hint => "Togli le modifiche: valgono solo le scorciatoie del preset", "Remove your changes: only the preset shortcuts apply";
     shortcuts_capturing => "premi una combinazione… (Esc annulla)", "press a key combination… (Esc cancels)";
+    shortcuts_needs_modifier => "serve Ctrl o Alt, oppure un tasto funzione (Esc annulla)", "use Ctrl or Alt, or a function key (Esc cancels)";
     shortcuts_change => "Cambia", "Change";
     shortcuts_none => "Nessuna", "None";
     shortcuts_preset => "Preset", "Preset";

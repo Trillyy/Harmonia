@@ -87,6 +87,12 @@ pub(crate) fn is_repo(path: &std::path::Path) -> bool {
     path.join(".git").exists() || (path.join("HEAD").is_file() && path.join("objects").is_dir())
 }
 
+/// Percorso scritto dall'utente, reso assoluto: salvato relativo dipenderebbe dalla cartella da cui parte l'app.
+pub(crate) fn typed_path(text: &str) -> PathBuf {
+    let path = PathBuf::from(text.trim());
+    std::path::absolute(&path).unwrap_or(path)
+}
+
 /// Dove mettere i repo trovati.
 #[derive(Debug, Clone)]
 enum Target {
@@ -161,7 +167,7 @@ fn run_import(
     }
     let folder = folder.trim();
     if !folder.is_empty() {
-        let root = std::path::absolute(folder).unwrap_or_else(|_| PathBuf::from(folder));
+        let root = typed_path(folder);
         if !root.is_dir() {
             return Err(tr().ws_not_a_folder(folder));
         }
@@ -269,6 +275,10 @@ impl WorkspacePanel {
     ) -> Vec<PanelAction> {
         let muted = theme.ui.text_muted;
         let mut actions = Vec::new();
+        // Il repo aperto può stare in più workspace: si evidenzia in quello attivo, se ne fa parte.
+        let open_in_active = active_ws
+            .and_then(|id| list.get(id))
+            .is_some_and(|w| active_repo.is_some_and(|p| w.contains(p)));
         // Rimozione chiesta dal menu di un repo: applicata dopo il ciclo, che tiene in prestito la lista.
         let mut remove: Option<(WorkspaceId, PathBuf)> = None;
         // Sezione richiudibile col triangolo accanto al titolo, come quelle della barra del repo.
@@ -415,7 +425,8 @@ impl WorkspacePanel {
                                 ui.label(RichText::new(tr().ws_empty_hint()).color(muted).small());
                             }
                             for repo in &ws.repos {
-                                let is_open = active_repo.is_some_and(|p| same_path(p, &repo.path));
+                                let is_open = (selected || !open_in_active)
+                                    && active_repo.is_some_and(|p| same_path(p, &repo.path));
                                 let response = ui
                                     .selectable_label(is_open, repo.name())
                                     .on_hover_text(repo.path.display().to_string());
@@ -645,13 +656,14 @@ impl WorkspacePanel {
                             .font(egui::TextStyle::Monospace),
                     )
                     .text_menu();
+                    let destination = typed_path(folder);
                     let entries: Vec<RepoEntry> = urls
                         .lines()
                         .map(str::trim)
                         .filter(|u| !u.is_empty())
                         .filter_map(|url| {
                             let name = manifest::dir_from_url(url)?;
-                            let mut e = RepoEntry::new(PathBuf::from(folder.trim()).join(name));
+                            let mut e = RepoEntry::new(destination.join(name));
                             e.url = Some(url.to_owned());
                             Some(e)
                         })
@@ -740,8 +752,7 @@ impl WorkspacePanel {
                             .clicked()
                             || (ok && enter)
                         {
-                            let p = PathBuf::from(path.trim());
-                            let p = std::path::absolute(&p).unwrap_or(p);
+                            let p = typed_path(path);
                             if is_repo(&p) {
                                 list.add_single(p.clone());
                                 actions.push(PanelAction::Changed);

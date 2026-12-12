@@ -8,7 +8,7 @@ preparare i commit.
 - **Non in stage**: file modificati, aggiunti, eliminati o non tracciati che non faranno parte del prossimo commit.
 - **In stage**: file pronti per il commit.
 
-Un clic su un file mostra il diff a destra. Per spostare i file:
+Un clic su un file mostra il diff a destra, con l'evidenziazione della sintassi. Per spostare i file:
 
 - il pulsante **+** accanto a un file lo mette in stage, **−** lo toglie;
 - **Stage tutto** / **Unstage tutto** in cima alle liste agiscono su tutti i file.

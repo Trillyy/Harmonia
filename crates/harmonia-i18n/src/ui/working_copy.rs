@@ -36,6 +36,7 @@ strings! {
     wc_co_author_email_help => "Per GitHub e GitLab deve essere un'email dell'account della persona, altrimenti il commit non compare sul suo profilo", "For GitHub and GitLab it must be an email of the person's account, otherwise the commit does not show on their profile";
     wc_co_author_none => "Nessun altro autore nella history", "No other authors in the history";
     wc_template_unchanged => "Il messaggio è ancora il modello di commit: completalo", "The message is still the commit template: fill it in";
+    wc_subject_missing => "scrivi l'oggetto del commit", "write the commit subject";
     wc_resolve_conflicts_first => "risolvi prima i conflitti", "resolve the conflicts first";
     wc_select_file => "Seleziona un file per vederne le modifiche", "Select a file to see its changes";
     wc_staged => "in stage", "staged";

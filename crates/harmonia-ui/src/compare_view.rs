@@ -98,7 +98,7 @@ impl CompareView {
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, refs: Option<&Refs>) {
         let mut go = false;
-        ui.horizontal(|ui| {
+        crate::layout::wrapped(ui, |ui| {
             ui.label(RichText::new(tr().compare_base()).color(theme.ui.text_muted));
             go |= rev_field(ui, theme, &mut self.base, refs);
             if ui

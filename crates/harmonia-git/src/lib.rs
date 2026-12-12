@@ -165,6 +165,16 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         options: &DiffOptions,
     ) -> Result<FilePatch, GitError>;
 
+    /// Contenuto del lato nuovo del diff di un file della working copy: l'index se `staged`, altrimenti il file sul
+    /// disco. `None` se non è un file normale o supera `max_bytes`.
+    fn working_text(
+        &self,
+        repo: &RepoHandle,
+        path: &GitPath,
+        staged: bool,
+        max_bytes: u64,
+    ) -> Result<Option<String>, GitError>;
+
     /// Aggiunge all'index (anche cancellazioni e file non tracciati).
     fn stage(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
 
