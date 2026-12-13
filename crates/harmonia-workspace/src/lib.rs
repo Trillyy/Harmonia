@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod manifest;
 pub mod model;
 pub mod ops;
+pub mod rules;
 pub mod scan;
 pub mod search;
 pub mod store;

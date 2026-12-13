@@ -1,6 +1,6 @@
 //! Finestra delle operazioni di massa: parametri, ambito (selezione o tutto il workspace), anteprima per repo e
-//! conferma. L'anteprima usa lo stato già letto dalla dashboard (nessuna I/O) e rispecchia le regole delle
-//! operazioni in `harmonia_workspace::coordinated`; l'esito reale arriva nel report.
+//! conferma. L'anteprima usa lo stato già letto dalla dashboard (nessuna I/O) e segue le stesse regole
+//! delle operazioni (`harmonia_workspace::rules`); l'esito reale arriva nel report.
 
 use harmonia_i18n::tr;
 use std::path::Path;
@@ -11,14 +11,15 @@ use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 use crate::widgets::{Answer, modal, submit_row, text_field};
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
-use harmonia_core::repo::{Head, PullMode};
+use harmonia_core::repo::PullMode;
 use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
 use harmonia_workspace::RepoEntry;
 use harmonia_workspace::bulk::RepoOp;
-use harmonia_workspace::coordinated::{self, MissingBranch};
+use harmonia_workspace::coordinated;
 use harmonia_workspace::model::Identity;
-use harmonia_workspace::ops::{RepoSnapshot, missing_folder};
+use harmonia_workspace::ops::RepoSnapshot;
+use harmonia_workspace::rules::{self, CheckoutFrom, MissingBranch, PushTo, Skip};
 
 /// Operazioni disponibili.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,12 +91,21 @@ enum Plan {
     Unknown,
 }
 
+/// Cosa c'è al percorso di un repo.
+#[derive(Debug, Clone, Copy)]
+struct OnDisk {
+    exists: bool,
+    is_dir: bool,
+    /// Ci si può clonare (letto solo per il clone).
+    free: bool,
+}
+
 #[derive(Debug)]
 pub struct BulkDialog {
     pub kind: BulkKind,
     targets: Vec<RepoEntry>,
-    /// Per ogni repo: (il percorso esiste, è una cartella). Per il clone una cartella vuota vale come assente. Letto all'apertura e non a ogni frame dell'anteprima.
-    on_disk: Vec<(bool, bool)>,
+    /// Letto all'apertura e non a ogni frame dell'anteprima.
+    on_disk: Vec<OnDisk>,
     scope: String,
     name: String,
     message: String,
@@ -143,10 +153,13 @@ impl BulkDialog {
     pub fn new(kind: BulkKind, targets: Vec<RepoEntry>, scope: String, recent_commands: Vec<String>) -> Self {
         let on_disk = targets
             .iter()
-            .map(|e| match std::fs::metadata(&e.path) {
-                Ok(_) if kind == BulkKind::Clone && coordinated::can_clone_into(&e.path) => (false, true),
-                Ok(m) => (true, m.is_dir()),
-                Err(_) => (false, false),
+            .map(|e| {
+                let meta = std::fs::metadata(&e.path);
+                OnDisk {
+                    exists: meta.is_ok(),
+                    is_dir: meta.is_ok_and(|m| m.is_dir()),
+                    free: kind == BulkKind::Clone && coordinated::can_clone_into(&e.path),
+                }
             })
             .collect();
         Self {
@@ -254,190 +267,110 @@ impl BulkDialog {
         }
     }
 
-    /// Previsione per un repo, con le stesse regole delle operazioni reali.
-    fn plan(&self, entry: &RepoEntry, (exists, is_dir): (bool, bool), snap: Option<&RepoSnapshot>) -> Plan {
-        if self.kind == BulkKind::Clone {
-            return match (&entry.url, exists) {
-                (None, _) => Plan::Skip(tr().out_no_url().into()),
-                (Some(_), true) => Plan::Skip(tr().plan_already_present().into()),
-                (Some(url), false) => Plan::Run(tr().plan_clone_from(url)),
-            };
+    /// Previsione per un repo.
+    fn plan(&self, entry: &RepoEntry, disk: OnDisk, snap: Option<&RepoSnapshot>) -> Plan {
+        match self.preview(entry, disk, snap) {
+            Ok(Some(text)) => Plan::Run(text),
+            Ok(None) => Plan::Unknown,
+            Err(Skip(why)) => Plan::Skip(why),
         }
-        if self.kind == BulkKind::Identity {
+    }
+
+    /// Cosa farebbe l'operazione in un repo; `None` se il suo stato non è ancora stato letto.
+    fn preview(
+        &self,
+        entry: &RepoEntry,
+        disk: OnDisk,
+        snap: Option<&RepoSnapshot>,
+    ) -> Result<Option<String>, Skip> {
+        match self.kind {
+            BulkKind::Clone => {
+                let url = rules::clone_url(entry, || disk.free)?;
+                return Ok(Some(tr().plan_clone_from(url)));
+            }
             // La configurazione dei repo non è nello stato letto dalla dashboard: lo dirà il report.
-            return if is_dir {
-                Plan::Run(tr().plan_identity_check().into())
-            } else {
-                Plan::Skip(missing_folder(entry).into())
-            };
-        }
-        if self.kind == BulkKind::Command {
-            return if is_dir {
-                Plan::Run(self.command.trim().to_owned())
-            } else {
-                Plan::Skip(missing_folder(entry).into())
-            };
+            BulkKind::Identity => {
+                rules::folder(entry, disk.is_dir)?;
+                return Ok(Some(tr().plan_identity_check().into()));
+            }
+            BulkKind::Command => {
+                rules::folder(entry, disk.is_dir)?;
+                return Ok(Some(self.command.trim().to_owned()));
+            }
+            _ => {}
         }
         let Some(s) = snap else {
-            return if exists {
-                Plan::Unknown
-            } else {
-                Plan::Skip(missing_folder(entry).into())
-            };
+            return rules::folder(entry, disk.exists).map(|()| None);
         };
         let st = &s.status;
+        let names = || Ok::<_, Skip>(&s.names);
         let name = self.name.trim();
-        let current = st.head.branch_name();
-        let busy = st.in_progress.is_some() || st.conflicts() > 0;
-        match self.kind {
+        let remote = self.remote.as_deref();
+        Ok(Some(match self.kind {
             BulkKind::CreateBranch => {
-                if s.names.has_local(name) {
-                    Plan::Skip(tr().plan_exists().into())
-                } else if matches!(st.head, Head::Unborn { .. }) {
-                    Plan::Skip(tr().out_no_commits_repo().into())
-                } else {
-                    Plan::Run(tr().plan_from(&s.branch(), self.checkout))
-                }
+                rules::create_branch(&s.names, &st.head, name, true)?;
+                tr().plan_from(&s.branch(), self.checkout)
             }
-            BulkKind::Checkout => {
-                if current == Some(name) {
-                    Plan::Skip(tr().out_already_active().into())
-                } else if busy {
-                    Plan::Skip(tr().out_operation_or_conflicts().into())
-                } else if self.skip_dirty && st.is_dirty() {
-                    Plan::Skip(tr().out_local_changes().into())
-                } else if s.names.has_local(name) {
-                    Plan::Run(format!("{} → {name}", s.branch()))
-                } else if s.names.has_remote(name) {
-                    Plan::Run(tr().out_created_from_remote().into())
-                } else if self.missing == MissingBranch::CreateFromHead {
-                    Plan::Run(tr().plan_created_from(&s.branch()))
-                } else {
-                    Plan::Skip(tr().out_branch_missing().into())
-                }
-            }
-            BulkKind::DeleteBranch => {
-                if current == Some(name) {
-                    Plan::Skip(tr().out_current_branch().into())
-                } else if !s.names.has_local(name) {
-                    Plan::Skip(tr().out_branch_missing().into())
-                } else if self.force {
-                    Plan::Run(tr().plan_deleted_unmerged().into())
-                } else {
-                    Plan::Run(tr().plan_deleted_if_merged().into())
-                }
-            }
-            BulkKind::Merge => match (&st.head, coordinated::merge_source(&s.names, name)) {
-                (Head::Detached(_), _) => Plan::Skip(tr().out_detached_head().into()),
-                (Head::Unborn { .. }, _) => Plan::Skip(tr().out_no_commits_repo().into()),
-                (_, None) => Plan::Skip(tr().out_branch_missing().into()),
-                (_, Some(source)) if current == Some(source.as_str()) => {
-                    Plan::Skip(tr().out_current_branch().into())
-                }
-                _ if busy => Plan::Skip(tr().out_operation_or_conflicts().into()),
-                _ if self.skip_dirty && st.is_dirty() => Plan::Skip(tr().out_local_changes().into()),
-                (_, Some(source)) => Plan::Run(tr().plan_merge_into(&source, &s.branch(), self.no_ff)),
+            BulkKind::Checkout => match rules::checkout(st, names, name, self.missing, self.skip_dirty)? {
+                CheckoutFrom::Local => format!("{} → {name}", s.branch()),
+                CheckoutFrom::Remote => tr().out_created_from_remote().into(),
+                CheckoutFrom::Head => tr().plan_created_from(&s.branch()),
             },
-            BulkKind::PullAll => {
-                let missing = self.remote.as_ref().filter(|r| !s.names.remotes.contains(r));
-                if matches!(st.head, Head::Detached(_)) {
-                    Plan::Skip(tr().out_detached_head().into())
-                } else if let Some(r) = missing {
-                    Plan::Skip(tr().out_remote_missing(r))
-                } else if self.remote.is_none() && st.upstream.is_none() {
-                    Plan::Skip(tr().out_no_upstream().into())
-                } else if busy {
-                    Plan::Skip(tr().out_operation_or_conflicts().into())
-                } else if self.skip_dirty && st.is_dirty() {
-                    Plan::Skip(tr().out_local_changes().into())
-                } else if let Some(r) = &self.remote {
-                    Plan::Run(tr().plan_pull_from(&format!("{r}/{}", s.branch())))
+            BulkKind::DeleteBranch => {
+                rules::delete_branch(&st.head, names, name)?;
+                if self.force {
+                    tr().plan_deleted_unmerged().into()
                 } else {
-                    let behind = st
-                        .upstream
-                        .as_ref()
-                        .and_then(|u| u.divergence)
-                        .map_or(0, |d| d.behind);
-                    Plan::Run(if behind > 0 {
-                        tr().plan_to_integrate(behind)
-                    } else {
-                        "pull".into()
-                    })
+                    tr().plan_deleted_if_merged().into()
                 }
             }
-            BulkKind::PushAll => match (&st.head, &st.upstream, &self.remote) {
-                (Head::Detached(_), _, _) => Plan::Skip(tr().out_detached_head().into()),
-                (Head::Unborn { .. }, _, _) => Plan::Skip(tr().out_no_commit().into()),
-                (_, _, Some(r)) if !s.names.remotes.contains(r) => Plan::Skip(tr().out_remote_missing(r)),
-                (_, _, Some(r)) => {
-                    Plan::Run(tr().plan_push_as(&format!("{r}/{}", s.branch()), self.set_upstream))
-                }
-                (_, Some(u), None) => {
-                    let ahead = u.divergence.map_or(0, |d| d.ahead);
-                    Plan::Run(if ahead > 0 {
-                        tr().plan_push_commits(ahead, &u.name)
-                    } else {
-                        tr().plan_nothing_new(&u.name)
-                    })
-                }
-                (_, None, None) if !self.set_upstream => Plan::Skip(tr().out_no_upstream().into()),
-                (_, None, None) => match s.names.preferred_remote() {
-                    Some(r) => Plan::Run(tr().plan_new_upstream(r, &s.branch())),
-                    None => Plan::Skip(tr().plan_no_remote().into()),
+            BulkKind::Merge => {
+                let source = rules::merge(st, names, name, self.skip_dirty)?;
+                tr().plan_merge_into(&source, &s.branch(), self.no_ff)
+            }
+            BulkKind::PullAll => match rules::pull(st, names, remote, self.skip_dirty)? {
+                Some(source) => tr().plan_pull_from(&source.full_name()),
+                None => match st.upstream.as_ref().and_then(|u| u.divergence) {
+                    Some(d) if d.behind > 0 => tr().plan_to_integrate(d.behind),
+                    _ => "pull".into(),
                 },
             },
-            BulkKind::StageAll => {
-                let unstaged = st.files.iter().filter(|f| f.unstaged.is_some()).count();
-                if busy {
-                    Plan::Skip(tr().out_operation_or_conflicts().into())
-                } else if unstaged == 0 {
-                    Plan::Skip(tr().out_nothing_to_stage().into())
-                } else {
-                    Plan::Run(tr().n_files_to_stage(unstaged))
+            BulkKind::PushAll => match rules::push(st, names, remote, self.set_upstream)? {
+                PushTo::Remote(target) => tr().plan_push_as(&target.full_name(), self.set_upstream),
+                PushTo::NewUpstream(target) => tr().plan_new_upstream(&target.remote, &target.branch),
+                PushTo::Upstream(_) => {
+                    let upstream = st.upstream.as_ref();
+                    let name = upstream.map_or("", |u| u.name.as_str());
+                    match upstream.and_then(|u| u.divergence) {
+                        Some(d) if d.ahead > 0 => tr().plan_push_commits(d.ahead, name),
+                        _ => tr().plan_nothing_new(name),
+                    }
                 }
-            }
-            BulkKind::Commit => {
-                let staged = st.files.iter().filter(|f| f.staged.is_some()).count();
-                if st.conflicts() > 0 {
-                    Plan::Skip(tr().out_conflicts_to_resolve().into())
-                } else if staged == 0 {
-                    Plan::Skip(tr().out_nothing_staged().into())
-                } else {
-                    Plan::Run(tr().n_staged_files(staged))
-                }
-            }
+            },
+            BulkKind::StageAll => tr().n_files_to_stage(rules::stage_all(st)?),
+            BulkKind::Commit => tr().n_staged_files(rules::commit(st)?),
             BulkKind::Tag => {
-                if s.names.has_tag(name) {
-                    Plan::Skip(tr().out_tag_exists().into())
-                } else if matches!(st.head, Head::Unborn { .. }) {
-                    Plan::Skip(tr().out_no_commits_repo().into())
-                } else {
-                    let push = if self.push_tag {
-                        s.names.preferred_remote().map(|r| tr().plan_push_to(r))
-                    } else {
-                        None
-                    };
-                    Plan::Run(tr().plan_tag_on(&s.branch(), &push.unwrap_or_default()))
-                }
+                rules::tag(&s.names, &st.head, name)?;
+                let push = s.names.preferred_remote().filter(|_| self.push_tag);
+                tr().plan_tag_on(
+                    &s.branch(),
+                    &push.map(|r| tr().plan_push_to(r)).unwrap_or_default(),
+                )
             }
             BulkKind::DeleteTag => {
-                if !s.names.has_tag(name) {
-                    Plan::Skip(tr().plan_tag_missing().into())
-                } else if self.delete_remote && s.names.preferred_remote().is_some() {
-                    Plan::Run(tr().plan_tag_deleted_remote().into())
+                rules::delete_tag(&s.names, name)?;
+                if self.delete_remote && s.names.preferred_remote().is_some() {
+                    tr().plan_tag_deleted_remote().into()
                 } else {
-                    Plan::Run(tr().plan_tag_deleted().into())
+                    tr().plan_tag_deleted().into()
                 }
             }
             BulkKind::AddRemote => {
-                if s.names.remotes.iter().any(|r| r == name) {
-                    Plan::Skip(tr().out_remote_exists().into())
-                } else {
-                    Plan::Run(coordinated::remote_url(&self.url_template, entry))
-                }
+                rules::add_remote(&s.names, name)?;
+                coordinated::remote_url(&self.url_template, entry)
             }
-            BulkKind::Clone | BulkKind::Command | BulkKind::Identity => Plan::Unknown,
-        }
+            BulkKind::Clone | BulkKind::Command | BulkKind::Identity => return Ok(None),
+        }))
     }
 
     fn remote_ui(&mut self, ui: &mut egui::Ui) {

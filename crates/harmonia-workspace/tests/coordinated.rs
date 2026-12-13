@@ -11,7 +11,8 @@ use fixture::Fixture;
 use harmonia_core::repo::{Cancel, PullMode};
 use harmonia_git::{GitBackend, GixBackend};
 use harmonia_workspace::bulk::RepoOp;
-use harmonia_workspace::coordinated::{self, MissingBranch};
+use harmonia_workspace::coordinated;
+use harmonia_workspace::rules::MissingBranch;
 use harmonia_workspace::{Outcome, RepoEntry};
 
 fn backend() -> Arc<dyn GitBackend> {

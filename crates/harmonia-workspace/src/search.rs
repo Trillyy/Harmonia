@@ -24,7 +24,8 @@ use harmonia_git::{GitBackend, LogEvent, LogQuery};
 
 use crate::bulk::{Outcome, RepoOp};
 use crate::model::RepoEntry;
-use crate::ops::{missing_folder, outcome, with_repo};
+use crate::ops::{outcome, with_repo};
+use crate::rules;
 
 #[derive(Debug, Clone, Copy)]
 struct IndexedCommit {
@@ -545,8 +546,8 @@ impl Bits {
 pub fn index_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<Arc<RepoIndex>>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
-            if !entry.path.exists() {
-                return Outcome::Skipped(missing_folder(entry).into());
+            if let Err(skip) = rules::folder(entry, entry.path.exists()) {
+                return skip.into();
             }
             match RepoIndex::build(backend.as_ref(), entry, cancel) {
                 Ok(index) => Outcome::Ok(Arc::new(index)),

@@ -12,6 +12,7 @@ use harmonia_git::{BranchNames, GitBackend, GitError};
 
 use crate::bulk::{Outcome, RepoOp};
 use crate::model::RepoEntry;
+use crate::rules;
 
 /// Timeout predefinito delle operazioni di rete (fetch, pull, push, clone) per repo.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
@@ -26,15 +27,6 @@ pub fn set_network_timeout(timeout: Duration) {
 
 pub fn network_timeout() -> Duration {
     Duration::from_secs(NETWORK_TIMEOUT_SECS.load(std::sync::atomic::Ordering::Relaxed))
-}
-
-/// Perché un repo senza cartella viene saltato: da clonare, se ha un URL.
-pub fn missing_folder(entry: &RepoEntry) -> &'static str {
-    if entry.url.is_some() {
-        tr().out_missing_to_clone()
-    } else {
-        tr().out_missing_folder()
-    }
 }
 
 /// Esito che interrompe un'operazione prima del risultato: saltato o fallito.
@@ -59,8 +51,8 @@ pub(crate) fn with_repo<T: 'static>(
             if cancel.is_cancelled() {
                 return Outcome::Skipped(tr().out_cancelled().into());
             }
-            if !entry.path.exists() {
-                return Outcome::Skipped(missing_folder(entry).into());
+            if let Err(skip) = rules::folder(entry, entry.path.exists()) {
+                return skip.into();
             }
             match backend.open(&entry.path) {
                 Ok(repo) => match f(backend.as_ref(), &repo, entry, cancel, progress) {

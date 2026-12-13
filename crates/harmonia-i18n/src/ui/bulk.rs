@@ -31,12 +31,9 @@ strings! {
     bulk_remote_template_note => "Nome del remote e URL. Nell'URL, {repo} diventa il nome della cartella di ogni repo e {name} il suo nome nel workspace. I repo che hanno già un remote con questo nome vengono saltati.", "Remote name and URL. In the URL, {repo} becomes each repo's folder name and {name} its name in the workspace. Repos that already have a remote with this name are skipped.";
 
     // Anteprima per repo
-    plan_already_present => "già presente", "already present";
-    plan_exists => "esiste già", "already exists";
     plan_then_checkout => ", poi checkout", ", then checkout";
     plan_deleted_unmerged => "eliminato anche se non unito", "deleted even if not merged";
     plan_deleted_if_merged => "eliminato se unito", "deleted if merged";
-    plan_no_remote => "nessun remote", "no remote";
     plan_unknown => "stato non ancora letto", "status not read yet";
     plan_runs => "ESEGUE", "RUNS";
     plan_skips => "SALTA", "SKIPS";
@@ -60,7 +57,6 @@ strings! {
     bulk_push_tag => "Pubblica il tag sul remote", "Push the tag to the remote";
     bulk_delete_tag_note => "Elimina il tag locale nei repo che lo hanno; gli altri vengono saltati.", "Deletes the local tag in the repos that have it; the others are skipped.";
     bulk_delete_tag_remote => "Elimina anche sul remote (origin o il primo)", "Also delete on the remote (origin or the first one)";
-    plan_tag_missing => "tag assente", "tag missing";
     plan_tag_deleted => "eliminato", "deleted";
     plan_tag_deleted_remote => "eliminato, anche sul remote", "deleted, also on the remote";
     bulk_clone_note => "Clona i repo del workspace che hanno un URL ma non sono sul disco.", "Clones workspace repos that have a URL but are not on disk.";
