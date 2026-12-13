@@ -495,8 +495,9 @@ impl HarmoniaApp {
                 AppDialog::OpenRepo { path } => {
                     ui.heading(tr().open_repo_title());
                     ui.label(tr().open_repo_path());
-                    let enter =
-                        browse::path_row(ui, path, tr().repo_path_hint(), Pick::Folder, 480.0).submitted;
+                    let row = browse::path_row(ui, path, tr().repo_path_hint(), Pick::Folder, 480.0);
+                    crate::text_menu::focus_on_open(&row.field);
+                    let enter = row.submitted;
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         let ok = !path.trim().is_empty();

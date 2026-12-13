@@ -44,6 +44,7 @@ strings! {
     set_git_save => "Salva nella configurazione di git", "Save to the git configuration";
     set_git_loading => "Lettura della configurazione di git…", "Reading the git configuration…";
     set_git_saved => "Configurazione di git salvata", "Git configuration saved";
+    set_git_unsaved => "Identità o merge tool hanno modifiche non salvate: chiudendo le impostazioni si perdono.", "Identity or merge tool have unsaved changes: closing the settings loses them.";
     set_defaults => "Valori predefiniti", "Defaults";
     set_pull_mode => "Pull", "Pull";
     set_signoff => "Sign-off attivo nei nuovi commit", "Sign-off enabled in new commits";

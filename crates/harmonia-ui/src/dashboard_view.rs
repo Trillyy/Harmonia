@@ -11,8 +11,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
+use harmonia_core::repo::{Cancel, Progress};
 use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
+use harmonia_workspace::bulk::RepoOp;
 use harmonia_workspace::coordinated;
 use harmonia_workspace::model::same_path;
 use harmonia_workspace::ops::{RepoSnapshot, snapshot_op};
@@ -32,11 +34,14 @@ struct Row {
     entry: RepoEntry,
     result: Option<Outcome<RepoSnapshot>>,
     loading: bool,
+    /// Ultima lettura chiesta e ultima applicata: più letture dello stesso repo possono finire in un altro ordine.
+    requested: u64,
+    applied: u64,
     /// Nome, branch e tag in minuscolo: il testo su cui lavora il filtro.
     key: String,
     /// Nome in minuscolo, per l'ordinamento.
     name_lower: String,
-    /// Ha un URL ma la cartella non c'è o è vuota (da clonare). Si controlla quando la riga cambia, non a ogni frame.
+    /// Ha un URL ma la cartella non c'è o è vuota (da clonare). Si controlla in background, insieme allo stato.
     missing: bool,
 }
 
@@ -46,6 +51,8 @@ impl Row {
             entry,
             result: None,
             loading: true,
+            requested: 0,
+            applied: 0,
             key: String::new(),
             name_lower: String::new(),
             missing: false,
@@ -54,18 +61,38 @@ impl Row {
         row
     }
 
-    /// Ricalcola i testi per filtro e ordinamento e la presenza sul disco (dopo un cambio di entry o di stato).
+    /// Ricalcola i testi per filtro e ordinamento (dopo un cambio di entry o di stato).
     fn update_keys(&mut self) {
-        self.missing = self.entry.url.is_some() && coordinated::can_clone_into(&self.entry.path);
         let branch = snapshot(self).map(RepoSnapshot::branch).unwrap_or_default();
         self.name_lower = self.entry.name().to_lowercase();
         self.key = format!("{} {} {}", self.name_lower, branch, self.entry.tags.join(" ")).to_lowercase();
     }
 }
 
+/// Ciò che si legge dal disco per una riga.
+#[derive(Debug, Clone)]
+struct Loaded {
+    result: Outcome<RepoSnapshot>,
+    missing: bool,
+}
+
+fn load_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<Loaded>> {
+    let snapshot = snapshot_op(backend);
+    Arc::new(
+        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
+            Outcome::Ok(Loaded {
+                result: snapshot(entry, cancel, progress),
+                missing: entry.url.is_some() && coordinated::can_clone_into(&entry.path),
+            })
+        },
+    )
+}
+
 #[derive(Debug)]
 struct PendingLoad {
-    bulk: Bulk<RepoSnapshot>,
+    /// Numero progressivo della lettura ([`Row::requested`]).
+    number: u64,
+    bulk: Bulk<Loaded>,
     applied: Vec<bool>,
 }
 
@@ -109,6 +136,8 @@ pub struct DashboardView {
     runner: Arc<JobRunner>,
     rows: Vec<Row>,
     pending: Vec<PendingLoad>,
+    /// Letture avviate finora.
+    loads: u64,
     filter: Filter,
     sort: (SortKey, bool),
     /// Righe visibili nell'ordine scelto, ricalcolate solo quando cambiano dati, filtro o ordinamento.
@@ -143,6 +172,7 @@ impl DashboardView {
             runner,
             rows: Vec::new(),
             pending: Vec::new(),
+            loads: 0,
             filter: Filter::default(),
             sort: (SortKey::Name, true),
             order: Vec::new(),
@@ -177,25 +207,32 @@ impl DashboardView {
         for entry in &new {
             self.rows.push(Row::new(entry.clone()));
         }
+        let mut to_load = new;
         // Alias, tag e URL possono essere cambiati.
         for row in &mut self.rows {
             if let Some(e) = ws.repos.iter().find(|e| same_path(&e.path, &row.entry.path))
                 && *e != row.entry
             {
+                // Con un altro URL cambia anche se il repo è da clonare.
+                if e.url != row.entry.url {
+                    to_load.push(e.clone());
+                }
                 row.entry = e.clone();
                 row.update_keys();
             }
         }
         self.order_for = None;
-        if !new.is_empty() {
-            self.load(new, ctx);
+        if !to_load.is_empty() {
+            self.load(to_load, ctx);
         }
     }
 
     fn load(&mut self, entries: Vec<RepoEntry>, ctx: &egui::Context) {
+        self.loads += 1;
         for row in &mut self.rows {
             if entries.iter().any(|e| same_path(&e.path, &row.entry.path)) {
                 row.loading = true;
+                row.requested = self.loads;
             }
         }
         let n = entries.len();
@@ -205,11 +242,12 @@ impl DashboardView {
             tr().dash_status_label(),
             entries,
             false,
-            snapshot_op(Arc::clone(&self.backend)),
+            load_op(Arc::clone(&self.backend)),
             Arc::new(move || ctx.request_repaint()),
             SNAPSHOT_PARALLELISM,
         );
         self.pending.push(PendingLoad {
+            number: self.loads,
             bulk,
             applied: vec![false; n],
         });
@@ -241,6 +279,9 @@ impl DashboardView {
         } else {
             DashTab::Timeline
         };
+        if search {
+            self.search.focus_query();
+        }
     }
 
     /// Apre la scheda indicata all'avvio (sviluppo e verifiche).
@@ -365,23 +406,36 @@ impl DashboardView {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
-        let mut arrived: Vec<(PathBuf, Outcome<RepoSnapshot>)> = Vec::new();
+        let mut arrived: Vec<(u64, PathBuf, Outcome<Loaded>)> = Vec::new();
         for p in &mut self.pending {
             p.bulk.with(|s| {
                 for (i, item) in s.items.iter().enumerate() {
                     if let (ItemState::Done(o), false) = (&item.state, p.applied[i]) {
                         p.applied[i] = true;
-                        arrived.push((item.repo.path.clone(), o.clone()));
+                        arrived.push((p.number, item.repo.path.clone(), o.clone()));
                     }
                 }
             });
         }
         self.pending.retain(|p| !p.applied.iter().all(|a| *a));
-        for (path, outcome) in arrived {
+        for (number, path, outcome) in arrived {
             let Some(row) = self.rows.iter_mut().find(|r| same_path(&r.entry.path, &path)) else {
                 continue;
             };
-            row.loading = false;
+            // Una lettura più vecchia di quella già mostrata non la sostituisce.
+            if number < row.applied {
+                continue;
+            }
+            row.applied = number;
+            row.loading = number < row.requested;
+            let outcome = match outcome {
+                Outcome::Ok(loaded) => {
+                    row.missing = loaded.missing;
+                    loaded.result
+                }
+                Outcome::Skipped(why) => Outcome::Skipped(why),
+                Outcome::Failed(error) => Outcome::Failed(error),
+            };
             if let Outcome::Ok(snap) = &outcome
                 && !self.watches.contains_key(&path)
                 && !self.watch_starting.iter().any(|(p, _)| p == &path)
@@ -520,11 +574,9 @@ impl DashboardView {
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, ws_name: &str) -> Option<DashboardAction> {
         let muted = theme.ui.text_muted;
         let mut action = None;
-        ui.horizontal(|ui| {
-            ui.heading(RichText::new(ws_name).color(theme.ui.text_strong));
-            ui.label(RichText::new(self.summary()).color(muted).small());
-        });
-        ui.horizontal(|ui| {
+        // Il riepilogo (repo, modifiche, da aggiornare) è nella barra di stato.
+        ui.add(egui::Label::new(RichText::new(ws_name).heading().color(theme.ui.text_strong)).truncate());
+        crate::layout::wrapped(ui, |ui| {
             ui.selectable_value(
                 &mut self.tab,
                 DashTab::Repos,
@@ -558,7 +610,7 @@ impl DashboardView {
             }
         }
         // Una sola riga: filtri a sinistra, selezione a destra (a capo solo se la finestra è stretta).
-        ui.horizontal_wrapped(|ui| {
+        crate::layout::wrapped(ui, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter.text)
                     .hint_text(tr().dash_filter_hint())

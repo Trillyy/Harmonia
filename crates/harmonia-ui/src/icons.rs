@@ -57,12 +57,12 @@ pub enum Icon {
     Add,
     Success,
     Failure,
-    /// Scambia due valori (lati di un confronto).
     Swap,
-    /// Apre un elenco a discesa.
     Dropdown,
     Previous,
     Next,
+    Close,
+    Joins,
 }
 
 impl Icon {
@@ -98,6 +98,8 @@ impl Icon {
             Self::Dropdown => "\u{E136}",   // CARET_DOWN
             Self::Previous => "\u{E138}",   // CARET_LEFT
             Self::Next => "\u{E13A}",       // CARET_RIGHT
+            Self::Close => "\u{E4F6}",      // X
+            Self::Joins => "\u{E046}",      // ARROW_ELBOW_DOWN_RIGHT
         }
     }
 
@@ -111,6 +113,8 @@ impl Icon {
             Self::Dropdown => "▾",
             Self::Previous => "‹",
             Self::Next => "›",
+            Self::Close => "×",
+            Self::Joins => "↳",
             _ => "",
         }
     }

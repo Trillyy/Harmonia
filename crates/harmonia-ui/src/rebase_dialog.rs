@@ -307,14 +307,17 @@ fn row_ui(
     let muted = theme.ui.text_muted;
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(i > 0, egui::Button::new("↑").small())
+            .add_enabled(i > 0, egui::Button::new(crate::icons::Icon::Ahead.rich()).small())
             .on_hover_text(tr().rebase_i_move_up())
             .clicked()
         {
             *swap = Some(i);
         }
         if ui
-            .add_enabled(i + 1 < count, egui::Button::new("↓").small())
+            .add_enabled(
+                i + 1 < count,
+                egui::Button::new(crate::icons::Icon::Behind.rich()).small(),
+            )
             .on_hover_text(tr().rebase_i_move_down())
             .clicked()
         {
@@ -333,7 +336,7 @@ fn row_ui(
                 }
             });
         if row.kind.joins() {
-            ui.label(RichText::new("↳").color(muted));
+            ui.label(crate::icons::Icon::Joins.rich().color(muted));
         }
         ui.label(
             RichText::new(row.commit.summary.id.short(8))

@@ -210,7 +210,8 @@ struct OpenRepo {
     bisect: BisectSlot,
 }
 
-type BisectSlot = Arc<std::sync::Mutex<Option<BisectStep>>>;
+/// Il passo, con l'HEAD lasciato da git in quel momento.
+type BisectSlot = Arc<std::sync::Mutex<Option<(BisectStep, Option<Head>)>>>;
 
 /// Checkout rifiutato da git (di solito: modifiche locali che verrebbero sovrascritte).
 #[derive(Debug, Clone)]
@@ -497,6 +498,17 @@ impl RepoView {
                     match result {
                         Ok(info) => {
                             open.working.reload(&info.status, ctx);
+                            // Bisect chiuso (anche da terminale): il suo ultimo passo non vale per il prossimo. Non con
+                            // uno stato letto prima della scrittura che lo ha appena avviato.
+                            if info.status.in_progress != Some(InProgress::Bisect)
+                                && !open.refresh_again
+                                && !open.working.is_busy()
+                            {
+                                *open
+                                    .bisect
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                            }
                             open.info = Some(info);
                             open.info_error = None;
                         }
@@ -679,7 +691,7 @@ impl RepoView {
                     if let Some(file) = &open.file {
                         ui.selectable_value(&mut open.mode, Mode::File, tr().repo_file_tab(file.title()));
                         if ui
-                            .small_button("×")
+                            .small_button(crate::icons::Icon::Close.rich())
                             .on_hover_text(tr().repo_close_file_tab())
                             .clicked()
                         {
@@ -688,14 +700,18 @@ impl RepoView {
                     }
                     if open.reflog.is_some() {
                         ui.selectable_value(&mut open.mode, Mode::Reflog, "Reflog");
-                        if ui.small_button("×").on_hover_text(tr().reflog_close()).clicked() {
+                        if ui
+                            .small_button(crate::icons::Icon::Close.rich())
+                            .on_hover_text(tr().reflog_close())
+                            .clicked()
+                        {
                             close_reflog = true;
                         }
                     }
                     if let Some(compare) = &open.compare {
                         ui.selectable_value(&mut open.mode, Mode::Compare, compare.title());
                         if ui
-                            .small_button("×")
+                            .small_button(crate::icons::Icon::Close.rich())
                             .on_hover_text(tr().compare_close_tab())
                             .clicked()
                         {
@@ -941,6 +957,7 @@ impl RepoView {
                         response.context_menu(|ui| {
                             if ui
                                 .add_enabled(!b.is_head && !busy, egui::Button::new("Checkout"))
+                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
                                 .clicked()
                             {
                                 checkout = Some(b.name.clone());
@@ -951,6 +968,7 @@ impl RepoView {
                             }
                             if ui
                                 .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
+                                .on_disabled_hover_text(tr().wc_busy())
                                 .clicked()
                             {
                                 dialog = Some(BranchDialog::New {
@@ -987,6 +1005,7 @@ impl RepoView {
                             ui.separator();
                             if ui
                                 .add_enabled(!busy, egui::Button::new(tr().repo_rename()))
+                                .on_disabled_hover_text(tr().wc_busy())
                                 .clicked()
                             {
                                 dialog = Some(BranchDialog::Rename {
@@ -997,6 +1016,7 @@ impl RepoView {
                             }
                             if ui
                                 .add_enabled(!b.is_head && !busy, egui::Button::new(tr().repo_delete()))
+                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
                                 .clicked()
                             {
                                 dialog = Some(BranchDialog::Delete {
@@ -1067,6 +1087,7 @@ impl RepoView {
                                 response.context_menu(|ui| {
                                     if ui
                                         .add_enabled(!busy, egui::Button::new(tr().remote_fetch()))
+                                        .on_disabled_hover_text(tr().wc_busy())
                                         .clicked()
                                     {
                                         remote_action = Some(RemoteAction::Fetch(remote.name.clone()));
@@ -1075,6 +1096,7 @@ impl RepoView {
                                     ui.separator();
                                     if ui
                                         .add_enabled(!busy, egui::Button::new(tr().remote_edit_url()))
+                                        .on_disabled_hover_text(tr().wc_busy())
                                         .clicked()
                                     {
                                         let push = remote
@@ -1091,6 +1113,7 @@ impl RepoView {
                                     }
                                     if ui
                                         .add_enabled(!busy, egui::Button::new(tr().repo_rename()))
+                                        .on_disabled_hover_text(tr().wc_busy())
                                         .clicked()
                                     {
                                         remote_dialog = Some(RemoteDialog::Rename {
@@ -1101,6 +1124,7 @@ impl RepoView {
                                     }
                                     if ui
                                         .add_enabled(!busy, egui::Button::new(tr().remote_remove()))
+                                        .on_disabled_hover_text(tr().wc_busy())
                                         .clicked()
                                     {
                                         remote_action = Some(RemoteAction::Remove(remote.name.clone()));
@@ -1135,6 +1159,7 @@ impl RepoView {
                                     response.context_menu(|ui| {
                                         if ui
                                             .add_enabled(!busy, egui::Button::new(tr().remote_checkout()))
+                                            .on_disabled_hover_text(tr().wc_busy())
                                             .clicked()
                                         {
                                             dialog = Some(track());
@@ -1146,6 +1171,7 @@ impl RepoView {
                                                 !busy,
                                                 egui::Button::new(tr().repo_new_branch_here()),
                                             )
+                                            .on_disabled_hover_text(tr().wc_busy())
                                             .clicked()
                                         {
                                             dialog = Some(BranchDialog::New {
@@ -1244,6 +1270,7 @@ impl RepoView {
                             compare_item(ui, t.name.clone(), &mut history_action);
                             if ui
                                 .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
+                                .on_disabled_hover_text(tr().wc_busy())
                                 .clicked()
                             {
                                 dialog = Some(BranchDialog::New {
@@ -1256,6 +1283,7 @@ impl RepoView {
                             if let Some(r) = &remote
                                 && ui
                                     .add_enabled(!busy, egui::Button::new(tr().tag_push_to(r)))
+                                    .on_disabled_hover_text(tr().wc_busy())
                                     .clicked()
                             {
                                 tag_action = Some(TagAction::Push(t.name.clone()));
@@ -1268,6 +1296,7 @@ impl RepoView {
                             ui.separator();
                             if ui
                                 .add_enabled(!busy, egui::Button::new(tr().repo_delete()))
+                                .on_disabled_hover_text(tr().wc_busy())
                                 .clicked()
                             {
                                 dialog = Some(BranchDialog::DeleteTag {
@@ -1679,7 +1708,7 @@ fn status_message(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 }
 
 /// Perché un comando è disabilitato: un'altra scrittura in corso, altrimenti `reason`.
-fn why_disabled(busy: bool, reason: &'static str) -> &'static str {
+pub(crate) fn why_disabled(busy: bool, reason: &'static str) -> &'static str {
     if busy { tr().wc_busy() } else { reason }
 }
 
@@ -2380,8 +2409,9 @@ fn patch_file_name(id: &harmonia_core::Oid, summary: &str) -> String {
 }
 
 /// Salva il passo del bisect per il banner e lo descrive per il messaggio di esito.
-fn bisect_text(slot: &BisectSlot, step: BisectStep) -> String {
-    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(step);
+fn bisect_text(b: &dyn GitBackend, r: &RepoHandle, slot: &BisectSlot, step: BisectStep) -> String {
+    let head = b.head(r).ok();
+    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((step, head));
     match step {
         BisectStep::Testing {
             commit,
@@ -2588,6 +2618,7 @@ impl OpenRepo {
                 if has_changes
                     && ui
                         .add_enabled(!busy, egui::Button::new(tr().checkout_stash_and_switch()))
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                 {
                     decision = Some(true);
@@ -2675,7 +2706,10 @@ impl OpenRepo {
                     RepoConfirm::Notice(_) => None,
                 };
                 if let Some(go) = go
-                    && ui.add_enabled(!busy, egui::Button::new(go)).clicked()
+                    && ui
+                        .add_enabled(!busy, egui::Button::new(go))
+                        .on_disabled_hover_text(tr().wc_busy())
+                        .clicked()
                 {
                     decision = Some(true);
                 }
@@ -2757,7 +2791,7 @@ impl OpenRepo {
                 let good = id.to_string();
                 self.working.submit_msg("Bisect", true, ctx, move |b, r| {
                     let step = b.bisect_start(r, "HEAD", &good)?;
-                    Ok(bisect_text(&slot, step))
+                    Ok(bisect_text(b, r, &slot, step))
                 });
             }
             RepoConfirm::Notice(_) => {}
@@ -2818,7 +2852,7 @@ impl OpenRepo {
         self.working.submit_msg(label, true, ctx, move |b, r| {
             let commit = commit.map(|c| c.to_string());
             let step = b.bisect_mark(r, mark, commit.as_deref())?;
-            Ok(bisect_text(&slot, step))
+            Ok(bisect_text(b, r, &slot, step))
         });
     }
 
@@ -2826,15 +2860,17 @@ impl OpenRepo {
     fn bisect_banner(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let busy = self.working.is_busy();
         let head = self.info.as_ref().map(|i| &i.status.head);
-        // Un passo che non corrisponde più a HEAD (bisect proseguito da terminale) non si mostra.
-        let step = (*self
+        // Un passo che non corrisponde più a HEAD (bisect proseguito o riavviato da terminale) non si mostra.
+        let step = self
             .bisect
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner))
-        .filter(|s| match s {
-            BisectStep::Testing { commit, .. } => head == Some(&Head::Detached(*commit)),
-            BisectStep::Found(_) => true,
-        });
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|(step, at)| match step {
+                BisectStep::Testing { commit, .. } => head == Some(&Head::Detached(*commit)),
+                BisectStep::Found(_) => at.is_none() || at.as_ref() == head,
+            })
+            .map(|(step, _)| *step);
         let ctx = ui.ctx().clone();
         let mut mark = None;
         egui::Frame::new()
@@ -2882,6 +2918,7 @@ impl OpenRepo {
                     }
                     if ui
                         .add_enabled(!busy, egui::Button::new(tr().bisect_end_menu()))
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         self.confirm = Some(RepoConfirm::Abort(InProgress::Bisect));
@@ -2902,7 +2939,10 @@ impl OpenRepo {
     }
 
     fn open_reset(&mut self, id: harmonia_core::Oid, backend: &Arc<dyn GitBackend>, ctx: &egui::Context) {
-        let Some(info) = &self.info else { return };
+        let Some(info) = &self.info else {
+            self.confirm = Some(RepoConfirm::Notice(tr().repo_reading_status().to_owned()));
+            return;
+        };
         if let Some(op) = info.status.in_progress {
             self.confirm = Some(RepoConfirm::Notice(
                 tr().blocked_in_progress(in_progress_label(op)),
@@ -2910,11 +2950,9 @@ impl OpenRepo {
             return;
         }
         let branch = info.status.head.branch_name().map(str::to_owned);
-        let dirty = info.status.is_dirty();
         self.reset_dialog = Some(ResetDialog::new(
             id,
             branch,
-            dirty,
             self.upstream_ahead(),
             backend,
             &self.handle,
@@ -2923,7 +2961,10 @@ impl OpenRepo {
     }
 
     fn open_rebase(&mut self, id: harmonia_core::Oid, backend: &Arc<dyn GitBackend>, ctx: &egui::Context) {
-        let Some(info) = &self.info else { return };
+        let Some(info) = &self.info else {
+            self.confirm = Some(RepoConfirm::Notice(tr().repo_reading_status().to_owned()));
+            return;
+        };
         let blocked = if let Some(op) = info.status.in_progress {
             Some(tr().blocked_in_progress(in_progress_label(op)))
         } else if info.status.head.branch_name().is_none() {
@@ -2950,7 +2991,8 @@ impl OpenRepo {
     fn history_dialogs(&mut self, ctx: &egui::Context, theme: &Theme) {
         let busy = self.working.is_busy();
         if let Some(dialog) = &mut self.reset_dialog {
-            match dialog.show(ctx, theme, busy) {
+            let dirty = self.info.as_ref().is_none_or(|i| i.status.is_dirty());
+            match dialog.show(ctx, theme, busy, dirty) {
                 crate::reset_dialog::Response::None => {}
                 crate::reset_dialog::Response::Close => self.reset_dialog = None,
                 crate::reset_dialog::Response::Start(id, mode) => {
@@ -2958,6 +3000,12 @@ impl OpenRepo {
                     let target = id.to_string();
                     self.working
                         .submit_msg(tr().reset_label(&id.short(8)), true, ctx, move |b, r| {
+                            // Confermato senza l'avviso sulle modifiche: se ne sono comparse ora, non si perdono.
+                            if mode == ResetMode::Hard && !dirty && b.status(r)?.is_dirty() {
+                                return Err(harmonia_git::GitError::Command(
+                                    tr().reset_became_dirty().into(),
+                                ));
+                            }
                             b.reset(r, &target, mode)?;
                             Ok(tr().reset_done().to_owned())
                         });
@@ -3052,8 +3100,10 @@ impl OpenRepo {
         let Some(dialog) = &mut self.stash_dialog else {
             return;
         };
+        let busy = self.working.is_busy();
         let mut close = false;
         let mut submit = None;
+        let mut gone = false;
         let modal = egui::Modal::new(egui::Id::unique("stash-dialog")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.heading(tr().stash_title());
@@ -3080,10 +3130,12 @@ impl OpenRepo {
             let selected = dialog.eligible().filter(|(_, on, _)| *on).count();
             let enter = submitted(&message);
             ui.horizontal(|ui| {
+                let ok = selected > 0 && !busy;
                 if ui
-                    .add_enabled(selected > 0, egui::Button::new(tr().stash_title()))
+                    .add_enabled(ok, egui::Button::new(tr().stash_title()))
+                    .on_disabled_hover_text(why_disabled(busy, tr().stash_nothing_chosen()))
                     .clicked()
-                    || (selected > 0 && enter)
+                    || (ok && enter)
                 {
                     // Tutti i file scelti = stash completo (senza elenco: include anche ciò che non compare nello status).
                     let paths = if selected == eligible {
@@ -3101,7 +3153,12 @@ impl OpenRepo {
                     };
                     let message =
                         (!dialog.message.trim().is_empty()).then(|| dialog.message.trim().to_owned());
-                    submit = Some((message, paths, dialog.include_untracked));
+                    // I file scelti non sono più modificati: un elenco vuoto per git vuol dire «tutto».
+                    if selected < eligible && paths.is_empty() {
+                        gone = true;
+                    } else {
+                        submit = Some((message, paths, dialog.include_untracked));
+                    }
                     close = true;
                 }
                 if ui.button(tr().cancel()).clicked() {
@@ -3116,6 +3173,9 @@ impl OpenRepo {
         }
         if close {
             self.stash_dialog = None;
+        }
+        if gone {
+            self.confirm = Some(RepoConfirm::Notice(tr().stash_files_gone().to_owned()));
         }
         if let Some((message, paths, untracked)) = submit {
             self.working.submit("Stash", true, ctx, move |b, r| {
@@ -3245,11 +3305,16 @@ impl OpenRepo {
                         }
                     },
                     |ui| {
-                        if ui.small_button("×").on_hover_text(tr().stash_close()).clicked() {
+                        if ui
+                            .small_button(crate::icons::Icon::Close.rich())
+                            .on_hover_text(tr().stash_close())
+                            .clicked()
+                        {
                             self.stash_shown = None;
                         }
                         if ui
                             .add_enabled(!busy, egui::Button::new(tr().repo_delete()))
+                            .on_disabled_hover_text(tr().wc_busy())
                             .clicked()
                         {
                             action = Some(StashAction::Drop(stash.message.clone()));
@@ -3338,6 +3403,11 @@ impl RepoView {
             State::Open(open) => Some(open.handle.clone()),
             _ => None,
         }
+    }
+
+    /// Un checkout rifiutato da git ha già la sua finestra, con l'errore e la proposta di stash.
+    pub fn shows_refused_checkout(&self) -> bool {
+        matches!(&self.state, State::Open(open) if open.checkout_failed.is_some())
     }
 
     /// Un'operazione di scrittura è in corso.

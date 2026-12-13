@@ -22,6 +22,7 @@ use harmonia_workspace::JobRunner;
 
 use crate::detail_view::pane_note;
 use crate::patch_colors::{self, RowColors};
+use crate::repo_view::why_disabled;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, submitted};
 
@@ -451,6 +452,7 @@ impl WorkingCopyView {
             self.selected = None;
             self.patch = None;
             self.lines.clear();
+            self.anchor = None;
         }
     }
 
@@ -1024,6 +1026,7 @@ impl WorkingCopyView {
                         };
                         if ui
                             .add_enabled(!busy && !files.is_empty(), egui::Button::new(label).small())
+                            .on_disabled_hover_text(why_disabled(busy, tr().out_nothing_staged()))
                             .clicked()
                         {
                             let paths = paths_with_sources(files.iter().copied());
@@ -1068,12 +1071,14 @@ impl WorkingCopyView {
                                 !busy && files.iter().any(|f| f.unstaged.is_some()),
                                 egui::Button::new(discard_label).small(),
                             )
+                            .on_disabled_hover_text(why_disabled(busy, tr().wc_nothing_to_discard()))
                             .clicked()
                         {
                             self.confirm = Some(discard_files(files.iter().copied()));
                         }
                         if ui
                             .add_enabled(!busy && !files.is_empty(), egui::Button::new(stage_label).small())
+                            .on_disabled_hover_text(why_disabled(busy, tr().out_nothing_to_stage()))
                             .clicked()
                         {
                             self.stage_files(&files, ctx);
@@ -1282,7 +1287,10 @@ impl WorkingCopyView {
         }
         let Some(sel) = self.selected.clone() else { return };
         let list = if sel.staged { staged } else { unstaged };
-        let Some(pos) = list.iter().position(|f| f.path == sel.path) else {
+        // Un file aperto da una cartella non tracciata non è nella lista: vale la riga della cartella.
+        let row = |path: &GitPath| list.iter().position(|f| &f.path == path);
+        let folder = self.folder_back.as_ref().filter(|_| !sel.staged);
+        let Some(pos) = row(&sel.path).or_else(|| folder.and_then(row)) else {
             return;
         };
         // Prima le combinazioni con Maiusc: egui ignora un Maiusc in più, quindi le frecce semplici le prenderebbero.
@@ -1332,9 +1340,10 @@ impl WorkingCopyView {
             self.marked = list.iter().map(|f| f.path.clone()).collect();
             self.marked_staged = sel.staged;
         } else if esc {
-            self.marked = vec![sel.path.clone()];
+            let path = list[pos].path.clone();
+            self.marked = vec![path.clone()];
             self.marked_staged = sel.staged;
-            self.file_anchor = Some(sel.path);
+            self.file_anchor = Some(path);
         }
     }
 
@@ -1489,6 +1498,7 @@ impl WorkingCopyView {
                             !busy && f.unstaged.is_some(),
                             egui::Button::new(tr().wc_discard_changes()),
                         )
+                        .on_disabled_hover_text(why_disabled(busy, tr().wc_nothing_to_discard()))
                         .clicked()
                     {
                         action = Some(RowAction::Discard);
@@ -1715,6 +1725,7 @@ impl WorkingCopyView {
                 if sel.staged {
                     if ui
                         .add_enabled(!busy, egui::Button::new(tr().wc_unstage_lines()))
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         self.apply(&patch, &selection, PatchTarget::Unstage, ctx);
@@ -1722,6 +1733,7 @@ impl WorkingCopyView {
                 } else {
                     if ui
                         .add_enabled(!busy, egui::Button::new(tr().wc_stage_lines()))
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         self.apply(&patch, &selection, PatchTarget::Stage, ctx);
@@ -1729,6 +1741,7 @@ impl WorkingCopyView {
                     if !sel.untracked
                         && ui
                             .add_enabled(!busy, egui::Button::new(tr().wc_discard_lines()))
+                            .on_disabled_hover_text(tr().wc_busy())
                             .clicked()
                     {
                         self.ask_discard(&patch, &selection, &sel.path);
@@ -1736,6 +1749,7 @@ impl WorkingCopyView {
                 }
                 if ui.button(tr().wc_deselect()).clicked() {
                     self.lines.clear();
+                    self.anchor = None;
                 }
             }
         });
@@ -1806,6 +1820,7 @@ impl WorkingCopyView {
                     !busy && !files.is_empty(),
                     egui::Button::new(tr().wc_stage_folder()),
                 )
+                .on_disabled_hover_text(why_disabled(busy, tr().out_nothing_to_stage()))
                 .clicked();
         });
         if stage {
@@ -1897,6 +1912,7 @@ impl WorkingCopyView {
             PatchTarget::Discard => tr().wc_discard(),
         };
         self.lines.clear();
+        self.anchor = None;
         self.submit(label, false, ctx, move |b, r| b.apply_patch(r, bytes, target));
     }
 
@@ -1999,6 +2015,7 @@ impl WorkingCopyView {
                                                 !busy,
                                                 egui::Button::new(tr().wc_unstage_hunk()).small(),
                                             )
+                                            .on_disabled_hover_text(tr().wc_busy())
                                             .clicked()
                                         {
                                             hunk_action = Some((hunk, PatchTarget::Unstage));
@@ -2009,6 +2026,7 @@ impl WorkingCopyView {
                                                 !busy,
                                                 egui::Button::new(tr().wc_stage_hunk()).small(),
                                             )
+                                            .on_disabled_hover_text(tr().wc_busy())
                                             .clicked()
                                         {
                                             hunk_action = Some((hunk, PatchTarget::Stage));
@@ -2019,6 +2037,7 @@ impl WorkingCopyView {
                                                     !busy,
                                                     egui::Button::new(tr().wc_discard_hunk()).small(),
                                                 )
+                                                .on_disabled_hover_text(tr().wc_busy())
                                                 .clicked()
                                         {
                                             hunk_action = Some((hunk, PatchTarget::Discard));
@@ -2167,6 +2186,7 @@ impl WorkingCopyView {
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!busy, egui::Button::new(tr().wc_discard()))
+                    .on_disabled_hover_text(tr().wc_busy())
                     .clicked()
                 {
                     decision = Some(true);
@@ -2195,6 +2215,7 @@ impl WorkingCopyView {
             }
             Confirm::DiscardPatch { patch, .. } => {
                 self.lines.clear();
+                self.anchor = None;
                 self.submit(tr().wc_discard(), false, ctx, move |b, r| {
                     b.apply_patch(r, patch, PatchTarget::Discard)
                 });
@@ -2270,6 +2291,7 @@ impl WorkingCopyView {
         crate::layout::wrapped_header(ui, |ui| {
             if ui
                 .add_enabled(!busy, egui::Button::new(tr().conflict_all_ours()))
+                .on_disabled_hover_text(tr().wc_busy())
                 .on_hover_text(tr().conflict_all_ours_hint())
                 .clicked()
             {
@@ -2280,6 +2302,7 @@ impl WorkingCopyView {
             }
             if ui
                 .add_enabled(!busy, egui::Button::new(tr().conflict_all_theirs()))
+                .on_disabled_hover_text(tr().wc_busy())
                 .on_hover_text(tr().conflict_all_theirs_hint())
                 .clicked()
             {
@@ -2290,6 +2313,7 @@ impl WorkingCopyView {
             }
             if ui
                 .add_enabled(!busy, egui::Button::new(tr().conflict_open_tool()))
+                .on_disabled_hover_text(tr().wc_busy())
                 .on_hover_text(tr().conflict_open_tool_hint())
                 .clicked()
             {
@@ -2300,6 +2324,7 @@ impl WorkingCopyView {
             }
             if ui
                 .add_enabled(!busy, egui::Button::new(tr().conflict_mark_resolved()))
+                .on_disabled_hover_text(tr().wc_busy())
                 .on_hover_text(tr().conflict_mark_resolved_hint())
                 .clicked()
             {
@@ -2345,6 +2370,7 @@ impl WorkingCopyView {
                     !busy && chosen == total && total > 0,
                     egui::Button::new(tr().conflict_save_resolved()),
                 )
+                .on_disabled_hover_text(why_disabled(busy, tr().conflict_choose_first()))
                 .clicked()
             {
                 save = true;

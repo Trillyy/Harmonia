@@ -615,7 +615,7 @@ impl WorkspacePanel {
         let mut close = false;
         let mut actions = Vec::new();
         let mut start: Option<(Target, String, String)> = None;
-        // Entrambi restituiscono `true` se nel campo si è premuto Invio (conferma della finestra).
+        // Restituisce `true` se nel campo si è premuto Invio (conferma della finestra).
         let text_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
             ui.label(label);
             let field = ui
@@ -630,88 +630,99 @@ impl WorkspacePanel {
         };
         let path_field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, pick: Pick| {
             ui.label(label);
-            crate::browse::path_row(ui, value, hint, pick, 430.0).submitted
+            crate::browse::path_row(ui, value, hint, pick, 430.0)
+        };
+        // Primo campo della finestra: prende il cursore all'apertura.
+        let first_path = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, pick: Pick| {
+            let row = path_field(ui, label, value, hint, pick);
+            crate::text_menu::focus_on_open(&row.field);
+            row.submitted
         };
         let depth = self.scan_depth;
         let error_color = harmonia_theme::current(ctx).ui.error;
-        let modal = egui::Modal::new(egui::Id::unique("workspace-dialog")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            match dialog {
-                Dialog::New {
-                    name,
-                    folder,
-                    manifest,
-                } => {
-                    ui.heading(tr().ws_new());
-                    // `|` e non `||`: tutti i campi vanno disegnati.
-                    let enter = text_field(ui, tr().ws_name(), name, tr().ws_name_hint())
-                        | path_field(
+        let modal =
+            egui::Modal::new(egui::Id::unique("workspace-dialog")).show(ctx, |ui| {
+                ui.set_width(440.0);
+                match dialog {
+                    Dialog::New {
+                        name,
+                        folder,
+                        manifest,
+                    } => {
+                        ui.heading(tr().ws_new());
+                        // `|` e non `||`: tutti i campi vanno disegnati.
+                        let enter = text_field(ui, tr().ws_name(), name, tr().ws_name_hint())
+                            | path_field(
+                                ui,
+                                tr().ws_scan_folder(),
+                                folder,
+                                tr().ws_scan_folder_hint(),
+                                Pick::Folder,
+                            )
+                            .submitted
+                            | path_field(
+                                ui,
+                                tr().ws_manifest_optional(),
+                                manifest,
+                                tr().ws_manifest_hint(),
+                                Pick::Manifest,
+                            )
+                            .submitted;
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let wait = !idle && !(folder.trim().is_empty() && manifest.trim().is_empty());
+                            let ok = !wait && !(name.trim().is_empty() && manifest.trim().is_empty());
+                            let button = ui.add_enabled(ok, egui::Button::new(tr().ws_create()));
+                            if wait_hint(button, wait).clicked() || (ok && enter) {
+                                if folder.trim().is_empty() && manifest.trim().is_empty() {
+                                    let ws = Workspace::new(name.trim());
+                                    actions.push(PanelAction::Select(ws.id.clone()));
+                                    list.workspaces.push(ws);
+                                    actions.push(PanelAction::Changed);
+                                } else {
+                                    start = Some((
+                                        Target::New(name.trim().to_owned()),
+                                        folder.clone(),
+                                        manifest.clone(),
+                                    ));
+                                }
+                                close = true;
+                            }
+                            if ui.button(tr().cancel()).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::AddFolder { ws, folder } => {
+                        ui.heading(tr().ws_add_folder_title());
+                        ui.label(RichText::new(tr().ws_scan_depth(depth)).small());
+                        let enter =
+                            first_path(ui, tr().ws_folder(), folder, tr().ws_folder_hint(), Pick::Folder);
+                        ui.horizontal(|ui| {
+                            let ok = idle && !folder.trim().is_empty();
+                            let button = ui.add_enabled(ok, egui::Button::new(tr().ws_search_and_add()));
+                            if wait_hint(button, !idle).clicked() || (ok && enter) {
+                                start = Some((Target::Existing(ws.clone()), folder.clone(), String::new()));
+                                close = true;
+                            }
+                            if ui.button(tr().cancel()).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::AddUrls { ws, folder, urls } => {
+                        ui.heading(tr().ws_add_url_title());
+                        // Invio solo dalla destinazione: nell'elenco degli URL va a capo.
+                        let enter = path_field(
                             ui,
-                            tr().ws_scan_folder(),
+                            tr().ws_destination(),
                             folder,
-                            tr().ws_scan_folder_hint(),
+                            tr().ws_destination_hint(),
                             Pick::Folder,
                         )
-                        | path_field(
-                            ui,
-                            tr().ws_manifest_optional(),
-                            manifest,
-                            tr().ws_manifest_hint(),
-                            Pick::Manifest,
-                        );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let wait = !idle && !(folder.trim().is_empty() && manifest.trim().is_empty());
-                        let ok = !wait && !(name.trim().is_empty() && manifest.trim().is_empty());
-                        let button = ui.add_enabled(ok, egui::Button::new(tr().ws_create()));
-                        if wait_hint(button, wait).clicked() || (ok && enter) {
-                            if folder.trim().is_empty() && manifest.trim().is_empty() {
-                                let ws = Workspace::new(name.trim());
-                                actions.push(PanelAction::Select(ws.id.clone()));
-                                list.workspaces.push(ws);
-                                actions.push(PanelAction::Changed);
-                            } else {
-                                start = Some((
-                                    Target::New(name.trim().to_owned()),
-                                    folder.clone(),
-                                    manifest.clone(),
-                                ));
-                            }
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::AddFolder { ws, folder } => {
-                    ui.heading(tr().ws_add_folder_title());
-                    ui.label(RichText::new(tr().ws_scan_depth(depth)).small());
-                    let enter = path_field(ui, tr().ws_folder(), folder, tr().ws_folder_hint(), Pick::Folder);
-                    ui.horizontal(|ui| {
-                        let ok = idle && !folder.trim().is_empty();
-                        let button = ui.add_enabled(ok, egui::Button::new(tr().ws_search_and_add()));
-                        if wait_hint(button, !idle).clicked() || (ok && enter) {
-                            start = Some((Target::Existing(ws.clone()), folder.clone(), String::new()));
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::AddUrls { ws, folder, urls } => {
-                    ui.heading(tr().ws_add_url_title());
-                    // Invio solo dalla destinazione: nell'elenco degli URL va a capo.
-                    let enter = path_field(
-                        ui,
-                        tr().ws_destination(),
-                        folder,
-                        tr().ws_destination_hint(),
-                        Pick::Folder,
-                    );
-                    ui.label(tr().ws_urls_label());
-                    ui.add(
+                        .submitted;
+                        ui.label(tr().ws_urls_label());
+                        let list_edit = ui.add(
                         egui::TextEdit::multiline(urls)
                             .hint_text("git@github.com:acme/orders.git\nhttps://github.com/acme/payments.git")
                             .desired_rows(6)
@@ -719,135 +730,137 @@ impl WorkspacePanel {
                             .font(egui::TextStyle::Monospace),
                     )
                     .text_menu();
-                    let destination = typed_path(folder);
-                    let entries: Vec<RepoEntry> = urls
-                        .lines()
-                        .map(str::trim)
-                        .filter(|u| !u.is_empty())
-                        .filter_map(|url| {
-                            let name = manifest::dir_from_url(url)?;
-                            let mut e = RepoEntry::new(destination.join(name));
-                            e.url = Some(url.to_owned());
-                            Some(e)
-                        })
-                        .collect();
-                    ui.label(RichText::new(tr().ws_to_clone_into(entries.len(), folder.trim())).small());
-                    ui.horizontal(|ui| {
-                        let ok = !entries.is_empty() && !folder.trim().is_empty();
-                        if (ui
-                            .add_enabled(ok, egui::Button::new(tr().ws_add_and_clone()))
-                            .clicked()
-                            || (ok && enter))
-                            && let Some(w) = list.get_mut(ws)
-                        {
-                            w.add_repos(entries.clone());
-                            actions.push(PanelAction::Changed);
-                            actions.push(PanelAction::Select(ws.clone()));
-                            actions.push(PanelAction::Clone(ws.clone(), entries));
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::Import { ws, manifest } => {
-                    ui.heading(tr().ws_import_title());
-                    let enter = path_field(
-                        ui,
-                        tr().ws_manifest_file(),
-                        manifest,
-                        tr().ws_manifest_hint(),
-                        Pick::Manifest,
-                    );
-                    ui.horizontal(|ui| {
-                        let ok = idle && !manifest.trim().is_empty();
-                        let button = ui.add_enabled(ok, egui::Button::new(tr().ws_import()));
-                        if wait_hint(button, !idle).clicked() || (ok && enter) {
-                            start = Some((Target::Existing(ws.clone()), String::new(), manifest.clone()));
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::Rename { ws, name } => {
-                    ui.heading(tr().ws_rename_title());
-                    let edit = ui
-                        .add(egui::TextEdit::singleline(name).desired_width(420.0))
-                        .text_menu();
-                    crate::text_menu::focus_on_open(&edit);
-                    let enter = crate::text_menu::submitted(&edit);
-                    ui.horizontal(|ui| {
-                        let ok = !name.trim().is_empty();
-                        if (ui.add_enabled(ok, egui::Button::new(tr().ws_rename())).clicked()
-                            || (ok && enter))
-                            && let Some(w) = list.get_mut(ws)
-                        {
-                            w.name = name.trim().to_owned();
-                            actions.push(PanelAction::Changed);
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-                Dialog::AddSingle { path, error } => {
-                    ui.heading(tr().single_add_title());
-                    ui.label(RichText::new(tr().single_add_note()).small());
-                    let enter = path_field(
-                        ui,
-                        tr().single_path(),
-                        path,
-                        tr().single_path_hint(),
-                        Pick::Folder,
-                    );
-                    if let Some(e) = error {
-                        ui.colored_label(error_color, e.as_str());
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let ok = !path.trim().is_empty();
-                        if ui
-                            .add_enabled(ok, egui::Button::new(tr().single_add_button()))
-                            .clicked()
-                            || (ok && enter)
-                        {
-                            let p = typed_path(path);
-                            if is_repo(&p) {
-                                list.add_single(p.clone());
+                        // La destinazione di solito è già proposta: si comincia dagli URL.
+                        crate::text_menu::focus_on_open(&list_edit);
+                        let destination = typed_path(folder);
+                        let entries: Vec<RepoEntry> = urls
+                            .lines()
+                            .map(str::trim)
+                            .filter(|u| !u.is_empty())
+                            .filter_map(|url| {
+                                let name = manifest::dir_from_url(url)?;
+                                let mut e = RepoEntry::new(destination.join(name));
+                                e.url = Some(url.to_owned());
+                                Some(e)
+                            })
+                            .collect();
+                        ui.label(RichText::new(tr().ws_to_clone_into(entries.len(), folder.trim())).small());
+                        ui.horizontal(|ui| {
+                            let ok = !entries.is_empty() && !folder.trim().is_empty();
+                            if (ui
+                                .add_enabled(ok, egui::Button::new(tr().ws_add_and_clone()))
+                                .clicked()
+                                || (ok && enter))
+                                && let Some(w) = list.get_mut(ws)
+                            {
+                                w.add_repos(entries.clone());
                                 actions.push(PanelAction::Changed);
-                                actions.push(PanelAction::OpenSingle(p));
+                                actions.push(PanelAction::Select(ws.clone()));
+                                actions.push(PanelAction::Clone(ws.clone(), entries));
                                 close = true;
-                            } else {
-                                *error = Some(tr().single_not_a_repo(p.display()));
                             }
+                            if ui.button(tr().cancel()).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Import { ws, manifest } => {
+                        ui.heading(tr().ws_import_title());
+                        let enter = first_path(
+                            ui,
+                            tr().ws_manifest_file(),
+                            manifest,
+                            tr().ws_manifest_hint(),
+                            Pick::Manifest,
+                        );
+                        ui.horizontal(|ui| {
+                            let ok = idle && !manifest.trim().is_empty();
+                            let button = ui.add_enabled(ok, egui::Button::new(tr().ws_import()));
+                            if wait_hint(button, !idle).clicked() || (ok && enter) {
+                                start = Some((Target::Existing(ws.clone()), String::new(), manifest.clone()));
+                                close = true;
+                            }
+                            if ui.button(tr().cancel()).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Rename { ws, name } => {
+                        ui.heading(tr().ws_rename_title());
+                        let edit = ui
+                            .add(egui::TextEdit::singleline(name).desired_width(420.0))
+                            .text_menu();
+                        crate::text_menu::focus_on_open(&edit);
+                        let enter = crate::text_menu::submitted(&edit);
+                        ui.horizontal(|ui| {
+                            let ok = !name.trim().is_empty();
+                            if (ui.add_enabled(ok, egui::Button::new(tr().ws_rename())).clicked()
+                                || (ok && enter))
+                                && let Some(w) = list.get_mut(ws)
+                            {
+                                w.name = name.trim().to_owned();
+                                actions.push(PanelAction::Changed);
+                                close = true;
+                            }
+                            if ui.button(tr().cancel()).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::AddSingle { path, error } => {
+                        ui.heading(tr().single_add_title());
+                        ui.label(RichText::new(tr().single_add_note()).small());
+                        let enter = first_path(
+                            ui,
+                            tr().single_path(),
+                            path,
+                            tr().single_path_hint(),
+                            Pick::Folder,
+                        );
+                        if let Some(e) = error {
+                            ui.colored_label(error_color, e.as_str());
                         }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let ok = !path.trim().is_empty();
+                            if ui
+                                .add_enabled(ok, egui::Button::new(tr().single_add_button()))
+                                .clicked()
+                                || (ok && enter)
+                            {
+                                let p = typed_path(path);
+                                if is_repo(&p) {
+                                    list.add_single(p.clone());
+                                    actions.push(PanelAction::Changed);
+                                    actions.push(PanelAction::OpenSingle(p));
+                                    close = true;
+                                } else {
+                                    *error = Some(tr().single_not_a_repo(p.display()));
+                                }
+                            }
+                            if ui.button(tr().cancel()).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
+                    Dialog::Delete { ws } => {
+                        let name = list.get(ws).map_or_else(String::new, |w| w.name.clone());
+                        ui.heading(tr().ws_delete_title());
+                        ui.label(tr().ws_delete_confirm(&name));
+                        ui.label(RichText::new(tr().ws_delete_note()).small());
+                        ui.horizontal(|ui| {
+                            if ui.button(tr().ws_delete()).clicked() {
+                                list.workspaces.retain(|w| &w.id != ws);
+                                actions.push(PanelAction::Changed);
+                                close = true;
+                            }
+                            if ui.button(tr().cancel()).clicked() {
+                                close = true;
+                            }
+                        });
+                    }
                 }
-                Dialog::Delete { ws } => {
-                    let name = list.get(ws).map_or_else(String::new, |w| w.name.clone());
-                    ui.heading(tr().ws_delete_title());
-                    ui.label(tr().ws_delete_confirm(&name));
-                    ui.label(RichText::new(tr().ws_delete_note()).small());
-                    ui.horizontal(|ui| {
-                        if ui.button(tr().ws_delete()).clicked() {
-                            list.workspaces.retain(|w| &w.id != ws);
-                            actions.push(PanelAction::Changed);
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
-                }
-            }
-        });
+            });
         // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
         if modal.should_close() && !dialog.dirty(list) {
             close = true;

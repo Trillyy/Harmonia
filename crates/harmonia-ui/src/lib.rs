@@ -1007,6 +1007,9 @@ impl HarmoniaApp {
                 }
                 _ => blocked(tr().fetch_hint()),
             };
+            // Nessun repo su cui agire: come Fetch All.
+            let no_targets = self.dashboard.as_ref().and_then(DashboardView::no_targets);
+            let can_bulk = !busy && no_targets.is_none();
             let mut fetch_remote: Option<String> = None;
             let fetch_button = ui
                 .horizontal(|ui| {
@@ -1064,21 +1067,21 @@ impl HarmoniaApp {
             if in_dashboard {
                 let r = ui
                     .add_enabled(
-                        !busy,
+                        can_bulk,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull All")),
                     )
                     .on_hover_text(tip(tr().pull_all_hint(), shortcuts::Action::Pull))
-                    .on_disabled_hover_text(blocked(tr().pull_all_hint()));
+                    .on_disabled_hover_text(blocked(no_targets.unwrap_or(tr().pull_all_hint())));
                 if run(&r, shortcuts::Action::Pull) {
                     self.open_bulk(bulk_dialog::BulkKind::PullAll);
                 }
                 let r = ui
                     .add_enabled(
-                        !busy,
+                        can_bulk,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push All")),
                     )
                     .on_hover_text(tip(tr().push_all_hint(), shortcuts::Action::Push))
-                    .on_disabled_hover_text(blocked(tr().push_all_hint()));
+                    .on_disabled_hover_text(blocked(no_targets.unwrap_or(tr().push_all_hint())));
                 if run(&r, shortcuts::Action::Push) {
                     self.open_bulk(bulk_dialog::BulkKind::PushAll);
                 }
@@ -1142,7 +1145,8 @@ impl HarmoniaApp {
                     can_refresh,
                     egui::Button::new(icons::label(icons::Icon::Refresh, tr().refresh())),
                 )
-                .on_hover_text(tip(tr().refresh_hint(), shortcuts::Action::Refresh));
+                .on_hover_text(tip(tr().refresh_hint(), shortcuts::Action::Refresh))
+                .on_disabled_hover_text(tr().refresh_hint());
             let refresh = run(&r, shortcuts::Action::Refresh);
             if refresh {
                 match self.center {
@@ -1194,10 +1198,30 @@ impl HarmoniaApp {
             A::Fetch | A::Pull | A::Push if self.net_busy() && self.center != Center::Welcome => {
                 self.warn_net_busy();
             }
-            A::Fetch if self.center == Center::Dashboard && !self.can_fetch() => {
+            A::Fetch | A::Pull | A::Push
+                if self.center == Center::Dashboard
+                    && self.dashboard.as_ref().is_some_and(|d| d.no_targets().is_some()) =>
+            {
                 if let Some(reason) = self.dashboard.as_ref().and_then(DashboardView::no_targets) {
-                    self.toasts.push(toast::Kind::Warning, "Fetch", reason);
+                    self.toasts.push(toast::Kind::Warning, action.label(), reason);
                 }
+            }
+            // Senza il repository o il workspace su cui agire: lo si dice, invece di non fare niente.
+            A::Fetch | A::Pull | A::Push if self.center == Center::Welcome => {
+                self.toasts
+                    .push(toast::Kind::Warning, action.label(), tr().need_repo());
+            }
+            A::Commit | A::Stash if self.center != Center::Repo || self.repo.is_none() => {
+                self.toasts
+                    .push(toast::Kind::Warning, action.label(), tr().need_repo());
+            }
+            A::History | A::WorkingCopy | A::Undo | A::Reflog if self.repo.is_none() => {
+                self.toasts
+                    .push(toast::Kind::Warning, action.label(), tr().need_repo());
+            }
+            A::Dashboard | A::Search | A::Timeline if self.active_ws.is_none() => {
+                self.toasts
+                    .push(toast::Kind::Warning, action.label(), tr().need_workspace());
             }
             // Un'altra scrittura sul repo è in corso: come per le voci del menu, che sono disabilitate.
             A::Undo if self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy) => {
@@ -1257,7 +1281,7 @@ impl HarmoniaApp {
                     self.open_palette(ctx);
                 }
             }
-            A::Settings => self.open_settings(settings_window::Section::General),
+            A::Settings => self.open_settings(settings_window::Section::General, ctx),
             A::OpenRepo => self.open_repo_dialog(),
             A::Undo | A::Reflog => {
                 self.show_repo(ctx);
@@ -1416,12 +1440,80 @@ impl HarmoniaApp {
             tr().single_add(),
             "",
         ));
+        if let Some(ws) = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id)) {
+            self.palette_workspace_items(ws, &mut items);
+        }
+        if self.repo.is_some() {
+            items.push(Item::new(C::OpenRepoFolder, tr().menu_open_folder(), ""));
+        }
+        for (mode, label) in [
+            (ThemeMode::System, tr().mode_system()),
+            (ThemeMode::Light, tr().mode_light()),
+            (ThemeMode::Dark, tr().mode_dark()),
+        ] {
+            items.push(Item::new(
+                C::Mode(mode),
+                format!("{}: {label}", tr().menu_mode()),
+                "",
+            ));
+        }
+        use egui::gui_zoom::kb_shortcuts as zoom;
+        for (step, label, keys) in [
+            (menu_bar::Zoom::In, tr().menu_zoom_in(), zoom::ZOOM_IN),
+            (menu_bar::Zoom::Out, tr().menu_zoom_out(), zoom::ZOOM_OUT),
+            (menu_bar::Zoom::Reset, tr().menu_zoom_reset(), zoom::ZOOM_RESET),
+        ] {
+            items.push(Item::new(C::Zoom(step), label, ctx.format_shortcut(&keys)));
+        }
         items.push(Item::new(C::ShortcutWindow, tr().palette_shortcuts(), ""));
         items.push(Item::new(C::ThemeEditor, tr().palette_theme_editor(), ""));
         items.push(Item::new(C::ThemesFolder, tr().palette_open_themes_folder(), ""));
         items.push(Item::new(C::FontsFolder, tr().palette_open_fonts_folder(), ""));
+        items.push(Item::new(C::OpenLogs, tr().menu_open_logs(), ""));
         items.push(Item::new(C::CheckUpdates, tr().menu_check_updates(), ""));
+        items.push(Item::new(C::About, tr().menu_about(), ""));
         items
+    }
+
+    /// Gestione del workspace attivo, come nel menu Workspace.
+    fn palette_workspace_items(
+        &self,
+        ws: &harmonia_workspace::Workspace,
+        items: &mut Vec<command_palette::Item>,
+    ) {
+        use command_palette::{Command as C, Item};
+        use workspace_panel::PanelRequest as P;
+        let id = || ws.id.clone();
+        let mut add = |command: C, label: &str| {
+            items.push(Item::new(
+                command,
+                tr().palette_workspace_item(label),
+                ws.name.clone(),
+            ));
+        };
+        add(C::Panel(P::AddFolder(id())), tr().ws_add_folder());
+        add(C::Panel(P::AddUrls(id())), tr().ws_add_url());
+        add(C::Panel(P::Import(id())), tr().ws_import_manifest());
+        add(C::Panel(P::Rename(id())), tr().ws_rename_menu());
+        let identity = tr().ws_identity();
+        add(
+            C::WorkspaceIdentity(id()),
+            &format!("{identity}: {}", tr().ws_identity_apply()),
+        );
+        if ws.identity.is_some() {
+            add(
+                C::ForgetWorkspaceIdentity(id()),
+                &format!("{identity}: {}", tr().ws_identity_forget()),
+            );
+        }
+        add(C::WorkspaceTheme(id(), None), tr().ws_global_theme());
+        for (theme_id, name) in &self.theme_names {
+            add(
+                C::WorkspaceTheme(id(), Some(theme_id.clone())),
+                &tr().theme_status(name),
+            );
+        }
+        add(C::Panel(P::Delete(id())), tr().ws_delete_menu());
     }
 
     fn show_palette(&mut self, ctx: &egui::Context) {
@@ -1468,7 +1560,7 @@ impl HarmoniaApp {
             C::ThemeEditor => self.open_theme_editor(ctx),
             C::ThemesFolder => open_in_file_manager(&self.dirs.themes()),
             C::FontsFolder => open_in_file_manager(&self.dirs.fonts()),
-            C::Settings => self.open_settings(settings_window::Section::General),
+            C::Settings => self.open_settings(settings_window::Section::General, ctx),
             C::OpenRepoDialog => self.open_repo_dialog(),
             C::CloneDialog => {
                 self.app_dialog = Some(menu_bar::AppDialog::Clone {
@@ -1564,8 +1656,10 @@ impl HarmoniaApp {
         self.save_settings();
     }
 
-    fn open_settings(&mut self, section: settings_window::Section) {
-        if self.settings_window.is_none() {
+    fn open_settings(&mut self, section: settings_window::Section, ctx: &egui::Context) {
+        if self.settings_window.is_some() {
+            settings_window::SettingsWindow::bring_to_front(ctx);
+        } else {
             self.settings_window = Some(settings_window::SettingsWindow::new(section));
         }
     }
@@ -1781,7 +1875,10 @@ impl eframe::App for HarmoniaApp {
         }
         if let Some(repo) = &mut self.repo {
             repo.poll(ctx);
-            if let Some(f) = repo.take_failed_write() {
+            let failed = repo.take_failed_write();
+            // Un checkout rifiutato si vede già nella sua finestra, che però compare solo nella vista del repo.
+            let already_shown = self.center == Center::Repo && repo.shows_refused_checkout();
+            if let Some(f) = failed.filter(|_| !already_shown) {
                 if self.pending_report.is_some() {
                     // C'è già un report in attesa: questo errore non lo sostituisce (andrebbe perso), resta in un avviso.
                     self.toasts.push(toast::Kind::Error, f.label, f.error);
@@ -1795,7 +1892,11 @@ impl eframe::App for HarmoniaApp {
         if self.pending_report.is_some() && !self.fetch.as_ref().is_some_and(BulkRun::is_running) {
             self.fetch = self.pending_report.take();
         }
-        let actions = self.panel.poll(&mut self.workspaces);
+        let mut actions = self.panel.poll(&mut self.workspaces);
+        // Una ricerca di repository può finire mentre si lavora in un repo: non lo si lascia. L'esito è nel pannello.
+        if self.center == Center::Repo {
+            actions.retain(|a| !matches!(a, PanelAction::Select(_)));
+        }
         self.handle_panel(actions, ctx);
         if let Some(d) = &mut self.dashboard {
             d.poll(ctx);

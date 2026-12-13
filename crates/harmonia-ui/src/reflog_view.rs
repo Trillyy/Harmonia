@@ -189,6 +189,7 @@ impl ReflogView {
                     response.context_menu(|ui| {
                         if ui
                             .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
+                            .on_disabled_hover_text(tr().wc_busy())
                             .clicked()
                         {
                             action = Some(ReflogAction::NewBranch(entry.id));
@@ -196,6 +197,7 @@ impl ReflogView {
                         }
                         if ui
                             .add_enabled(!busy, egui::Button::new(tr().hist_reset_here()))
+                            .on_disabled_hover_text(tr().wc_busy())
                             .on_hover_text(tr().help_reset())
                             .clicked()
                         {

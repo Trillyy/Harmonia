@@ -182,6 +182,8 @@ pub struct SettingsWindow {
     font_list: Option<Vec<String>>,
     git: GitState,
     confirm_reset: bool,
+    /// Chiusura chiesta con la configurazione di git non salvata.
+    confirm_close: bool,
 }
 
 impl SettingsWindow {
@@ -190,6 +192,43 @@ impl SettingsWindow {
             section,
             ..Self::default()
         }
+    }
+
+    fn window_id() -> egui::Id {
+        egui::Id::unique("settings-window")
+    }
+
+    /// Porta davanti la finestra, se è coperta da un'altra.
+    pub fn bring_to_front(ctx: &egui::Context) {
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
+    }
+
+    /// Identità o merge tool cambiati e non salvati. Le altre impostazioni si salvano subito.
+    fn git_unsaved(&self) -> bool {
+        self.git.saving.is_none() && self.git.loaded.as_ref().is_some_and(|l| *l != self.git.edited)
+    }
+
+    /// Conferma della chiusura con modifiche non salvate. `true` se va chiusa.
+    fn confirm_close_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let mut discard = false;
+        let modal = egui::Modal::new(egui::Id::unique("settings-close")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(tr().confirm());
+            ui.label(tr().set_git_unsaved());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(tr().te_close_without_saving()).clicked() {
+                    discard = true;
+                }
+                if ui.button(tr().back()).clicked() {
+                    self.confirm_close = false;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.confirm_close = false;
+        }
+        discard
     }
 
     /// In cattura di una scorciatoia: l'app non deve eseguire scorciatoie in questo frame.
@@ -211,7 +250,7 @@ impl SettingsWindow {
         // Mai più grande dello schermo (finestre piccole, zoom alto): il contenuto scorre.
         let screen = ctx.content_rect().size() - egui::vec2(16.0, 16.0);
         egui::Window::new(tr().settings_title())
-            .id(egui::Id::unique("settings-window"))
+            .id(Self::window_id())
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -240,6 +279,15 @@ impl SettingsWindow {
                     });
                 });
             });
+        if !open && self.git_unsaved() {
+            self.confirm_close = true;
+            // Dietro la domanda si vede che cosa non è salvato.
+            self.section = Section::Git;
+            open = true;
+        }
+        if self.confirm_close && self.confirm_close_dialog(ctx) {
+            open = false;
+        }
         open
     }
 
@@ -602,6 +650,8 @@ impl SettingsWindow {
     fn start_git_read(&mut self, ctx: &egui::Context, env: &Env<'_>) {
         let (backend, repo) = (Arc::clone(env.backend), env.repo.clone());
         self.git.repo = repo.as_ref().map(|r| r.git_dir.clone());
+        // L'esito mostrato era di un altro repo.
+        self.git.message = None;
         self.git.loading = Some(Task::spawn("git-config-read", ctx, move || {
             GitConfig::read(backend.as_ref(), repo.as_ref())
         }));

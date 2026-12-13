@@ -57,6 +57,8 @@ strings! {
     open => "Apri", "Open";
     refresh => "Aggiorna", "Refresh";
     refresh_hint => "Rileggi lo stato", "Reload the status";
+    need_repo => "Apri prima un repository.", "Open a repository first.";
+    need_workspace => "Apri prima un workspace.", "Open a workspace first.";
 
     // Menu Aspetto
     appearance => "Aspetto", "Appearance";

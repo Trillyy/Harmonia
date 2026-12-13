@@ -78,6 +78,8 @@ strings! {
     conflict_reading => "Lettura del file…", "Reading the file…";
     conflict_use_buttons => "Usa i pulsanti sopra o il merge tool.", "Use the buttons above or the merge tool.";
     conflict_save_resolved => "Salva e segna come risolto", "Save and mark as resolved";
+    conflict_choose_first => "Scegli prima una versione per ogni conflitto.", "Choose a version for every conflict first.";
+    wc_nothing_to_discard => "Nessuna modifica da scartare", "No changes to discard";
     conflict_ours => "Nostra", "Ours";
     conflict_theirs => "Loro", "Theirs";
     conflict_ours_then_theirs => "Nostra + loro", "Ours + theirs";

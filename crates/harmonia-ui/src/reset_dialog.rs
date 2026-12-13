@@ -25,8 +25,6 @@ pub struct ResetDialog {
     mode: ResetMode,
     /// L'utente ha scelto la modalità: non la si cambia più da sola.
     mode_chosen: bool,
-    /// La working copy ha modifiche (con hard vanno perse).
-    dirty: bool,
     /// Commit locali non ancora sull'upstream; `None` senza upstream.
     unpublished: Option<u32>,
     /// Da HEAD al commit scelto: `ahead` = commit che escono dal branch, `behind` = commit che entrano.
@@ -38,7 +36,6 @@ impl ResetDialog {
     pub fn new(
         target: Oid,
         branch: Option<String>,
-        dirty: bool,
         unpublished: Option<u32>,
         backend: &Arc<dyn GitBackend>,
         handle: &RepoHandle,
@@ -54,22 +51,28 @@ impl ResetDialog {
             branch,
             mode: ResetMode::Mixed,
             mode_chosen: false,
-            dirty,
             unpublished,
             divergence: None,
             task: Some(task),
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, theme: &Theme, busy: bool) -> Response {
+    /// `dirty`: la working copy ha modifiche adesso (con hard vanno perse). Si passa a ogni frame: possono comparire
+    /// a finestra aperta.
+    pub fn show(&mut self, ctx: &egui::Context, theme: &Theme, busy: bool, dirty: bool) -> Response {
         if let Some(d) = self.task.as_ref().and_then(Task::take) {
             self.task = None;
             self.divergence = d;
-            // Il branch solo avanza (recupero dal reflog) e non ci sono modifiche: con hard i file seguono il branch
-            // e non si perde niente; con mixed i file dei commit recuperati risulterebbero cancellati.
-            if !self.mode_chosen && !self.dirty && d.is_some_and(|d| d.ahead == 0 && d.behind > 0) {
-                self.mode = ResetMode::Hard;
-            }
+        }
+        // Il branch solo avanza (recupero dal reflog) e non ci sono modifiche: con hard i file seguono il branch e non
+        // si perde niente; con mixed i file dei commit recuperati risulterebbero cancellati.
+        if !self.mode_chosen {
+            let only_advances = self.divergence.is_some_and(|d| d.ahead == 0 && d.behind > 0);
+            self.mode = if only_advances && !dirty {
+                ResetMode::Hard
+            } else {
+                ResetMode::Mixed
+            };
         }
         let mut response = Response::None;
         let muted = theme.ui.text_muted;
@@ -117,7 +120,7 @@ impl ResetDialog {
                 }
                 None => {}
             }
-            if self.mode == ResetMode::Hard && self.dirty {
+            if self.mode == ResetMode::Hard && dirty {
                 ui.label(
                     RichText::new(tr().reset_hard_dirty())
                         .strong()
@@ -127,7 +130,11 @@ impl ResetDialog {
             ui.label(RichText::new(tr().reset_reflog_note()).small().color(muted));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!busy, egui::Button::new("Reset")).clicked() {
+                if ui
+                    .add_enabled(!busy, egui::Button::new("Reset"))
+                    .on_disabled_hover_text(tr().wc_busy())
+                    .clicked()
+                {
                     response = Response::Start(self.target, self.mode);
                 }
                 if ui.button(tr().cancel()).clicked() {

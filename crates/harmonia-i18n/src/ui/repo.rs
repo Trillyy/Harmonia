@@ -37,6 +37,7 @@ strings! {
     stash_pop => "Applica ed elimina", "Apply and delete";
     stash_apply_label => "Applica stash", "Apply stash";
     stash_pop_label => "Applica ed elimina stash", "Apply and delete stash";
+    stash_nothing_chosen => "Scegli almeno un file.", "Choose at least one file.";
     stash_nothing => "Niente da mettere da parte: la working copy è pulita.", "Nothing to set aside: the working copy is clean.";
     stash_moved => "La lista degli stash è cambiata nel frattempo: nessuna modifica. Riprova dalla barra laterale aggiornata.", "The stash list changed in the meantime: nothing was changed. Try again from the updated sidebar.";
 
@@ -121,6 +122,7 @@ strings! {
     stash_description_hint => "Descrizione (facoltativa)", "Description (optional)";
     stash_include_untracked => "Includi i file non tracciati", "Include untracked files";
     stash_files => "File da mettere da parte:", "Files to set aside:";
+    stash_files_gone => "I file scelti non hanno più modifiche: niente è stato messo da parte.", "The chosen files no longer have changes: nothing was set aside.";
 }
 
 impl Tr {

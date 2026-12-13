@@ -68,6 +68,8 @@ strings! {
     hist_filter_clear => "Azzera filtri", "Clear filters";
     hist_filter_no_graph => "grafo nascosto con il filtro", "graph hidden while filtering";
     hist_filter_none => "Nessun commit corrisponde ai filtri", "No commits match the filters";
+    hist_no_commits => "Nessun commit: il primo comparirà qui.", "No commits yet: the first one will appear here.";
+    reset_became_dirty => "Nel frattempo la working copy è cambiata e un reset hard perderebbe le modifiche: non è stato fatto niente.", "The working copy changed in the meantime and a hard reset would lose those changes: nothing was done.";
 
     // Dettaglio del commit
     detail_loading => "Caricamento del commit…", "Loading the commit…";

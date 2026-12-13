@@ -41,8 +41,10 @@ pub fn button(ui: &mut egui::Ui, value: &mut String, pick: Pick) -> bool {
 }
 
 /// Esito di [`path_row`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PathRow {
+    /// Il campo di testo, per metterci il cursore all'apertura della finestra.
+    pub field: egui::Response,
     /// Percorso cambiato (scritto o scelto con «Sfoglia…»).
     pub changed: bool,
     /// Invio premuto nel campo: conferma la finestra.
@@ -63,6 +65,7 @@ pub fn path_row(ui: &mut egui::Ui, value: &mut String, hint: &str, pick: Pick, w
         PathRow {
             changed: button(ui, value, pick) || field.changed(),
             submitted,
+            field,
         }
     })
     .inner

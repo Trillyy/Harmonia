@@ -363,6 +363,10 @@ impl HistoryView {
             ui.label(RichText::new(tr().hist_filter_none()).color(theme.ui.text_muted));
             return;
         }
+        if h.is_empty() && self.next.is_none() && matches!(h.state, LoadState::Done { .. }) {
+            ui.label(RichText::new(tr().hist_no_commits()).color(theme.ui.text_muted));
+            return;
+        }
 
         let columns = Column::visible(ui.ctx(), &Column::HISTORY, ui.available_width());
         ui.scope(|ui| {

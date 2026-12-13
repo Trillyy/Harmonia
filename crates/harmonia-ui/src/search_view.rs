@@ -86,10 +86,17 @@ pub struct SearchView {
     runner: Arc<JobRunner>,
     entries: Vec<RepoEntry>,
     indices: HashMap<PathBuf, Arc<RepoIndex>>,
-    indexing: Vec<Pending<Arc<RepoIndex>>>,
+    /// Letture in corso, con il loro numero progressivo.
+    indexing: Vec<(u64, Pending<Arc<RepoIndex>>)>,
+    /// Letture avviate finora, e quella da cui viene l'esito mostrato di ogni repo: più letture dello stesso repo
+    /// possono finire in un altro ordine, e una vecchia non deve sostituire quella nuova.
+    index_runs: u64,
+    index_applied: HashMap<PathBuf, u64>,
     index_failures: Failures,
     index_started: Option<Instant>,
     query: String,
+    /// Il cursore va messo nel campo di ricerca al prossimo frame.
+    focus_query: bool,
     edited: Option<Instant>,
     searched: Option<String>,
     /// La ricerca va ripetuta: l'indice è cresciuto.
@@ -136,9 +143,12 @@ impl SearchView {
             entries: Vec::new(),
             indices: HashMap::new(),
             indexing: Vec::new(),
+            index_runs: 0,
+            index_applied: HashMap::new(),
             index_failures: Failures::new(),
             index_started: None,
             query: String::new(),
+            focus_query: false,
             edited: None,
             searched: None,
             stale: false,
@@ -200,7 +210,8 @@ impl SearchView {
             op,
             Arc::new(move || ctx.request_repaint()),
         );
-        self.indexing.push(Pending::new(bulk, n));
+        self.index_runs += 1;
+        self.indexing.push((self.index_runs, Pending::new(bulk, n)));
     }
 
     /// La timeline si rilegge la prossima volta che è in vista.
@@ -229,8 +240,15 @@ impl SearchView {
 
     pub fn poll(&mut self, ctx: &egui::Context) {
         let mut grew = false;
-        for p in &mut self.indexing {
+        for (run, p) in &mut self.indexing {
             for (entry, outcome) in p.drain() {
+                // Repo tolto nel frattempo, o esito più vecchio di quello già applicato.
+                if !self.entries.iter().any(|e| same_path(&e.path, &entry.path))
+                    || self.index_applied.get(&entry.path).is_some_and(|n| n > run)
+                {
+                    continue;
+                }
+                self.index_applied.insert(entry.path.clone(), *run);
                 match outcome {
                     Outcome::Ok(index) => {
                         self.index_failures.remove(&entry.path);
@@ -244,7 +262,7 @@ impl SearchView {
                 }
             }
         }
-        self.indexing.retain(|p| !p.finished());
+        self.indexing.retain(|(_, p)| !p.finished());
         if grew {
             self.stale = true;
         }
@@ -438,6 +456,11 @@ impl SearchView {
         self.edited = Some(Instant::now());
     }
 
+    /// Mette il cursore nel campo di ricerca (scorciatoia, menu).
+    pub fn focus_query(&mut self) {
+        self.focus_query = true;
+    }
+
     /// Scheda "Ricerca". Restituisce un commit da aprire (doppio clic).
     pub fn show_search(&mut self, ui: &mut egui::Ui, theme: &Theme) -> Option<OpenCommit> {
         let ctx = ui.ctx().clone();
@@ -452,6 +475,9 @@ impl SearchView {
                 )
                 .text_menu()
                 .on_hover_text(tr().search_syntax_help());
+            if std::mem::take(&mut self.focus_query) {
+                edit.request_focus();
+            }
             if edit.changed() {
                 self.edited = Some(Instant::now());
                 self.stop_body_search();
