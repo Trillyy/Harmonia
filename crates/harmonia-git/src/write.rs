@@ -4,17 +4,16 @@
 //! I percorsi passano come pathspec `:(literal)`, così un file chiamato `*.rs` o `[a].txt` non viene espanso.
 
 use std::path::Path;
-use std::time::Duration;
 
 use harmonia_core::diff::FileDiff;
 use harmonia_core::patch::{FilePatch, FolderEntry, Whole, new_file_patch, parse_git_diff};
 use harmonia_core::repo::{
-    BranchPair, Cancel, CommitOptions, GitPath, Head, PatchTarget, Progress, PullMode, PullOptions,
-    PushOptions, RemoteTarget, RepoHandle,
+    BranchPair, CommitOptions, GitPath, Head, PatchTarget, PullMode, PullOptions, PushOptions, RemoteTarget,
+    RepoHandle,
 };
 
-use crate::GitError;
 use crate::cli::{run, run_local};
+use crate::{GitError, Net};
 
 fn work_dir(repo: &RepoHandle) -> Result<&Path, GitError> {
     repo.work_dir
@@ -459,13 +458,7 @@ fn check_target(target: &RemoteTarget) -> Result<(), GitError> {
     Ok(())
 }
 
-pub(crate) fn pull(
-    repo: &RepoHandle,
-    options: &PullOptions,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<(), GitError> {
+pub(crate) fn pull(repo: &RepoHandle, options: &PullOptions, net: &mut Net<'_>) -> Result<(), GitError> {
     let flag = match options.mode {
         PullMode::Merge => "--no-rebase",
         PullMode::Rebase => "--rebase",
@@ -477,7 +470,7 @@ pub(crate) fn pull(
         check_target(source)?;
         args.extend([source.remote.as_str(), source.branch.as_str()]);
     }
-    run(dir, &args, timeout, cancel, progress)?;
+    run(dir, &args, net)?;
     if options.set_upstream
         && let Some(source) = &options.source
     {
@@ -487,13 +480,7 @@ pub(crate) fn pull(
     Ok(())
 }
 
-pub(crate) fn push(
-    repo: &RepoHandle,
-    options: &PushOptions,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<(), GitError> {
+pub(crate) fn push(repo: &RepoHandle, options: &PushOptions, net: &mut Net<'_>) -> Result<(), GitError> {
     let mut args = vec!["push", "--progress"];
     if options.force_with_lease {
         args.push("--force-with-lease");
@@ -507,7 +494,7 @@ pub(crate) fn push(
         refspec = format!("HEAD:refs/heads/{}", target.branch);
         args.extend(["--", target.remote.as_str(), refspec.as_str()]);
     }
-    run(&repo_dir(repo), &args, timeout, cancel, progress).map(|_| ())
+    run(&repo_dir(repo), &args, net).map(|_| ())
 }
 
 fn check_pairs(remote: &str, branches: &[BranchPair]) -> Result<(), GitError> {
@@ -532,9 +519,7 @@ pub(crate) fn push_branches(
     remote: &str,
     branches: &[BranchPair],
     force_with_lease: bool,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
+    net: &mut Net<'_>,
 ) -> Result<(), GitError> {
     check_pairs(remote, branches)?;
     let refspecs: Vec<String> = branches
@@ -548,7 +533,7 @@ pub(crate) fn push_branches(
     args.extend(["--", remote]);
     args.extend(refspecs.iter().map(String::as_str));
     let dir = repo_dir(repo);
-    run(&dir, &args, timeout, cancel, progress)?;
+    run(&dir, &args, net)?;
     set_upstreams(&dir, remote, branches)
 }
 
@@ -556,9 +541,7 @@ pub(crate) fn fast_forward_branches(
     repo: &RepoHandle,
     remote: &str,
     branches: &[BranchPair],
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
+    net: &mut Net<'_>,
 ) -> Result<(), GitError> {
     check_pairs(remote, branches)?;
     // Senza `+`: git aggiorna il branch locale solo in fast-forward e rifiuta di toccare quello estratto.
@@ -570,7 +553,7 @@ pub(crate) fn fast_forward_branches(
     args.extend(refspecs.iter().map(String::as_str));
     let dir = repo_dir(repo);
     // I ref di tracking `remote/branch` vengono aggiornati da git insieme (aggiornamento opportunistico).
-    run(&dir, &args, timeout, cancel, progress)?;
+    run(&dir, &args, net)?;
     set_upstreams(&dir, remote, branches)
 }
 
@@ -604,48 +587,30 @@ pub(crate) fn delete_remote_tag(
     repo: &RepoHandle,
     remote: &str,
     tag: &str,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
+    net: &mut Net<'_>,
 ) -> Result<(), GitError> {
-    send_tag(repo, &["--delete", remote], tag, timeout, cancel, progress)
+    send_tag(repo, &["--delete", remote], tag, net)
 }
 
 pub(crate) fn push_tag(
     repo: &RepoHandle,
     remote: &str,
     tag: &str,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
+    net: &mut Net<'_>,
 ) -> Result<(), GitError> {
-    send_tag(repo, &[remote], tag, timeout, cancel, progress)
+    send_tag(repo, &[remote], tag, net)
 }
 
 /// `git push <args> refs/tags/<tag>`.
-fn send_tag(
-    repo: &RepoHandle,
-    args: &[&str],
-    tag: &str,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<(), GitError> {
+fn send_tag(repo: &RepoHandle, args: &[&str], tag: &str, net: &mut Net<'_>) -> Result<(), GitError> {
     let refspec = format!("refs/tags/{tag}");
     let args = [&["push", "--progress"][..], args, &[refspec.as_str()]].concat();
-    run(&repo_dir(repo), &args, timeout, cancel, progress).map(|_| ())
+    run(&repo_dir(repo), &args, net).map(|_| ())
 }
 
 /// `git clone` in `dest` (che non deve esistere o essere vuota). Una cartella lasciata a metà da un clone
 /// fallito o annullato viene rimossa.
-pub(crate) fn clone(
-    url: &str,
-    dest: &Path,
-    branch: Option<&str>,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<(), GitError> {
+pub(crate) fn clone(url: &str, dest: &Path, branch: Option<&str>, net: &mut Net<'_>) -> Result<(), GitError> {
     let parent = dest
         .parent()
         .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_invalid_destination().into()))?;
@@ -657,7 +622,7 @@ pub(crate) fn clone(
         args.extend(["--branch", b]);
     }
     args.extend(["--", url, dest_arg.as_str()]);
-    let result = run(parent, &args, timeout, cancel, progress).map(|_| ());
+    let result = run(parent, &args, net).map(|_| ());
     if result.is_err() && !existed && dest.exists() {
         let _ = std::fs::remove_dir_all(dest);
     }

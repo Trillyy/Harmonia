@@ -14,7 +14,7 @@ use harmonia_core::repo::{
     Cancel, CommitOptions, Head, InProgress, Integration, Progress, PullMode, PullOptions, PushOptions,
     RepoHandle, RepoStatus, Sequence,
 };
-use harmonia_git::{ConfigScope, GitBackend, GitError};
+use harmonia_git::{ConfigScope, GitBackend, GitError, Net};
 
 use crate::bulk::{Outcome, RepoOp};
 use crate::command::{self, CommandError};
@@ -40,7 +40,7 @@ pub fn create_branch_op(
     start: Option<String>,
     checkout: bool,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         rules::create_branch(&names(b, repo)?, &head(b, repo)?, &name, start.is_none())?;
         let text = if checkout {
             tr().out_created_active()
@@ -61,7 +61,7 @@ pub fn checkout_op(
     missing: MissingBranch,
     skip_dirty: bool,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         let st = status(b, repo)?;
         let result = match rules::checkout(&st, || names(b, repo), &name, missing, skip_dirty)? {
             CheckoutFrom::Local => b.checkout(repo, &name).map(|()| tr().out_checkout().into()),
@@ -78,7 +78,7 @@ pub fn checkout_op(
 
 /// Elimina il branch locale `name`. Senza `force` git rifiuta i branch non uniti (esito: errore con il motivo).
 pub fn delete_branch_op(backend: Arc<dyn GitBackend>, name: String, force: bool) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         rules::delete_branch(&head(b, repo)?, || names(b, repo), &name)?;
         Ok(outcome(
             b.delete_branch(repo, &name, force)
@@ -93,7 +93,7 @@ pub fn pull_all_op(
     skip_dirty: bool,
     remote: Option<String>,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         let st = status(b, repo)?;
         let source = rules::pull(&st, || names(b, repo), remote.as_deref(), skip_dirty)?;
         let text = match &source {
@@ -105,10 +105,7 @@ pub fn pull_all_op(
             source,
             set_upstream: false,
         };
-        Ok(outcome(
-            b.pull(repo, &options, network_timeout(), cancel, progress)
-                .map(|()| text),
-        ))
+        Ok(outcome(b.pull(repo, &options, net).map(|()| text)))
     })
 }
 
@@ -122,7 +119,7 @@ pub fn push_all_op(
     set_upstream: bool,
     remote: Option<String>,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         let st = status(b, repo)?;
         let (target, set_upstream) =
             match rules::push(&st, || names(b, repo), remote.as_deref(), set_upstream)? {
@@ -141,10 +138,7 @@ pub fn push_all_op(
             Some(t) => tr().out_published_as(&t.remote, &t.branch),
             None => tr().out_published().into(),
         };
-        Ok(outcome(
-            b.push(repo, &options, network_timeout(), cancel, progress)
-                .map(|()| text),
-        ))
+        Ok(outcome(b.push(repo, &options, net).map(|()| text)))
     })
 }
 
@@ -157,7 +151,7 @@ pub fn merge_op(
     skip_dirty: bool,
     keep_conflicts: bool,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         let st = status(b, repo)?;
         let source = rules::merge(&st, || names(b, repo), &name, skip_dirty)?;
         let current = st.head.branch_name().unwrap_or_default();
@@ -184,7 +178,7 @@ pub fn merge_op(
 /// tutto» nella working copy. Salta i repo con un merge, un rebase o dei conflitti in corso: lì lo stage
 /// segnerebbe i conflitti come risolti.
 pub fn stage_all_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         let st = status(b, repo)?;
         let count = rules::stage_all(&st)?;
         let paths: Vec<_> = st
@@ -200,7 +194,7 @@ pub fn stage_all_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
 
 /// Stesso messaggio in ogni repo, con ciò che ognuno ha in stage.
 pub fn commit_op(backend: Arc<dyn GitBackend>, message: String, signoff: bool) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         let staged = rules::commit(&status(b, repo)?)?;
         let options = CommitOptions {
             amend: false,
@@ -218,7 +212,7 @@ pub fn tag_op(
     message: Option<String>,
     push: bool,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         let n = names(b, repo)?;
         rules::tag(&n, &head(b, repo)?, &name)?;
         if let Err(e) = b.create_tag(repo, &name, message.as_deref(), None) {
@@ -230,18 +224,16 @@ pub fn tag_op(
         let Some(remote) = n.preferred_remote() else {
             return Ok(Outcome::Ok(tr().out_created_no_remote().into()));
         };
-        Ok(
-            match b.push_tag(repo, remote, &name, network_timeout(), cancel, progress) {
-                Ok(()) => Outcome::Ok(tr().out_tag_pushed(remote)),
-                Err(e) => Outcome::Failed(tr().out_tag_push_failed(e)),
-            },
-        )
+        Ok(match b.push_tag(repo, remote, &name, net) {
+            Ok(()) => Outcome::Ok(tr().out_tag_pushed(remote)),
+            Err(e) => Outcome::Failed(tr().out_tag_push_failed(e)),
+        })
     })
 }
 
 /// Elimina il tag in ogni repo che lo ha; con `remote` anche sul remote preferito.
 pub fn delete_tag_op(backend: Arc<dyn GitBackend>, name: String, remote: bool) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         let n = names(b, repo)?;
         rules::delete_tag(&n, &name)?;
         if let Err(e) = b.delete_tag(repo, &name) {
@@ -253,18 +245,16 @@ pub fn delete_tag_op(backend: Arc<dyn GitBackend>, name: String, remote: bool) -
         let Some(r) = n.preferred_remote() else {
             return Ok(Outcome::Ok(tr().out_deleted_no_remote().into()));
         };
-        Ok(
-            match b.delete_remote_tag(repo, r, &name, network_timeout(), cancel, progress) {
-                Ok(()) => Outcome::Ok(tr().out_tag_deleted_remote(r)),
-                Err(e) => Outcome::Failed(tr().out_tag_remote_delete_failed(e)),
-            },
-        )
+        Ok(match b.delete_remote_tag(repo, r, &name, net) {
+            Ok(()) => Outcome::Ok(tr().out_tag_deleted_remote(r)),
+            Err(e) => Outcome::Failed(tr().out_tag_remote_delete_failed(e)),
+        })
     })
 }
 
 /// Scrive l'identità nella configurazione locale di ogni repo; salta quelli che ce l'hanno già.
 pub fn identity_op(backend: Arc<dyn GitBackend>, identity: Identity) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         let get = |key: &str| b.config_get(Some(repo), ConfigScope::Local, key).ok().flatten();
         let (name, email) = (get("user.name"), get("user.email"));
         if name.as_deref() == Some(identity.name.as_str())
@@ -315,9 +305,7 @@ pub fn clone_op(backend: Arc<dyn GitBackend>, identity: Option<Identity>) -> Arc
                 url,
                 &entry.path,
                 entry.branch.as_deref(),
-                network_timeout(),
-                cancel,
-                progress,
+                &mut Net::new(network_timeout(), cancel, progress),
             );
             if let Err(e) = cloned {
                 return outcome(Err(e));
@@ -357,7 +345,7 @@ pub fn add_remote_op(
     url_template: String,
     fetch: bool,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, entry, cancel, progress| {
+    with_repo(backend, move |b, repo, entry, net| {
         rules::add_remote(&names(b, repo)?, &name)?;
         let url = remote_url(&url_template, entry);
         if let Err(e) = b.add_remote(repo, &name, &url) {
@@ -366,13 +354,11 @@ pub fn add_remote_op(
         if !fetch {
             return Ok(Outcome::Ok(tr().out_remote_added(&url)));
         }
-        Ok(
-            match b.fetch_remote(repo, &name, network_timeout(), cancel, progress) {
-                Ok(_) => Outcome::Ok(tr().out_remote_added_fetched(&url)),
-                Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
-                Err(e) => Outcome::Failed(tr().out_remote_fetch_failed(&url, e)),
-            },
-        )
+        Ok(match b.fetch_remote(repo, &name, net) {
+            Ok(_) => Outcome::Ok(tr().out_remote_added_fetched(&url)),
+            Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
+            Err(e) => Outcome::Failed(tr().out_remote_fetch_failed(&url, e)),
+        })
     })
 }
 

@@ -14,7 +14,7 @@ use harmonia_core::repo::{
     BisectMark, BisectStep, Change, Divergence, GitPath, Head, InProgress, Integration, Refs, RepoHandle,
     RepoStatus, ResetMode, Sequence, Submodule, SubmoduleState,
 };
-use harmonia_git::{DIVERGENCE_CAP, GitBackend};
+use harmonia_git::{DIVERGENCE_CAP, GitBackend, Net};
 use harmonia_theme::Theme;
 use harmonia_workspace::JobRunner;
 
@@ -1428,7 +1428,12 @@ impl RepoView {
                         let timeout = harmonia_workspace::ops::network_timeout();
                         open.working
                             .submit_msg(tr().tag_push_label(&name), true, &ctx, move |b, r| {
-                                b.push_tag(r, &remote, &name, timeout, &Default::default(), &mut |_| {})?;
+                                b.push_tag(
+                                    r,
+                                    &remote,
+                                    &name,
+                                    &mut Net::new(timeout, &Default::default(), &mut |_| {}),
+                                )?;
                                 Ok(format!("{} → {remote}", tr().out_published()))
                             });
                     }
@@ -1521,7 +1526,8 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                     if !fetch {
                         return Ok(tr().wc_done().to_owned());
                     }
-                    let summary = b.fetch_remote(r, &name, timeout, &Default::default(), &mut |_| {})?;
+                    let summary =
+                        b.fetch_remote(r, &name, &mut Net::new(timeout, &Default::default(), &mut |_| {}))?;
                     Ok(tr().remote_added_fetched(harmonia_workspace::ops::describe_fetch(&summary)))
                 });
         }
@@ -1576,7 +1582,7 @@ impl OpenRepo {
         let timeout = harmonia_workspace::ops::network_timeout();
         self.working
             .submit_msg(tr().remote_fetch_label(&name), true, ctx, move |b, r| {
-                b.fetch_remote(r, &name, timeout, &Default::default(), &mut |_| {})
+                b.fetch_remote(r, &name, &mut Net::new(timeout, &Default::default(), &mut |_| {}))
                     .map(|s| harmonia_workspace::ops::describe_fetch(&s))
             });
     }
@@ -1806,10 +1812,15 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     b.delete_tag(r, &name)?;
                     match remote {
                         Some(remote) => {
-                            b.delete_remote_tag(r, &remote, &name, timeout, &Default::default(), &mut |_| {})
-                                .map_err(|e| {
-                                    harmonia_git::GitError::Command(tr().out_tag_remote_delete_failed(e))
-                                })?;
+                            b.delete_remote_tag(
+                                r,
+                                &remote,
+                                &name,
+                                &mut Net::new(timeout, &Default::default(), &mut |_| {}),
+                            )
+                            .map_err(|e| {
+                                harmonia_git::GitError::Command(tr().out_tag_remote_delete_failed(e))
+                            })?;
                             Ok(tr().out_tag_deleted_remote(&remote))
                         }
                         None => Ok(tr().out_deleted().to_owned()),
@@ -1831,7 +1842,12 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     b.create_tag(r, &name, message.as_deref(), target.as_deref())?;
                     match remote {
                         Some(remote) => {
-                            b.push_tag(r, &remote, &name, timeout, &Default::default(), &mut |_| {})?;
+                            b.push_tag(
+                                r,
+                                &remote,
+                                &name,
+                                &mut Net::new(timeout, &Default::default(), &mut |_| {}),
+                            )?;
                             Ok(tr().out_tag_pushed(&remote))
                         }
                         None => Ok(tr().out_created().to_owned()),

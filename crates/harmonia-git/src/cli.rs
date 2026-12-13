@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use harmonia_core::repo::{Cancel, Progress};
 
-use crate::GitError;
+use crate::{GitError, Net};
 
 /// Ultime righe di stderr riportate in caso di errore.
 const ERROR_TAIL_LINES: usize = 6;
@@ -70,15 +70,8 @@ fn error_tail(lines: &[String]) -> Vec<&str> {
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Esegue `git args` in `dir`, inoltrando le righe di stderr come progresso. Restituisce stdout.
-pub(crate) fn run(
-    dir: &Path,
-    args: &[&str],
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<String, GitError> {
-    run_raw(dir, args, Extra::default(), timeout, cancel, progress)
-        .map(|out| String::from_utf8_lossy(&out).into_owned())
+pub(crate) fn run(dir: &Path, args: &[&str], net: &mut Net<'_>) -> Result<String, GitError> {
+    run_raw(dir, args, Extra::default(), net).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Comando locale breve (stage, commit, checkout…): nessun progresso, non annullabile.
@@ -87,7 +80,7 @@ pub(crate) fn run_local(dir: &Path, args: &[&str], stdin: Option<Vec<u8>>) -> Re
         stdin,
         ..Extra::default()
     };
-    run_raw(dir, args, extra, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
+    run_quiet(dir, args, extra)
 }
 
 /// Come [`run_local`], con variabili d'ambiente in più (o che sostituiscono quelle di [`command`]).
@@ -96,7 +89,7 @@ pub(crate) fn run_local_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> 
         env,
         ..Extra::default()
     };
-    run_raw(dir, args, extra, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
+    run_quiet(dir, args, extra)
 }
 
 /// Come [`run_local`], per un comando che può fallire per scelta (una sonda, un aggiornamento opportunistico):
@@ -106,7 +99,19 @@ pub(crate) fn run_probe(dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> 
         probe: true,
         ..Extra::default()
     };
-    run_raw(dir, args, extra, LOCAL_TIMEOUT, &Cancel::default(), &mut |_| {})
+    run_quiet(dir, args, extra)
+}
+
+/// [`run_raw`] per i comandi locali: nessun progresso, non annullabile.
+fn run_quiet(dir: &Path, args: &[&str], extra: Extra<'_>) -> Result<Vec<u8>, GitError> {
+    let cancel = Cancel::default();
+    let mut progress = |_| {};
+    run_raw(
+        dir,
+        args,
+        extra,
+        &mut Net::new(LOCAL_TIMEOUT, &cancel, &mut progress),
+    )
 }
 
 /// Opzioni meno comuni di [`run_raw`].
@@ -173,15 +178,9 @@ fn is_auth_error(message: &str) -> bool {
     PATTERNS.iter().any(|p| lower.contains(p))
 }
 
-fn run_raw(
-    dir: &Path,
-    args: &[&str],
-    extra: Extra<'_>,
-    timeout: Duration,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<u8>, GitError> {
+fn run_raw(dir: &Path, args: &[&str], extra: Extra<'_>, net: &mut Net<'_>) -> Result<Vec<u8>, GitError> {
     let Extra { stdin, env, probe } = extra;
+    let (timeout, cancel) = (net.timeout, net.cancel);
     let mut cmd = command(dir);
     cmd.args(args)
         .envs(env.iter().copied())
@@ -248,7 +247,7 @@ fn run_raw(
     let mut lines: Vec<String> = Vec::new();
     let status = loop {
         for line in rx.try_iter() {
-            progress(parse_progress(&line));
+            (net.progress)(parse_progress(&line));
             lines.push(line);
         }
         if let Some(status) = child.try_wait().map_err(GitError::command)? {

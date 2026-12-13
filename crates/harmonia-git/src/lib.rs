@@ -125,6 +125,37 @@ pub struct LogOutcome {
     pub cancelled: bool,
 }
 
+/// Come eseguire un comando `git` lungo (di solito di rete): il processo termina se `cancel` scatta o dopo
+/// `timeout`; le righe di avanzamento arrivano a `progress`.
+pub struct Net<'a> {
+    pub timeout: std::time::Duration,
+    pub cancel: &'a Cancel,
+    pub progress: &'a mut dyn FnMut(Progress),
+}
+
+impl<'a> Net<'a> {
+    pub fn new(
+        timeout: std::time::Duration,
+        cancel: &'a Cancel,
+        progress: &'a mut dyn FnMut(Progress),
+    ) -> Self {
+        Self {
+            timeout,
+            cancel,
+            progress,
+        }
+    }
+}
+
+impl std::fmt::Debug for Net<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Net")
+            .field("timeout", &self.timeout)
+            .field("cancel", &self.cancel)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Operazioni Git su un repository. Implementazioni: [`GixBackend`]; in futuro `git2` e CLI per le scritture
 /// e la rete, dietro la stessa interfaccia.
 pub trait GitBackend: Send + Sync + std::fmt::Debug {
@@ -153,15 +184,8 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Momento dell'ultimo fetch (modifica di `FETCH_HEAD`), se mai eseguito.
     fn last_fetch(&self, repo: &RepoHandle) -> Option<std::time::SystemTime>;
 
-    /// `git fetch --all` con la CLI (autenticazione, proxy e hook dell'utente). Termina il processo se
-    /// `cancel` scatta o dopo `timeout`. Senza remote configurati: [`GitError::NoRemote`].
-    fn fetch(
-        &self,
-        repo: &RepoHandle,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<FetchSummary, GitError>;
+    /// `git fetch --all` con la CLI (autenticazione, proxy e hook dell'utente). Senza remote configurati: [`GitError::NoRemote`].
+    fn fetch(&self, repo: &RepoHandle, net: &mut Net<'_>) -> Result<FetchSummary, GitError>;
 
     // --- Working copy (scritture locali, via CLI `git`) ---
 
@@ -427,9 +451,7 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         &self,
         repo: &RepoHandle,
         remote: &str,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<FetchSummary, GitError>;
 
     fn divergence_between(&self, repo: &RepoHandle, local: &str, other: &str) -> Option<Divergence>;
@@ -439,15 +461,8 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn reflog(&self, repo: &RepoHandle, reference: &str, limit: usize) -> Result<Vec<ReflogEntry>, GitError>;
 
     /// Pubblica un tag sul remote indicato.
-    fn push_tag(
-        &self,
-        repo: &RepoHandle,
-        remote: &str,
-        tag: &str,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<(), GitError>;
+    fn push_tag(&self, repo: &RepoHandle, remote: &str, tag: &str, net: &mut Net<'_>)
+    -> Result<(), GitError>;
 
     /// **Distruttivo**: elimina il tag dal remote indicato (chi lo ha già scaricato lo conserva).
     fn delete_remote_tag(
@@ -455,9 +470,7 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         repo: &RepoHandle,
         remote: &str,
         tag: &str,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError>;
 
     /// `git clone url dest` (eventualmente su `branch`). Non richiede un repository esistente.
@@ -466,28 +479,12 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         url: &str,
         dest: &Path,
         branch: Option<&str>,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError>;
 
-    fn pull(
-        &self,
-        repo: &RepoHandle,
-        options: &PullOptions,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<(), GitError>;
+    fn pull(&self, repo: &RepoHandle, options: &PullOptions, net: &mut Net<'_>) -> Result<(), GitError>;
 
-    fn push(
-        &self,
-        repo: &RepoHandle,
-        options: &PushOptions,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<(), GitError>;
+    fn push(&self, repo: &RepoHandle, options: &PushOptions, net: &mut Net<'_>) -> Result<(), GitError>;
 
     /// Pubblica più branch locali su `remote` con un solo `git push`; quelli con `set_upstream` diventano tracciati.
     #[allow(clippy::too_many_arguments)]
@@ -497,9 +494,7 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         remote: &str,
         branches: &[BranchPair],
         force_with_lease: bool,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError>;
 
     /// Aggiorna in solo fast-forward branch locali **non estratti** dai loro branch su `remote`, con un solo
@@ -510,9 +505,7 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         repo: &RepoHandle,
         remote: &str,
         branches: &[BranchPair],
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError>;
 
     /// Per ogni path (relativo alla working tree) dice se è escluso da `.gitignore`, `info/exclude` o

@@ -11,7 +11,7 @@ use fixture::Fixture;
 use harmonia_core::diff::LineKind;
 use harmonia_core::patch::{Direction, FilePatch, HunkSelection};
 use harmonia_core::repo::{CommitOptions, GitPath, PatchTarget};
-use harmonia_git::{GitBackend, GitError};
+use harmonia_git::{GitBackend, GitError, Net};
 
 fn gp(p: &str) -> GitPath {
     GitPath::new(p.as_bytes().to_vec())
@@ -431,9 +431,7 @@ fn pull_modes() {
     b.pull(
         &h,
         &PullOptions::upstream(PullMode::FastForwardOnly),
-        t,
-        &c,
-        &mut |_| {},
+        &mut Net::new(t, &c, &mut |_| {}),
     )
     .unwrap();
     assert_eq!(fx.rev("work", "HEAD"), fx.rev("other", "HEAD"), "fast-forward");
@@ -446,17 +444,19 @@ fn pull_modes() {
         b.pull(
             &h,
             &PullOptions::upstream(PullMode::FastForwardOnly),
-            t,
-            &c,
-            &mut |_| {}
+            &mut Net::new(t, &c, &mut |_| {})
         )
         .is_err()
     );
     assert_eq!(fx.rev("work", "HEAD"), local, "ff-only fallito: HEAD invariato");
 
     // Rebase: storia lineare, il commit locale sopra quello remoto.
-    b.pull(&h, &PullOptions::upstream(PullMode::Rebase), t, &c, &mut |_| {})
-        .unwrap();
+    b.pull(
+        &h,
+        &PullOptions::upstream(PullMode::Rebase),
+        &mut Net::new(t, &c, &mut |_| {}),
+    )
+    .unwrap();
     assert_eq!(
         fx.git("work", &["rev-list", "--merges", "--count", "HEAD"])
             .trim(),
@@ -470,8 +470,12 @@ fn pull_modes() {
     publish_from_other(&fx, "r3.txt", "remoto 3");
     fx.write("work/l2.txt", "locale 2\n");
     fx.commit_all("work", "locale 2");
-    b.pull(&h, &PullOptions::upstream(PullMode::Merge), t, &c, &mut |_| {})
-        .unwrap();
+    b.pull(
+        &h,
+        &PullOptions::upstream(PullMode::Merge),
+        &mut Net::new(t, &c, &mut |_| {}),
+    )
+    .unwrap();
     assert_eq!(
         fx.git("work", &["rev-list", "--merges", "--count", "HEAD"])
             .trim(),
@@ -497,7 +501,7 @@ fn push_upstream_rejection_and_force_with_lease() {
         target: Some(RemoteTarget::new("origin", "feature")),
         set_upstream: true,
     };
-    b.push(&h, &opts, t, &c, &mut |_| {}).unwrap();
+    b.push(&h, &opts, &mut Net::new(t, &c, &mut |_| {})).unwrap();
     assert_eq!(
         fx.git("work", &["rev-parse", "--abbrev-ref", "feature@{upstream}"])
             .trim(),
@@ -509,7 +513,7 @@ fn push_upstream_rejection_and_force_with_lease() {
     publish_from_other(&fx, "r.txt", "remoto");
     fx.write("work/l.txt", "locale\n");
     let local = fx.commit_all("work", "locale");
-    match b.push(&h, &PushOptions::default(), t, &c, &mut |_| {}) {
+    match b.push(&h, &PushOptions::default(), &mut Net::new(t, &c, &mut |_| {})) {
         Err(GitError::Command(msg)) => assert!(!msg.is_empty()),
         other => panic!("atteso rifiuto, ottenuto {other:?}"),
     }
@@ -519,7 +523,7 @@ fn push_upstream_rejection_and_force_with_lease() {
         force_with_lease: true,
         ..PushOptions::default()
     };
-    b.push(&h, &force, t, &c, &mut |_| {}).unwrap();
+    b.push(&h, &force, &mut Net::new(t, &c, &mut |_| {})).unwrap();
     assert_eq!(
         fx.git("remote.git", &["rev-parse", "main"]).trim(),
         local.to_string()
@@ -556,9 +560,11 @@ fn remote_lifecycle() {
         .fetch_remote(
             &h,
             "fork",
-            std::time::Duration::from_secs(60),
-            &Default::default(),
-            &mut |_| {},
+            &mut Net::new(
+                std::time::Duration::from_secs(60),
+                &Default::default(),
+                &mut |_| {},
+            ),
         )
         .unwrap();
     assert!(!summary.is_empty(), "il fetch riporta i branch nuovi");

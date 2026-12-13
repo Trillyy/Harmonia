@@ -12,9 +12,9 @@ use harmonia_core::repo::{
     RebaseAction, RebaseStep, RepoHandle, ResetMode, Sequence,
 };
 
-use crate::GitError;
 use crate::cli::{run, run_local, run_local_env, run_probe};
 use crate::write::{literal, with_paths};
+use crate::{GitError, Net};
 
 /// Limite di sicurezza per una ricerca nel corpo dei messaggi.
 const GREP_TIMEOUT: Duration = Duration::from_secs(600);
@@ -349,9 +349,7 @@ pub(crate) fn mergetool(repo: &RepoHandle, path: &GitPath, cancel: &Cancel) -> R
     run(
         dir(repo)?,
         &["mergetool", "--no-prompt", "--", spec.as_str()],
-        MERGETOOL_TIMEOUT,
-        cancel,
-        &mut |_| {},
+        &mut Net::new(MERGETOOL_TIMEOUT, cancel, &mut |_| {}),
     )
     .map(|_| ())
 }
@@ -441,7 +439,7 @@ pub(crate) fn commits_touching(repo: &RepoHandle, path: &str, cancel: &Cancel) -
     // `:(top)`: il percorso è relativo alla radice del repo; `:(literal)` niente glob, come lo scrive l'utente.
     let spec = format!(":(top,literal){}", path.trim_matches('/'));
     let args = ["log", "--all", "--format=%H", "--", spec.as_str()];
-    let out = run(&dir, &args, GREP_TIMEOUT, cancel, &mut |_| {})?;
+    let out = run(&dir, &args, &mut Net::new(GREP_TIMEOUT, cancel, &mut |_| {}))?;
     Ok(out.lines().filter_map(|l| parse_oid(l.trim())).collect())
 }
 
@@ -511,7 +509,11 @@ pub(crate) fn blame(
         "--",
         spec.as_str(),
     ];
-    let out = run(dir(repo)?, &args, BLAME_TIMEOUT, cancel, &mut |_| {})?;
+    let out = run(
+        dir(repo)?,
+        &args,
+        &mut Net::new(BLAME_TIMEOUT, cancel, &mut |_| {}),
+    )?;
     let mut lines = Vec::new();
     let (mut commit, mut author, mut time, mut summary) = (None, String::new(), 0i64, String::new());
     for line in out.lines() {
@@ -562,7 +564,7 @@ pub(crate) fn grep_log(
     let mut args = vec!["log", "--all", "-i", "-F", "--all-match"];
     args.extend(patterns.iter().map(String::as_str));
     args.extend([max.as_str(), "--format=%H%x00%an%x00%ct%x00%s"]);
-    let out = run(&dir, &args, GREP_TIMEOUT, cancel, &mut |_| {})?;
+    let out = run(&dir, &args, &mut Net::new(GREP_TIMEOUT, cancel, &mut |_| {}))?;
     Ok(out
         .lines()
         .filter_map(|line| {

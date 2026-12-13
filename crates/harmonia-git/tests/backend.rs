@@ -10,7 +10,7 @@ use fixture::Fixture;
 use harmonia_core::diff::{DiffContent, DiffRow, LineKind};
 use harmonia_core::history::CommitOrder;
 use harmonia_core::repo::{Cancel, Change, Divergence, Head, InProgress};
-use harmonia_git::{GitBackend, GitError, LogEvent, LogQuery};
+use harmonia_git::{GitBackend, GitError, LogEvent, LogQuery, Net};
 
 /// Stato dei file come mappa `path → (staged, unstaged, conflitto)` con le lettere di `git status --short`.
 fn status_map(
@@ -489,33 +489,36 @@ fn fetch_reports_remote_ref_changes_and_errors() {
     let mut progress_lines = 0;
     let timeout = Duration::from_secs(60);
     let summary = backend
-        .fetch(&handle, timeout, &Cancel::default(), &mut |_| progress_lines += 1)
+        .fetch(
+            &handle,
+            &mut Net::new(timeout, &Cancel::default(), &mut |_| progress_lines += 1),
+        )
         .unwrap();
     assert_eq!((summary.new, summary.updated, summary.deleted), (1, 1, 0));
     assert!(progress_lines > 0, "il progresso di git viene inoltrato");
     assert!(backend.last_fetch(&handle).is_some());
     let again = backend
-        .fetch(&handle, timeout, &Cancel::default(), &mut |_| {})
+        .fetch(&handle, &mut Net::new(timeout, &Cancel::default(), &mut |_| {}))
         .unwrap();
     assert!(again.is_empty(), "secondo fetch: nessuna novità");
 
     let cancelled = Cancel::default();
     cancelled.cancel();
     assert!(matches!(
-        backend.fetch(&handle, timeout, &cancelled, &mut |_| {}),
+        backend.fetch(&handle, &mut Net::new(timeout, &cancelled, &mut |_| {})),
         Err(GitError::Cancelled)
     ));
 
     fx.init("solo");
     let (_, solo) = fx.open("solo");
     assert!(matches!(
-        backend.fetch(&solo, timeout, &Cancel::default(), &mut |_| {}),
+        backend.fetch(&solo, &mut Net::new(timeout, &Cancel::default(), &mut |_| {})),
         Err(GitError::NoRemote)
     ));
 
     let missing = fx.path("non-esiste.git");
     fx.git("solo", &["remote", "add", "origin", &missing.to_string_lossy()]);
-    match backend.fetch(&solo, timeout, &Cancel::default(), &mut |_| {}) {
+    match backend.fetch(&solo, &mut Net::new(timeout, &Cancel::default(), &mut |_| {})) {
         Err(GitError::Command(message)) => {
             assert!(!message.is_empty() && !message.contains('%'), "{message}")
         }

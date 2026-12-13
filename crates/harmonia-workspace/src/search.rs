@@ -564,7 +564,7 @@ pub fn timeline_op(
     until: i64,
     limit: usize,
 ) -> Arc<RepoOp<Vec<CommitSummary>>> {
-    with_repo(backend, move |b, repo, _, _, _| {
+    with_repo(backend, move |b, repo, _, _| {
         Ok(outcome(b.commits_between(repo, since, until, limit)))
     })
 }
@@ -577,7 +577,7 @@ pub fn grep_op(
     authors: Vec<String>,
     limit: usize,
 ) -> Arc<RepoOp<Vec<CommitSummary>>> {
-    with_repo(backend, move |b, repo, _, cancel, _| {
-        Ok(outcome(b.grep_log(repo, &words, &authors, limit, cancel)))
+    with_repo(backend, move |b, repo, _, net| {
+        Ok(outcome(b.grep_log(repo, &words, &authors, limit, net.cancel)))
     })
 }

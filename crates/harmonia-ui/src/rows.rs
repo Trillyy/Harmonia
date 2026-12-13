@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use egui::{Painter, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
@@ -62,6 +62,30 @@ impl RowArea {
                 continue;
             };
             self.painter.rect_filled(self.row_rect(row), 0.0, fill);
+        }
+    }
+}
+
+/// Intestazione delle colonne, fissa sopra una lista: area, sfondo e font comuni a tutte le liste.
+pub struct HeaderArea {
+    pub rect: Rect,
+    pub response: Response,
+    pub painter: Painter,
+    pub font: FontId,
+}
+
+impl HeaderArea {
+    pub fn new(ui: &mut Ui, theme: &Theme) -> Self {
+        let height = (theme.typography.size * 1.9).round();
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let painter = ui.painter_at(rect);
+        let line = Stroke::new(1.0, theme.ui.border);
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, line);
+        Self {
+            rect,
+            response,
+            painter,
+            font: FontId::proportional((theme.typography.size * 0.9).round()),
         }
     }
 }

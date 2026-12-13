@@ -15,10 +15,10 @@ use std::collections::HashMap;
 
 use harmonia_core::repo::{
     BisectMark, BisectStep, BlameLine, Cancel, CommitSummary, Divergence, FetchSummary, FileCommit, GitPath,
-    Head, InProgress, Integration, Progress, Refs, RepoHandle, RepoStatus, Sequence, Upstream,
+    Head, InProgress, Integration, Refs, RepoHandle, RepoStatus, Sequence, Upstream,
 };
 
-use crate::{GitBackend, GitError, LogEvent, LogOutcome, LogQuery, cli};
+use crate::{GitBackend, GitError, LogEvent, LogOutcome, LogQuery, Net, cli};
 
 /// Cache degli oggetti per thread: walk e decodifica rileggono gli stessi commit.
 const OBJECT_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -112,9 +112,7 @@ impl GixBackend {
         &self,
         handle: &RepoHandle,
         remote: Option<&str>,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<FetchSummary, GitError> {
         let repo = Self::repo(handle)?;
         if repo.remote_names().is_empty() {
@@ -126,7 +124,7 @@ impl GixBackend {
             None => vec!["fetch", "--all", "--progress"],
             Some(r) => vec!["fetch", "--progress", "--", r],
         };
-        crate::cli::run(dir, &args, timeout, cancel, progress)?;
+        crate::cli::run(dir, &args, net)?;
         // Si riapre il repository: i ref scritti dal processo git vanno riletti da disco.
         let after = remote_tips(&Self::repo(handle)?)?;
         Ok(compare_tips(&before, &after))
@@ -384,25 +382,17 @@ impl GitBackend for GixBackend {
             .ok()
     }
 
-    fn fetch(
-        &self,
-        handle: &RepoHandle,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
-    ) -> Result<FetchSummary, GitError> {
-        self.fetch_from(handle, None, timeout, cancel, progress)
+    fn fetch(&self, handle: &RepoHandle, net: &mut Net<'_>) -> Result<FetchSummary, GitError> {
+        self.fetch_from(handle, None, net)
     }
 
     fn fetch_remote(
         &self,
         handle: &RepoHandle,
         remote: &str,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<FetchSummary, GitError> {
-        self.fetch_from(handle, Some(remote), timeout, cancel, progress)
+        self.fetch_from(handle, Some(remote), net)
     }
 
     fn working_patch_with(
@@ -759,11 +749,9 @@ impl GitBackend for GixBackend {
         handle: &RepoHandle,
         remote: &str,
         tag: &str,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError> {
-        crate::write::push_tag(handle, remote, tag, timeout, cancel, progress)
+        crate::write::push_tag(handle, remote, tag, net)
     }
 
     fn delete_remote_tag(
@@ -771,11 +759,9 @@ impl GitBackend for GixBackend {
         handle: &RepoHandle,
         remote: &str,
         tag: &str,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError> {
-        crate::write::delete_remote_tag(handle, remote, tag, timeout, cancel, progress)
+        crate::write::delete_remote_tag(handle, remote, tag, net)
     }
 
     fn clone_repo(
@@ -783,22 +769,18 @@ impl GitBackend for GixBackend {
         url: &str,
         dest: &Path,
         branch: Option<&str>,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError> {
-        crate::write::clone(url, dest, branch, timeout, cancel, progress)
+        crate::write::clone(url, dest, branch, net)
     }
 
     fn pull(
         &self,
         handle: &RepoHandle,
         options: &harmonia_core::repo::PullOptions,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError> {
-        crate::write::pull(handle, options, timeout, cancel, progress)
+        crate::write::pull(handle, options, net)
     }
 
     fn divergence_between(&self, handle: &RepoHandle, local: &str, other: &str) -> Option<Divergence> {
@@ -918,11 +900,9 @@ impl GitBackend for GixBackend {
         &self,
         handle: &RepoHandle,
         options: &harmonia_core::repo::PushOptions,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError> {
-        crate::write::push(handle, options, timeout, cancel, progress)
+        crate::write::push(handle, options, net)
     }
 
     fn push_branches(
@@ -931,19 +911,9 @@ impl GitBackend for GixBackend {
         remote: &str,
         branches: &[harmonia_core::repo::BranchPair],
         force_with_lease: bool,
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError> {
-        crate::write::push_branches(
-            handle,
-            remote,
-            branches,
-            force_with_lease,
-            timeout,
-            cancel,
-            progress,
-        )
+        crate::write::push_branches(handle, remote, branches, force_with_lease, net)
     }
 
     fn fast_forward_branches(
@@ -951,11 +921,9 @@ impl GitBackend for GixBackend {
         handle: &RepoHandle,
         remote: &str,
         branches: &[harmonia_core::repo::BranchPair],
-        timeout: std::time::Duration,
-        cancel: &Cancel,
-        progress: &mut dyn FnMut(Progress),
+        net: &mut Net<'_>,
     ) -> Result<(), GitError> {
-        crate::write::fast_forward_branches(handle, remote, branches, timeout, cancel, progress)
+        crate::write::fast_forward_branches(handle, remote, branches, net)
     }
 
     fn ignored(&self, handle: &RepoHandle, paths: &[std::path::PathBuf]) -> Result<Vec<bool>, GitError> {

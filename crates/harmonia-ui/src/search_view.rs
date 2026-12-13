@@ -18,7 +18,7 @@ use harmonia_workspace::model::same_path;
 use harmonia_workspace::search::{self, Query, RepoIndex, Results};
 use harmonia_workspace::{Bulk, JobRunner, Outcome, RepoEntry};
 
-use crate::history_view::{Column, header, place};
+use crate::history_view::{Column, CommitCells, header, place};
 use crate::list_nav;
 use crate::rows::RowArea;
 use crate::task::Task;
@@ -693,7 +693,6 @@ fn results_table(
 
                 let placed = place(&columns, rect.right() - 8.0);
                 let message_end = placed.first().map_or(rect.right() - 8.0, |(_, x, _)| x - 12.0);
-                let muted = theme.ui.text_muted;
                 for i in range.clone() {
                     let row = &rows[i];
                     let r = area.row_rect(i);
@@ -707,15 +706,13 @@ fn results_table(
                         font.clone(),
                         theme.ui.text,
                     );
-                    for &(column, x, w) in &placed {
-                        let (text, font, color) = match column {
-                            Column::Repo => (row.repo.name(), &font, theme.ui.text_strong),
-                            Column::Author => (row.commit.author.clone(), &font, muted),
-                            Column::Date => (tr().format_date_time(row.commit.time), &font, muted),
-                            Column::Sha => (row.commit.id.short(8), &mono, muted),
-                        };
-                        crate::layout::elided_text(painter, pos2(x, cy), w - 8.0, text, font.clone(), color);
-                    }
+                    let cells = CommitCells {
+                        repo: Some(&row.repo),
+                        author: &row.commit.author,
+                        time: row.commit.time,
+                        id: &row.commit.id,
+                    };
+                    cells.paint(painter, theme, &placed, cy, &font, &mono);
                 }
             });
         ui.data_mut(|d| {

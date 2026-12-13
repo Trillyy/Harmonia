@@ -7,18 +7,19 @@ use harmonia_core::sync;
 use harmonia_i18n::tr;
 use std::sync::Arc;
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, Vec2, pos2, vec2};
 use harmonia_core::graph::{Anchor, EdgeKind};
 use harmonia_core::history::{CommitOrder, History, LoadState};
 use harmonia_core::repo::RepoHandle;
-use harmonia_core::{RefKind, RefLabel};
+use harmonia_core::{Oid, RefKind, RefLabel};
 use harmonia_git::history::HistoryLoader;
 use harmonia_git::{GitBackend, LogQuery};
 use harmonia_theme::Theme;
+use harmonia_workspace::RepoEntry;
 
 use crate::history_filter::HistoryFilter;
 use crate::list_nav;
-use crate::rows::{Resize, RowArea, column_separator};
+use crate::rows::{HeaderArea, Resize, RowArea, column_separator};
 
 /// Ricaricamento in corso: la lista mostrata resta quella di prima finché questo non ha letto abbastanza righe da
 /// prenderne il posto senza spostare la vista.
@@ -732,15 +733,13 @@ impl HistoryView {
                         font.clone(),
                         theme.ui.text,
                     );
-                    for &(column, x, w) in &placed {
-                        let (text, font) = match column {
-                            Column::Repo => continue,
-                            Column::Author => (h.author(row).to_owned(), &font),
-                            Column::Date => (tr().format_date_time(row.time), &font),
-                            Column::Sha => (row.id.short(8), &mono),
-                        };
-                        crate::layout::elided_text(painter, pos2(x, cy), w - 8.0, text, font.clone(), muted);
-                    }
+                    let cells = CommitCells {
+                        repo: None,
+                        author: h.author(row),
+                        time: row.time,
+                        id: &row.id,
+                    };
+                    cells.paint(painter, theme, &placed, cy, &font, &mono);
                 }
             });
             self.view = list_nav::View::of(&output);
@@ -866,20 +865,54 @@ pub(crate) fn place(columns: &[(Column, f32)], right: f32) -> Vec<(Column, f32, 
     out
 }
 
+/// Contenuto delle colonne a destra del messaggio, per la riga di un commit.
+pub(crate) struct CommitCells<'a> {
+    /// Solo nelle liste di più repo.
+    pub repo: Option<&'a RepoEntry>,
+    pub author: &'a str,
+    /// Secondi Unix.
+    pub time: i64,
+    pub id: &'a Oid,
+}
+
+impl CommitCells<'_> {
+    /// Disegna le colonne `placed` (vedi [`place`]) centrate in verticale su `cy`.
+    pub(crate) fn paint(
+        &self,
+        painter: &egui::Painter,
+        theme: &Theme,
+        placed: &[(Column, f32, f32)],
+        cy: f32,
+        font: &FontId,
+        mono: &FontId,
+    ) {
+        let muted = theme.ui.text_muted;
+        for &(column, x, w) in placed {
+            let (text, font, color) = match column {
+                Column::Repo => match self.repo {
+                    Some(repo) => (repo.name(), font, theme.ui.text_strong),
+                    None => continue,
+                },
+                Column::Author => (self.author.to_owned(), font, muted),
+                Column::Date => (tr().format_date_time(self.time), font, muted),
+                Column::Sha => (self.id.short(8), mono, muted),
+            };
+            crate::layout::elided_text(painter, pos2(x, cy), w - 8.0, text, font.clone(), color);
+        }
+    }
+}
+
 /// Intestazione delle colonne, fissa sopra la lista. I separatori si trascinano per cambiare la larghezza della
 /// colonna alla loro destra (doppio clic: larghezza iniziale); col tasto destro si scelgono le colonne visibili.
 pub(crate) fn header(ui: &mut egui::Ui, theme: &Theme, set: &[Column], columns: &[(Column, f32)]) {
     let ctx = ui.ctx().clone();
-    let height = (theme.typography.size * 1.9).round();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    let painter = ui.painter_at(rect);
+    let HeaderArea {
+        rect,
+        response,
+        painter,
+        font,
+    } = HeaderArea::new(ui, theme);
     let (muted, cy) = (theme.ui.text_muted, rect.center().y);
-    let font = FontId::proportional((theme.typography.size * 0.9).round());
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, theme.ui.border),
-    );
     painter.text(
         pos2(rect.left() + 8.0, cy),
         Align2::LEFT_CENTER,

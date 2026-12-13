@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use harmonia_core::repo::{
     BranchPair, Cancel, CommitSummary, FetchSummary, Head, Progress, RepoHandle, RepoStatus,
 };
-use harmonia_git::{BranchNames, GitBackend, GitError};
+use harmonia_git::{BranchNames, GitBackend, GitError, Net};
 
 use crate::bulk::{Outcome, RepoOp};
 use crate::model::RepoEntry;
@@ -32,16 +32,11 @@ pub fn network_timeout() -> Duration {
 /// Esito che interrompe un'operazione prima del risultato: saltato o fallito.
 pub(crate) type Stop = Outcome<std::convert::Infallible>;
 
-/// Esegue `f` dopo aver aperto il repo; gli `Err` intermedi diventano l'esito.
+/// Esegue `f` dopo aver aperto il repo, con il timeout di rete delle impostazioni; gli `Err` intermedi diventano
+/// l'esito.
 pub(crate) fn with_repo<T: 'static>(
     backend: Arc<dyn GitBackend>,
-    f: impl Fn(
-        &dyn GitBackend,
-        &RepoHandle,
-        &RepoEntry,
-        &Cancel,
-        &mut dyn FnMut(Progress),
-    ) -> Result<Outcome<T>, Stop>
+    f: impl Fn(&dyn GitBackend, &RepoHandle, &RepoEntry, &mut Net<'_>) -> Result<Outcome<T>, Stop>
     + Send
     + Sync
     + 'static,
@@ -54,8 +49,9 @@ pub(crate) fn with_repo<T: 'static>(
             if let Err(skip) = rules::folder(entry, entry.path.exists()) {
                 return skip.into();
             }
+            let net = &mut Net::new(network_timeout(), cancel, progress);
             match backend.open(&entry.path) {
-                Ok(repo) => match f(backend.as_ref(), &repo, entry, cancel, progress) {
+                Ok(repo) => match f(backend.as_ref(), &repo, entry, net) {
                     Ok(done) => done,
                     Err(Outcome::Skipped(why)) => Outcome::Skipped(why),
                     Err(Outcome::Failed(error)) => Outcome::Failed(error),
@@ -107,7 +103,7 @@ impl RepoSnapshot {
 
 /// Lettura dello stato per la dashboard (non esclusiva: non modifica il repo).
 pub fn snapshot_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<RepoSnapshot>> {
-    with_repo(backend, |b, repo, _, _, _| {
+    with_repo(backend, |b, repo, _, _| {
         let started = Instant::now();
         let status = b
             .status_sequential(repo)
@@ -137,11 +133,8 @@ pub fn describe_fetch(s: &FetchSummary) -> String {
 
 /// Fetch di tutti i remote di un repo.
 pub fn fetch_text_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
-    with_repo(backend, |b, repo, _, cancel, progress| {
-        Ok(outcome(
-            b.fetch(repo, network_timeout(), cancel, progress)
-                .map(|s| describe_fetch(&s)),
-        ))
+    with_repo(backend, |b, repo, _, net| {
+        Ok(outcome(b.fetch(repo, net).map(|s| describe_fetch(&s))))
     })
 }
 
@@ -150,26 +143,22 @@ pub fn pull_op(
     backend: Arc<dyn GitBackend>,
     options: harmonia_core::repo::PullOptions,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         let text = match &options.source {
             Some(s) => tr().out_updated_from(&s.full_name()),
             None => tr().out_updated().into(),
         };
-        Ok(outcome(
-            b.pull(repo, &options, network_timeout(), cancel, progress)
-                .map(|()| text),
-        ))
+        Ok(outcome(b.pull(repo, &options, net).map(|()| text)))
     })
 }
 
 pub fn fetch_remote_text_op(backend: Arc<dyn GitBackend>, remote: String) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         if !names(b, repo)?.remotes.contains(&remote) {
             return Ok(Outcome::Skipped(tr().out_remote_missing(&remote)));
         }
         Ok(outcome(
-            b.fetch_remote(repo, &remote, network_timeout(), cancel, progress)
-                .map(|s| describe_fetch(&s)),
+            b.fetch_remote(repo, &remote, net).map(|s| describe_fetch(&s)),
         ))
     })
 }
@@ -179,10 +168,9 @@ pub fn push_op(
     backend: Arc<dyn GitBackend>,
     options: harmonia_core::repo::PushOptions,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         Ok(outcome(
-            b.push(repo, &options, network_timeout(), cancel, progress)
-                .map(|()| tr().out_published().into()),
+            b.push(repo, &options, net).map(|()| tr().out_published().into()),
         ))
     })
 }
@@ -194,16 +182,8 @@ pub fn push_branches_op(
     branches: Vec<BranchPair>,
     force_with_lease: bool,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
-        let pushed = b.push_branches(
-            repo,
-            &remote,
-            &branches,
-            force_with_lease,
-            network_timeout(),
-            cancel,
-            progress,
-        );
+    with_repo(backend, move |b, repo, _, net| {
+        let pushed = b.push_branches(repo, &remote, &branches, force_with_lease, net);
         Ok(outcome(
             pushed.map(|()| tr().out_branches_published(&branch_list(&branches))),
         ))
@@ -218,18 +198,16 @@ pub fn pull_branches_op(
     remote: String,
     others: Vec<BranchPair>,
 ) -> Arc<RepoOp<String>> {
-    with_repo(backend, move |b, repo, _, cancel, progress| {
+    with_repo(backend, move |b, repo, _, net| {
         let mut updated: Vec<&str> = Vec::new();
         if let Some((name, options)) = &current {
-            if let Err(e) = b.pull(repo, options, network_timeout(), cancel, progress) {
+            if let Err(e) = b.pull(repo, options, net) {
                 return Ok(outcome(Err(e)));
             }
             updated.push(name);
         }
         if !others.is_empty() {
-            if let Err(e) =
-                b.fast_forward_branches(repo, &remote, &others, network_timeout(), cancel, progress)
-            {
+            if let Err(e) = b.fast_forward_branches(repo, &remote, &others, net) {
                 return Ok(match outcome(Err(e)) {
                     Outcome::Failed(msg) if !updated.is_empty() => Outcome::Failed(format!(
                         "{}\n{msg}",

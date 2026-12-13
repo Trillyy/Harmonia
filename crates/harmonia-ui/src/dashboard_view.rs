@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use egui::{Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, UiBuilder, pos2, vec2};
+use egui::{Align, Align2, FontId, Layout, Rect, RichText, Sense, UiBuilder, pos2};
 use harmonia_core::repo::{Cancel, Progress};
 use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
@@ -21,7 +21,7 @@ use harmonia_workspace::ops::{RepoSnapshot, snapshot_op};
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry, Workspace, WorkspaceId};
 
 use crate::repo_watch::RepoWatch;
-use crate::rows::{Resize, RowArea, column_separator};
+use crate::rows::{HeaderArea, Resize, RowArea, column_separator};
 use crate::task::Task;
 use crate::widgets::text_field;
 
@@ -831,16 +831,13 @@ fn place(ctx: &egui::Context, cols: &[Col], left: f32, right: f32) -> Vec<(Col, 
 /// scegliere le colonne visibili.
 fn list_header(ui: &mut egui::Ui, theme: &Theme, cols: &[Col], sort: &mut (SortKey, bool)) {
     let ctx = ui.ctx().clone();
-    let height = (theme.typography.size * 1.9).round();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    let painter = ui.painter_at(rect);
+    let HeaderArea {
+        rect,
+        response,
+        painter,
+        font,
+    } = HeaderArea::new(ui, theme);
     let (muted, cy) = (theme.ui.text_muted, rect.center().y);
-    let font = FontId::proportional((theme.typography.size * 0.9).round());
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, theme.ui.border),
-    );
     let placed = place(&ctx, cols, rect.left() + 8.0, rect.right() - 8.0);
     let last = placed.len().saturating_sub(1);
     for (i, &(col, x, w)) in placed.iter().enumerate() {

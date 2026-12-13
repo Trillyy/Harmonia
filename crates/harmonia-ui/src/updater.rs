@@ -263,19 +263,15 @@ impl Updater {
                     State::UpToDate => {
                         ui.label(tr().update_up_to_date(current));
                         ui.add_space(8.0);
-                        if ui.button(tr().report_close()).clicked() {
-                            close = true;
-                        }
+                        close |= close_button(ui);
                     }
                     State::CheckFailed(error) => {
-                        ui.label(RichText::new(tr().update_failed()).color(theme.ui.error));
-                        let detail = if !harmonia_update::is_configured() {
-                            tr().update_not_configured().to_owned()
+                        let detail = if harmonia_update::is_configured() {
+                            error.as_str()
                         } else {
-                            error.clone()
+                            tr().update_not_configured()
                         };
-                        ui.label(RichText::new(detail).small().color(muted));
-                        ui.add_space(8.0);
+                        error_label(ui, theme, tr().update_failed(), detail);
                         ui.horizontal(|ui| {
                             if ui.button(tr().update_retry()).clicked() {
                                 next = Some(State::Checking {
@@ -283,9 +279,7 @@ impl Updater {
                                     manual: true,
                                 });
                             }
-                            if ui.button(tr().report_close()).clicked() {
-                                close = true;
-                            }
+                            close |= close_button(ui);
                         });
                     }
                     State::Available(a) => {
@@ -303,11 +297,7 @@ impl Updater {
                                         next = Some(start_download(ctx, a.clone()));
                                     }
                                 }
-                                InstallKind::Manual => {
-                                    if ui.button(tr().update_open_page()).clicked() {
-                                        ctx.open_url(egui::OpenUrl::new_tab(harmonia_update::RELEASES_PAGE));
-                                    }
-                                }
+                                InstallKind::Manual => open_page_button(ui),
                             }
                             if ui.button(tr().update_skip()).clicked() {
                                 settings.skipped_version = Some(a.version.clone());
@@ -336,19 +326,13 @@ impl Updater {
                         }
                     }
                     State::DownloadFailed(a, error) => {
-                        ui.label(RichText::new(tr().update_download_failed()).color(theme.ui.error));
-                        ui.label(RichText::new(error.as_str()).small().color(muted));
-                        ui.add_space(8.0);
+                        error_label(ui, theme, tr().update_download_failed(), error);
                         ui.horizontal(|ui| {
                             if ui.button(tr().update_retry()).clicked() {
                                 next = Some(start_download(ctx, a.clone()));
                             }
-                            if ui.button(tr().update_open_page()).clicked() {
-                                ctx.open_url(egui::OpenUrl::new_tab(harmonia_update::RELEASES_PAGE));
-                            }
-                            if ui.button(tr().report_close()).clicked() {
-                                close = true;
-                            }
+                            open_page_button(ui);
+                            close |= close_button(ui);
                         });
                     }
                     State::Ready(downloaded) => {
@@ -370,16 +354,10 @@ impl Updater {
                         });
                     }
                     State::InstallFailed(error) => {
-                        ui.label(RichText::new(tr().update_install_failed()).color(theme.ui.error));
-                        ui.label(RichText::new(error.as_str()).small().color(muted));
-                        ui.add_space(8.0);
+                        error_label(ui, theme, tr().update_install_failed(), error);
                         ui.horizontal(|ui| {
-                            if ui.button(tr().update_open_page()).clicked() {
-                                ctx.open_url(egui::OpenUrl::new_tab(harmonia_update::RELEASES_PAGE));
-                            }
-                            if ui.button(tr().report_close()).clicked() {
-                                close = true;
-                            }
+                            open_page_button(ui);
+                            close |= close_button(ui);
                         });
                     }
                 }
@@ -399,6 +377,25 @@ impl Updater {
         }
         (event, changed)
     }
+}
+
+fn close_button(ui: &mut egui::Ui) -> bool {
+    ui.button(tr().report_close()).clicked()
+}
+
+/// Apre nel browser la pagina delle versioni, per installare a mano.
+fn open_page_button(ui: &mut egui::Ui) {
+    if ui.button(tr().update_open_page()).clicked() {
+        ui.ctx()
+            .open_url(egui::OpenUrl::new_tab(harmonia_update::RELEASES_PAGE));
+    }
+}
+
+/// Cosa non è riuscito, con il dettaglio dell'errore sotto.
+fn error_label(ui: &mut egui::Ui, theme: &Theme, title: &str, detail: &str) {
+    ui.label(RichText::new(title).color(theme.ui.error));
+    ui.label(RichText::new(detail).small().color(theme.ui.text_muted));
+    ui.add_space(8.0);
 }
 
 /// Versione, data e novità della release.
