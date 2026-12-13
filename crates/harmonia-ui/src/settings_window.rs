@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use egui::RichText;
-use harmonia_core::repo::{PullMode, RepoHandle};
+use harmonia_core::repo::RepoHandle;
 use harmonia_git::{ConfigScope, GitBackend};
 use harmonia_i18n::tr;
 use harmonia_store::{AppDirs, IconSet, Settings};
@@ -14,7 +14,7 @@ use harmonia_theme::{Theme, ThemeKind, ThemeSet};
 use crate::browse::{self, Pick};
 use crate::shortcut_window::ShortcutWindow;
 use crate::task::Task;
-use crate::widgets::{confirm_discard, text_field};
+use crate::widgets::{confirm_discard, pull_mode_choice, text_field};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Section {
@@ -599,12 +599,7 @@ impl SettingsWindow {
         let mut mode = crate::prefs::parse_pull_mode(&g.pull_mode);
         ui.horizontal(|ui| {
             ui.label(tr().set_pull_mode());
-            ui.radio_value(&mut mode, PullMode::Merge, "Merge")
-                .on_hover_text(tr().help_merge());
-            ui.radio_value(&mut mode, PullMode::Rebase, "Rebase")
-                .on_hover_text(tr().help_rebase());
-            ui.radio_value(&mut mode, PullMode::FastForwardOnly, tr().pull_ff_only())
-                .on_hover_text(tr().help_ff());
+            pull_mode_choice(ui, &mut mode, ["Merge", "Rebase", tr().pull_ff_only()]);
         });
         let key = crate::prefs::pull_mode_key(mode);
         if g.pull_mode != key {

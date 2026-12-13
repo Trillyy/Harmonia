@@ -14,8 +14,8 @@ use crate::HarmoniaApp;
 use crate::browse::{self, Pick};
 use crate::command_palette::Command as C;
 use crate::shortcuts::Action;
-use crate::widgets::{Answer, first_field, modal, submit_row};
-use crate::workspace_panel::PanelRequest;
+use crate::widgets::{Answer, closes, first_field, menu_item, modal, submit_row};
+use crate::workspace_panel::{IdentityChoice, PanelRequest, identity_menu, theme_menu};
 
 /// Passo dello zoom dell'interfaccia.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,9 +67,8 @@ fn fetch_from_menu(ui: &mut egui::Ui, chosen: &mut Option<C>, enabled: bool, rem
                 ui.label(RichText::new(tr().push_no_remote()).small());
             }
             for remote in remotes {
-                if ui.button(remote).clicked() {
+                if menu_item(ui, remote, None, None) {
                     *chosen = Some(C::FetchRemote(remote.clone()));
-                    ui.close();
                 }
             }
         });
@@ -350,9 +349,8 @@ impl HarmoniaApp {
                 ui.add_enabled_ui(state.can_bulk, |ui| {
                     ui.menu_button(tr().menu_bulk(), |ui| {
                         for kind in crate::bulk_dialog::BulkKind::MENU {
-                            if ui.button(kind.title()).clicked() {
+                            if menu_item(ui, kind.title(), None, None) {
                                 chosen = Some(C::Bulk(kind));
-                                ui.close();
                             }
                         }
                     });
@@ -391,47 +389,16 @@ impl HarmoniaApp {
                     true,
                     C::Panel(PanelRequest::Rename(id.clone())),
                 );
-                let current = self.workspaces.get(&id).and_then(|w| w.theme.clone());
-                ui.menu_button(tr().ws_theme(), |ui| {
-                    if ui.radio(current.is_none(), tr().ws_global_theme()).clicked() {
-                        chosen = Some(C::WorkspaceTheme(id.clone(), None));
-                        ui.close();
-                    }
-                    ui.separator();
-                    for (theme_id, name) in &self.theme_names {
-                        if ui.radio(current.as_deref() == Some(theme_id), name).clicked() {
-                            chosen = Some(C::WorkspaceTheme(id.clone(), Some(theme_id.clone())));
-                            ui.close();
-                        }
-                    }
-                });
-                let identity = self.workspaces.get(&id).and_then(|w| w.identity.clone());
-                ui.menu_button(tr().ws_identity(), |ui| {
-                    let c = &mut chosen;
-                    let current = identity
-                        .as_ref()
-                        .map_or_else(|| tr().ws_identity_none().to_owned(), ToString::to_string);
-                    ui.label(RichText::new(current).small());
-                    ui.separator();
-                    item(
-                        ui,
-                        c,
-                        tr().ws_identity_apply(),
-                        "",
-                        true,
-                        C::WorkspaceIdentity(id.clone()),
-                    );
-                    if identity.is_some() {
-                        item(
-                            ui,
-                            c,
-                            tr().ws_identity_forget(),
-                            "",
-                            true,
-                            C::ForgetWorkspaceIdentity(id.clone()),
-                        );
-                    }
-                });
+                let shown = self.workspaces.get(&id);
+                let theme = shown.and_then(|w| w.theme.as_deref());
+                if let Some(theme) = theme_menu(ui, &self.theme_names, theme) {
+                    chosen = Some(C::WorkspaceTheme(id.clone(), theme));
+                }
+                match identity_menu(ui, shown.and_then(|w| w.identity.as_ref())) {
+                    Some(IdentityChoice::Apply) => chosen = Some(C::WorkspaceIdentity(id.clone())),
+                    Some(IdentityChoice::Forget) => chosen = Some(C::ForgetWorkspaceIdentity(id.clone())),
+                    None => {}
+                }
                 ui.separator();
                 let c = &mut chosen;
                 item(
@@ -526,13 +493,13 @@ impl HarmoniaApp {
                 }
             }
         });
-        // Esc o clic fuori: si chiude solo se non c'è niente da perdere (le cartelle proposte non contano).
-        let dirty = match dialog {
+        // Le cartelle proposte non contano.
+        let dirty = || match dialog {
             AppDialog::OpenRepo { path } => *path != proposed_path,
             AppDialog::Clone { url, .. } => !url.trim().is_empty(),
             AppDialog::About => false,
         };
-        if modal.inner.is_some() || (modal.should_close() && !dirty) {
+        if closes(&modal, dirty) {
             self.app_dialog = None;
         }
         if busy_warning {

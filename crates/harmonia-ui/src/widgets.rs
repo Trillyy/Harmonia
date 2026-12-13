@@ -2,6 +2,7 @@
 
 use egui::text::LayoutJob;
 use egui::{Button, Response, RichText, TextEdit, Ui};
+use harmonia_core::repo::PullMode;
 use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
@@ -20,6 +21,44 @@ pub fn busy_small_button<'a>(ui: &mut Ui, busy: bool, label: impl egui::IntoAtom
 fn busy_add(ui: &mut Ui, busy: bool, button: Button<'_>) -> Response {
     ui.add_enabled(!busy, button)
         .on_disabled_hover_text(tr().wc_busy())
+}
+
+/// Motivo per cui un comando che scrive nel repository è spento mentre è in corso un'altra scrittura (per [`menu_item`]).
+pub fn while_writing(busy: bool) -> Option<&'static str> {
+    busy.then(|| tr().wc_busy())
+}
+
+/// Voce di un menu: `true` se scelta, e il menu si chiude. `blocked` la spegne e dice perché; `help` la spiega.
+pub fn menu_item<'a>(
+    ui: &mut Ui,
+    label: impl egui::IntoAtoms<'a>,
+    blocked: Option<&str>,
+    help: Option<&str>,
+) -> bool {
+    let mut item = ui.add_enabled(blocked.is_none(), Button::new(label));
+    if let Some(help) = help {
+        item = item.on_hover_text(help);
+    }
+    if let Some(reason) = blocked {
+        item = item.on_disabled_hover_text(reason);
+    }
+    let chosen = item.clicked();
+    if chosen {
+        ui.close();
+    }
+    chosen
+}
+
+/// Scelta di come integrare le modifiche con un pull; `labels`: merge, rebase, solo fast-forward.
+pub fn pull_mode_choice(ui: &mut Ui, mode: &mut PullMode, labels: [&str; 3]) {
+    let [merge, rebase, ff] = labels;
+    for (value, label, help) in [
+        (PullMode::Merge, merge, tr().help_merge()),
+        (PullMode::Rebase, rebase, tr().help_rebase()),
+        (PullMode::FastForwardOnly, ff, tr().help_ff()),
+    ] {
+        ui.radio_value(mode, value, label).on_hover_text(help);
+    }
 }
 
 /// Campo di testo a riga singola, con il menu contestuale.
@@ -127,6 +166,12 @@ pub fn ask(
     modal
         .inner
         .or_else(|| modal.should_close().then_some(Answer::Cancel))
+}
+
+/// La finestra va chiusa: si è premuto un suo pulsante, oppure Esc o un clic fuori e non c'è niente da perdere
+/// (`dirty`: c'è del testo scritto dall'utente).
+pub fn closes(modal: &egui::ModalResponse<Option<Answer>>, dirty: impl FnOnce() -> bool) -> bool {
+    modal.inner.is_some() || (modal.should_close() && !dirty())
 }
 
 /// Riga di pulsanti in fondo a una finestra: quello disegnato da `confirm` (`true` se confermata) e `cancel`.

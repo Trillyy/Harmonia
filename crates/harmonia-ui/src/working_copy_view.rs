@@ -28,8 +28,8 @@ use crate::repo_view::why_disabled;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, submitted};
 use crate::widgets::{
-    Answer, Place, answer_row, ask, busy_button, busy_small_button, first_field, loaded, modal, submit_row,
-    text_field,
+    Answer, Place, answer_row, ask, busy_button, busy_small_button, closes, first_field, loaded, menu_item,
+    modal, submit_row, text_field, while_writing,
 };
 
 /// Patch del file selezionato con quello che serve a mostrarla (diff con le parole cambiate, posizione di ogni
@@ -873,9 +873,8 @@ impl WorkingCopyView {
                     for message in &helpers.recent {
                         let first = message.lines().next().unwrap_or_default();
                         let short: String = first.chars().take(60).collect();
-                        if ui.button(short).on_hover_text(message.as_str()).clicked() {
+                        if menu_item(ui, short, None, Some(message.as_str())) {
                             chosen_message = Some(message.clone());
-                            ui.close();
                         }
                     }
                 });
@@ -905,9 +904,8 @@ impl WorkingCopyView {
                                 ui.close();
                             }
                             button.context_menu(|ui| {
-                                if ui.button(tr().wc_co_author_forget()).clicked() {
+                                if menu_item(ui, tr().wc_co_author_forget(), None, None) {
                                     forget = Some(author.clone());
-                                    ui.close();
                                 }
                             });
                         }
@@ -923,25 +921,21 @@ impl WorkingCopyView {
                         }
                         Some(h) => {
                             for author in h.co_authors.iter().filter(|a| matches(a) && !is_saved(saved, a)) {
-                                if ui.button(author.as_str()).clicked() {
+                                if menu_item(ui, author.as_str(), None, None) {
                                     chosen_author = Some(author.clone());
-                                    ui.close();
                                 }
                             }
                         }
                     }
                 });
                 ui.separator();
-                if ui
-                    .button(crate::icons::label(
-                        crate::icons::Icon::Add,
-                        tr().wc_co_author_new(),
-                    ))
-                    .on_hover_text(tr().wc_co_author_new_help())
-                    .clicked()
-                {
+                if menu_item(
+                    ui,
+                    crate::icons::label(crate::icons::Icon::Add, tr().wc_co_author_new()),
+                    None,
+                    Some(tr().wc_co_author_new_help()),
+                ) {
                     new_co_author = true;
-                    ui.close();
                 }
             },
         )
@@ -1017,9 +1011,7 @@ impl WorkingCopyView {
             }
             answer
         });
-        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
-        let blank = name.trim().is_empty() && email.trim().is_empty();
-        if modal.inner.is_some() || (modal.should_close() && blank) {
+        if closes(&modal, || !name.trim().is_empty() || !email.trim().is_empty()) {
             self.co_author_dialog = None;
         }
         if let Some(author) = save {
@@ -1576,30 +1568,25 @@ impl WorkingCopyView {
                     ui.separator();
                     ui.menu_button(tr().wc_ignore_menu(), |ui| {
                         for (label, rule) in crate::gitignore::suggestions(&f.path) {
-                            if ui.button(label).on_hover_text(&rule).clicked() {
+                            if menu_item(ui, label, None, Some(&rule)) {
                                 action = Some(RowAction::Ignore(vec![rule]));
-                                ui.close();
                             }
                         }
                         ui.separator();
-                        if ui.button(tr().menu_edit_gitignore()).clicked() {
+                        if menu_item(ui, tr().menu_edit_gitignore(), None, None) {
                             action = Some(RowAction::Ignore(Vec::new()));
-                            ui.close();
                         }
                     });
                 }
                 if !staged {
                     ui.separator();
-                    if ui
-                        .add_enabled(
-                            !busy && f.unstaged.is_some(),
-                            egui::Button::new(tr().wc_discard_changes()),
-                        )
-                        .on_disabled_hover_text(why_disabled(busy, tr().wc_nothing_to_discard()))
-                        .clicked()
-                    {
+                    if menu_item(
+                        ui,
+                        tr().wc_discard_changes(),
+                        while_writing(busy).or(f.unstaged.is_none().then(|| tr().wc_nothing_to_discard())),
+                        None,
+                    ) {
                         action = Some(RowAction::Discard);
-                        ui.close();
                     }
                 }
             });

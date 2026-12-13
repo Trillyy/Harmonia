@@ -12,8 +12,8 @@ use harmonia_core::repo::{
     RebaseAction, RebaseStep, RepoHandle, ResetMode, Sequence,
 };
 
-use crate::cli::{run, run_local, run_local_env, run_probe};
-use crate::write::{literal, with_paths};
+use crate::cli::{run, run_local, run_local_env, run_ok, run_probe, run_text};
+use crate::write::{literal, repo_dir, with_paths, work_dir};
 use crate::{GitError, Net};
 
 /// Limite di sicurezza per una ricerca nel corpo dei messaggi.
@@ -22,12 +22,6 @@ const GREP_TIMEOUT: Duration = Duration::from_secs(600);
 /// `git mergetool` apre un programma esterno e aspetta che l'utente lo chiuda.
 const MERGETOOL_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
 const BLAME_TIMEOUT: Duration = Duration::from_secs(300);
-
-fn dir(repo: &RepoHandle) -> Result<&std::path::Path, GitError> {
-    repo.work_dir
-        .as_deref()
-        .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_bare_repo().into()))
-}
 
 /// Esegue un comando che può fermarsi su conflitti: in caso di uscita non riuscita controlla lo stato.
 fn integrate(
@@ -44,7 +38,7 @@ fn integrate_env(
     env: &[(&str, &str)],
     status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
 ) -> Result<Integration, GitError> {
-    match run_local_env(dir(repo)?, args, env) {
+    match run_local_env(work_dir(repo)?, args, env) {
         Ok(_) => {
             // Un rebase può terminare "con successo" fermandosi comunque (es. commit vuoto): lo dice lo stato.
             let st = status()?;
@@ -94,14 +88,14 @@ pub(crate) fn reset(repo: &RepoHandle, target: &str, mode: ResetMode) -> Result<
         ResetMode::Hard => "--hard",
         ResetMode::Keep => "--keep",
     };
-    run_local(dir(repo)?, &["reset", "-q", flag, target, "--"], None).map(|_| ())
+    run_ok(work_dir(repo)?, &["reset", "-q", flag, target, "--"])
 }
 
 /// I comandi del bisect si leggono dal loro output: in inglese, qualunque sia la lingua di git.
 const ENGLISH: &[(&str, &str)] = &[("LC_ALL", "C"), ("LANGUAGE", "C")];
 
 pub(crate) fn bisect_start(repo: &RepoHandle, bad: &str, good: &str) -> Result<BisectStep, GitError> {
-    let out = run_local_env(dir(repo)?, &["bisect", "start", bad, good, "--"], ENGLISH)?;
+    let out = run_local_env(work_dir(repo)?, &["bisect", "start", bad, good, "--"], ENGLISH)?;
     bisect_step(repo, &String::from_utf8_lossy(&out))
 }
 
@@ -117,7 +111,7 @@ pub(crate) fn bisect_mark(
     };
     let mut args = vec!["bisect", verb];
     args.extend(commit);
-    let out = run_local_env(dir(repo)?, &args, ENGLISH)?;
+    let out = run_local_env(work_dir(repo)?, &args, ENGLISH)?;
     bisect_step(repo, &String::from_utf8_lossy(&out))
 }
 
@@ -141,9 +135,8 @@ fn bisect_step(repo: &RepoHandle, out: &str) -> Result<BisectStep, GitError> {
         .and_then(|n| Some((*n.first()?, n.get(1).copied().unwrap_or(0))))
         .unwrap_or((0, 0));
     // Il commit in prova è HEAD: più affidabile della riga `[sha] …`.
-    let head = run_local(dir(repo)?, &["rev-parse", "HEAD"], None)?;
-    let commit = parse_oid(String::from_utf8_lossy(&head).trim())
-        .ok_or_else(|| GitError::Command("rev-parse HEAD".into()))?;
+    let head = run_text(work_dir(repo)?, &["rev-parse", "HEAD"])?;
+    let commit = parse_oid(head.trim()).ok_or_else(|| GitError::Command("rev-parse HEAD".into()))?;
     Ok(BisectStep::Testing {
         commit,
         remaining,
@@ -160,7 +153,7 @@ fn bisect_found_from_refs(repo: &RepoHandle) -> Result<Option<Oid>, GitError> {
         "--not",
         "--glob=refs/bisect/good-*",
     ];
-    let Ok(out) = run_probe(dir(repo)?, &args) else {
+    let Ok(out) = run_probe(work_dir(repo)?, &args) else {
         return Ok(None);
     };
     let out = String::from_utf8_lossy(&out);
@@ -261,17 +254,12 @@ pub(crate) fn submodule_update(repo: &RepoHandle, paths: &[GitPath]) -> Result<(
     let specs: Vec<String> = paths.iter().map(literal).collect();
     let mut args = vec!["submodule", "update", "--init", "--recursive", "--"];
     args.extend(specs.iter().map(String::as_str));
-    run_local(dir(repo)?, &args, None).map(|_| ())
+    run_ok(work_dir(repo)?, &args)
 }
 
 pub(crate) fn format_patch(repo: &RepoHandle, commit: &Oid) -> Result<String, GitError> {
     let sha = commit.to_string();
-    let out = run_local(
-        dir(repo)?,
-        &["format-patch", "-1", "--stdout", sha.as_str()],
-        None,
-    )?;
-    Ok(String::from_utf8_lossy(&out).into_owned())
+    run_text(work_dir(repo)?, &["format-patch", "-1", "--stdout", sha.as_str()])
 }
 
 pub(crate) fn apply_patch_file(
@@ -287,7 +275,7 @@ pub(crate) fn apply_patch_file(
     if head[..n] == *b"From " {
         integrate(repo, &["am", "--3way", "--", file.as_ref()], status)
     } else {
-        run_local(dir(repo)?, &["apply", "--", file.as_ref()], None).map(|_| Integration::Done)
+        run_ok(work_dir(repo)?, &["apply", "--", file.as_ref()]).map(|()| Integration::Done)
     }
 }
 
@@ -314,9 +302,7 @@ pub(crate) fn sequence(
         InProgress::ApplyMailbox => "am",
         InProgress::Bisect => {
             return match action {
-                Sequence::Abort => {
-                    run_local(dir(repo)?, &["bisect", "reset"], None).map(|_| Integration::Done)
-                }
+                Sequence::Abort => run_ok(work_dir(repo)?, &["bisect", "reset"]).map(|()| Integration::Done),
                 _ => Err(GitError::Command(
                     harmonia_i18n::tr().err_bisect_terminal().into(),
                 )),
@@ -339,15 +325,15 @@ pub(crate) fn sequence(
 /// Per i file in conflitto: prende la versione "nostra" (branch corrente) o "loro" e la segna come risolta.
 pub(crate) fn take_side(repo: &RepoHandle, paths: &[GitPath], ours: bool) -> Result<(), GitError> {
     let side = if ours { "--ours" } else { "--theirs" };
-    with_paths(dir(repo)?, &["checkout", side], paths)?;
-    with_paths(dir(repo)?, &["add"], paths)
+    with_paths(work_dir(repo)?, &["checkout", side], paths)?;
+    with_paths(work_dir(repo)?, &["add"], paths)
 }
 
 /// Apre il merge tool configurato in git (`merge.tool`) sul file e aspetta che venga chiuso.
 pub(crate) fn mergetool(repo: &RepoHandle, path: &GitPath, cancel: &Cancel) -> Result<(), GitError> {
     let spec = literal(path);
     run(
-        dir(repo)?,
+        work_dir(repo)?,
         &["mergetool", "--no-prompt", "--", spec.as_str()],
         &mut Net::new(MERGETOOL_TIMEOUT, cancel, &mut |_| {}),
     )
@@ -368,9 +354,9 @@ pub(crate) fn stash_push(
     if let Some(m) = message {
         args.extend(["-m", m]);
     }
-    let dir = dir(repo)?;
+    let dir = work_dir(repo)?;
     if paths.is_empty() {
-        return run_local(dir, &args, None).map(|_| ());
+        return run_ok(dir, &args);
     }
     // `git stash push -- file` conosce solo i file dell'index: rifiuterebbe quelli cancellati in stage, compreso il
     // nome vecchio di una rinomina. Si rimettono nell'index, dove risultano cancellati dalla sola working tree.
@@ -408,8 +394,8 @@ pub(crate) fn stash_apply(
     let reference = format!("stash@{{{index}}}");
     let verb = if pop { "pop" } else { "apply" };
     // Con conflitti `git stash pop` non elimina lo stash: nessun rischio di perderlo.
-    match run_local(dir(repo)?, &["stash", verb, reference.as_str()], None) {
-        Ok(_) => Ok(Integration::Done),
+    match run_ok(work_dir(repo)?, &["stash", verb, reference.as_str()]) {
+        Ok(()) => Ok(Integration::Done),
         Err(e) => {
             if status()?.conflicts() > 0 {
                 Ok(Integration::Conflicts)
@@ -422,7 +408,7 @@ pub(crate) fn stash_apply(
 
 pub(crate) fn stash_drop(repo: &RepoHandle, index: usize) -> Result<(), GitError> {
     let reference = format!("stash@{{{index}}}");
-    run_local(dir(repo)?, &["stash", "drop", reference.as_str()], None).map(|_| ())
+    run_ok(work_dir(repo)?, &["stash", "drop", reference.as_str()])
 }
 
 fn parse_oid(hex: &str) -> Option<Oid> {
@@ -435,7 +421,7 @@ fn parse_oid(hex: &str) -> Option<Oid> {
 
 /// Commit di tutti i ref che hanno modificato `path` (vedi [`crate::GitBackend::commits_touching`]).
 pub(crate) fn commits_touching(repo: &RepoHandle, path: &str, cancel: &Cancel) -> Result<Vec<Oid>, GitError> {
-    let dir = repo.work_dir.clone().unwrap_or_else(|| repo.git_dir.clone());
+    let dir = repo_dir(repo);
     // `:(top)`: il percorso è relativo alla radice del repo; `:(literal)` niente glob, come lo scrive l'utente.
     let spec = format!(":(top,literal){}", path.trim_matches('/'));
     let args = ["log", "--all", "--format=%H", "--", spec.as_str()];
@@ -465,8 +451,7 @@ pub(crate) fn file_history(
     ];
     args.extend(rev.as_deref());
     args.extend(["--", spec.as_str()]);
-    let out = run_local(dir(repo)?, &args, None)?;
-    let text = String::from_utf8_lossy(&out);
+    let text = run_text(work_dir(repo)?, &args)?;
     let mut result = Vec::new();
     for record in text.split('\u{1}').filter(|r| !r.trim().is_empty()) {
         let mut lines = record.lines();
@@ -510,7 +495,7 @@ pub(crate) fn blame(
         spec.as_str(),
     ];
     let out = run(
-        dir(repo)?,
+        work_dir(repo)?,
         &args,
         &mut Net::new(BLAME_TIMEOUT, cancel, &mut |_| {}),
     )?;
@@ -560,7 +545,7 @@ pub(crate) fn grep_log(
         .map(|w| format!("--grep={w}"))
         .chain(authors.iter().map(|a| format!("--author={a}")))
         .collect();
-    let dir = repo.work_dir.clone().unwrap_or_else(|| repo.git_dir.clone());
+    let dir = repo_dir(repo);
     let mut args = vec!["log", "--all", "-i", "-F", "--all-match"];
     args.extend(patterns.iter().map(String::as_str));
     args.extend([max.as_str(), "--format=%H%x00%an%x00%ct%x00%s"]);

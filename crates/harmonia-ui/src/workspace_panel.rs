@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 use egui::{RichText, collapsing_header::CollapsingState};
 use harmonia_core::repo::Cancel;
 use harmonia_theme::Theme;
-use harmonia_workspace::model::same_path;
+use harmonia_workspace::model::{Identity, same_path};
 use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manifest, scan};
 
 use crate::browse::Pick;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
-use crate::widgets::{Answer, answer_row, first_field, modal, submit_row};
+use crate::widgets::{Answer, answer_row, closes, first_field, menu_item, modal, submit_row};
 
 /// Esito dell'ultima ricerca o rimozione. Sparisce da solo: più tardi non dice più niente di attuale.
 #[derive(Debug)]
@@ -126,6 +126,56 @@ enum SingleEdit {
 /// Sezione del pannello, aperta finché non la si chiude (stato nella memoria di egui).
 fn section(ui: &egui::Ui, id: &str) -> CollapsingState {
     CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id(id), true)
+}
+
+/// Sottomenu con il tema del workspace, `current` (`None` = tema globale); restituisce quello scelto.
+pub(crate) fn theme_menu(
+    ui: &mut egui::Ui,
+    themes: &[(String, String)],
+    current: Option<&str>,
+) -> Option<Option<String>> {
+    let mut chosen = None;
+    ui.menu_button(tr().ws_theme(), |ui| {
+        if ui.radio(current.is_none(), tr().ws_global_theme()).clicked() {
+            chosen = Some(None);
+        }
+        ui.separator();
+        for (id, name) in themes {
+            if ui.radio(current == Some(id.as_str()), name).clicked() {
+                chosen = Some(Some(id.clone()));
+            }
+        }
+        if chosen.is_some() {
+            ui.close();
+        }
+    });
+    chosen
+}
+
+/// Scelta in [`identity_menu`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IdentityChoice {
+    Apply,
+    Forget,
+}
+
+/// Sottomenu con l'identità git ricordata dal workspace, `current`.
+pub(crate) fn identity_menu(ui: &mut egui::Ui, current: Option<&Identity>) -> Option<IdentityChoice> {
+    let mut chosen = None;
+    ui.menu_button(tr().ws_identity(), |ui| {
+        let text = current.map_or_else(|| tr().ws_identity_none().to_owned(), ToString::to_string);
+        let muted = harmonia_theme::current(ui.ctx()).ui.text_muted;
+        ui.label(RichText::new(text).small().color(muted));
+        ui.separator();
+        if menu_item(ui, tr().ws_identity_apply(), None, None) {
+            chosen = Some(IdentityChoice::Apply);
+        }
+        let help = tr().ws_identity_forget_help();
+        if current.is_some() && menu_item(ui, tr().ws_identity_forget(), None, Some(help)) {
+            chosen = Some(IdentityChoice::Forget);
+        }
+    });
+    chosen
 }
 
 /// Repository git (working tree o bare)?
@@ -359,20 +409,11 @@ impl WorkspacePanel {
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.menu_button(crate::icons::Icon::Add.rich(), |ui| {
-                        if ui.button(format!("{}…", tr().ws_new())).clicked() {
-                            self.dialog = Some(Dialog::New {
-                                name: String::new(),
-                                folder: String::new(),
-                                manifest: String::new(),
-                            });
-                            ui.close();
+                        if menu_item(ui, format!("{}…", tr().ws_new()), None, None) {
+                            self.request(PanelRequest::NewWorkspace, list);
                         }
-                        if ui.button(tr().single_add()).clicked() {
-                            self.dialog = Some(Dialog::AddSingle {
-                                path: String::new(),
-                                error: None,
-                            });
-                            ui.close();
+                        if menu_item(ui, tr().single_add(), None, None) {
+                            self.request(PanelRequest::AddSingle, list);
                         }
                         // Il repo aperto, se non è già nella barra laterale.
                         if let Some(path) = active_repo
@@ -380,11 +421,10 @@ impl WorkspacePanel {
                             && !list.workspaces.iter().any(|w| w.contains(path))
                         {
                             let name = RepoEntry::new(path.to_path_buf()).name();
-                            if ui.button(tr().single_add_open(&name)).clicked() {
+                            if menu_item(ui, tr().single_add_open(&name), None, None) {
                                 list.add_single(path.to_path_buf());
                                 actions.push(PanelAction::Changed);
                                 actions.push(PanelAction::OpenSingle(path.to_path_buf()));
-                                ui.close();
                             }
                         }
                     })
@@ -412,76 +452,33 @@ impl WorkspacePanel {
                                 actions.push(PanelAction::Select(ws.id.clone()));
                             }
                             response.context_menu(|ui| {
-                                if ui.button(tr().ws_add_folder()).clicked() {
-                                    self.dialog = Some(Dialog::AddFolder {
-                                        ws: ws.id.clone(),
-                                        folder: String::new(),
-                                    });
-                                    ui.close();
+                                if menu_item(ui, tr().ws_add_folder(), None, None) {
+                                    self.request(PanelRequest::AddFolder(ws.id.clone()), list);
                                 }
-                                if ui.button(tr().ws_add_url()).clicked() {
-                                    self.dialog = Some(Dialog::AddUrls {
-                                        ws: ws.id.clone(),
-                                        folder: self.clone_dir.clone().unwrap_or_default(),
-                                        urls: String::new(),
-                                    });
-                                    ui.close();
+                                if menu_item(ui, tr().ws_add_url(), None, None) {
+                                    self.request(PanelRequest::AddUrls(ws.id.clone()), list);
                                 }
-                                if ui.button(tr().ws_import_manifest()).clicked() {
-                                    self.dialog = Some(Dialog::Import {
-                                        ws: ws.id.clone(),
-                                        manifest: String::new(),
-                                    });
-                                    ui.close();
+                                if menu_item(ui, tr().ws_import_manifest(), None, None) {
+                                    self.request(PanelRequest::Import(ws.id.clone()), list);
                                 }
-                                if ui.button(tr().ws_rename_menu()).clicked() {
-                                    self.dialog = Some(Dialog::Rename {
-                                        ws: ws.id.clone(),
-                                        name: ws.name.clone(),
-                                    });
-                                    ui.close();
+                                if menu_item(ui, tr().ws_rename_menu(), None, None) {
+                                    self.request(PanelRequest::Rename(ws.id.clone()), list);
                                 }
-                                ui.menu_button(tr().ws_theme(), |ui| {
-                                    let mut chosen = None;
-                                    if ui.radio(ws.theme.is_none(), tr().ws_global_theme()).clicked() {
-                                        chosen = Some(None);
-                                    }
-                                    ui.separator();
-                                    for (id, name) in themes {
-                                        if ui.radio(ws.theme.as_deref() == Some(id), name).clicked() {
-                                            chosen = Some(Some(id.clone()));
-                                        }
-                                    }
-                                    if let Some(t) = chosen {
-                                        actions.push(PanelAction::SetTheme(ws.id.clone(), t));
-                                        ui.close();
-                                    }
-                                });
-                                ui.menu_button(tr().ws_identity(), |ui| {
-                                    let current = ws.identity.as_ref().map_or_else(
-                                        || tr().ws_identity_none().to_owned(),
-                                        ToString::to_string,
-                                    );
-                                    ui.label(RichText::new(current).small().color(muted));
-                                    ui.separator();
-                                    if ui.button(tr().ws_identity_apply()).clicked() {
+                                if let Some(t) = theme_menu(ui, themes, ws.theme.as_deref()) {
+                                    actions.push(PanelAction::SetTheme(ws.id.clone(), t));
+                                }
+                                match identity_menu(ui, ws.identity.as_ref()) {
+                                    Some(IdentityChoice::Apply) => {
                                         actions.push(PanelAction::Identity(ws.id.clone()));
-                                        ui.close();
                                     }
-                                    if ws.identity.is_some()
-                                        && ui
-                                            .button(tr().ws_identity_forget())
-                                            .on_hover_text(tr().ws_identity_forget_help())
-                                            .clicked()
-                                    {
+                                    Some(IdentityChoice::Forget) => {
                                         actions.push(PanelAction::ForgetIdentity(ws.id.clone()));
-                                        ui.close();
                                     }
-                                });
+                                    None => {}
+                                }
                                 ui.separator();
-                                if ui.button(tr().ws_delete_menu()).clicked() {
-                                    self.dialog = Some(Dialog::Delete { ws: ws.id.clone() });
-                                    ui.close();
+                                if menu_item(ui, tr().ws_delete_menu(), None, None) {
+                                    self.request(PanelRequest::Delete(ws.id.clone()), list);
                                 }
                             });
                         })
@@ -499,9 +496,8 @@ impl WorkspacePanel {
                                     actions.push(PanelAction::OpenRepo(ws.id.clone(), repo.clone()));
                                 }
                                 response.context_menu(|ui| {
-                                    if ui.button(tr().ws_remove_repo()).clicked() {
+                                    if menu_item(ui, tr().ws_remove_repo(), None, None) {
                                         remove = Some((ws.id.clone(), repo.path.clone()));
-                                        ui.close();
                                     }
                                 });
                             }
@@ -565,22 +561,19 @@ impl WorkspacePanel {
                             ui.add_enabled_ui(!list.workspaces.is_empty(), |ui| {
                                 ui.menu_button(tr().single_move_to(), |ui| {
                                     for ws in &list.workspaces {
-                                        if ui.button(&ws.name).clicked() {
+                                        if menu_item(ui, &ws.name, None, None) {
                                             edit =
                                                 Some(SingleEdit::MoveTo(single.path.clone(), ws.id.clone()));
-                                            ui.close();
                                         }
                                     }
                                 });
                             });
-                            if ui.button(tr().single_convert()).clicked() {
+                            if menu_item(ui, tr().single_convert(), None, None) {
                                 edit = Some(SingleEdit::Convert(single.path.clone()));
-                                ui.close();
                             }
                             ui.separator();
-                            if ui.button(tr().single_remove()).clicked() {
+                            if menu_item(ui, tr().single_remove(), None, None) {
                                 edit = Some(SingleEdit::Remove(single.path.clone()));
-                                ui.close();
                             }
                         });
                     }
@@ -825,8 +818,7 @@ impl WorkspacePanel {
                 }
             }
         });
-        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
-        let close = modal.inner.is_some() || (modal.should_close() && !dialog.dirty(list));
+        let close = closes(&modal, || dialog.dirty(list));
         if let Some((target, folder, manifest)) = start {
             self.start(target, folder, manifest, ctx);
         }

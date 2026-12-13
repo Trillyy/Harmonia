@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::names::{self, NameKind};
 use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
-use crate::widgets::{Answer, first_field, modal, submit_row, text_field};
+use crate::widgets::{Answer, first_field, modal, pull_mode_choice, submit_row, text_field};
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
 use harmonia_core::repo::PullMode;
@@ -448,16 +448,7 @@ impl BulkDialog {
                 }
             }
             BulkKind::PullAll => {
-                ui.radio_value(&mut self.pull_mode, PullMode::Merge, "Merge")
-                    .on_hover_text(tr().help_merge());
-                ui.radio_value(&mut self.pull_mode, PullMode::Rebase, "Rebase")
-                    .on_hover_text(tr().help_rebase());
-                ui.radio_value(
-                    &mut self.pull_mode,
-                    PullMode::FastForwardOnly,
-                    tr().bulk_ff_only(),
-                )
-                .on_hover_text(tr().help_ff());
+                pull_mode_choice(ui, &mut self.pull_mode, ["Merge", "Rebase", tr().bulk_ff_only()]);
                 ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
                 self.remote_ui(ui);
             }

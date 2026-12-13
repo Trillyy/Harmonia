@@ -68,7 +68,7 @@ use harmonia_workspace::{JobRunner, RepoEntry, WorkspaceId, WorkspaceList};
 
 use crate::bulk_view::BulkRun;
 use crate::dashboard_view::{DashboardAction, DashboardView};
-use crate::widgets::{Answer, answer_row, ask, bring_to_front};
+use crate::widgets::{Answer, answer_row, ask, bring_to_front, menu_item};
 use crate::workspace_panel::{PanelAction, WorkspacePanel};
 
 /// Cosa mostra l'area centrale.
@@ -1222,9 +1222,8 @@ impl HarmoniaApp {
                         egui::containers::menu::MenuButton::from_button(arrow)
                             .ui(ui, |ui| {
                                 ui.label(RichText::new(tr().fetch_from_menu()).small());
-                                if ui.button(tr().fetch_all_remotes()).clicked() {
+                                if menu_item(ui, tr().fetch_all_remotes(), None, None) {
                                     fetch_remote = Some(String::new());
-                                    ui.close();
                                 }
                                 ui.separator();
                                 let remotes = self.fetch_remote_choices();
@@ -1232,9 +1231,8 @@ impl HarmoniaApp {
                                     ui.label(RichText::new(tr().push_no_remote()).small());
                                 }
                                 for remote in remotes {
-                                    if ui.button(&remote).clicked() {
+                                    if menu_item(ui, &remote, None, None) {
                                         fetch_remote = Some(remote);
-                                        ui.close();
                                     }
                                 }
                             })
@@ -1318,9 +1316,8 @@ impl HarmoniaApp {
             ui.add_enabled_ui(state.can_bulk, |ui| {
                 ui.menu_button(icons::label(icons::Icon::Bulk, tr().bulk_ops()), |ui| {
                     for kind in bulk_dialog::BulkKind::MENU {
-                        if ui.button(kind.title()).clicked() {
+                        if menu_item(ui, kind.title(), None, None) {
                             self.open_bulk(kind);
-                            ui.close();
                         }
                     }
                 })

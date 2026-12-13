@@ -11,7 +11,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::bulk::RepoOp;
 
 use crate::task::Task;
-use crate::widgets::{Answer, modal, submit_row, text_field};
+use crate::widgets::{Answer, menu_item, modal, pull_mode_choice, submit_row, text_field};
 
 const PICKER_HEIGHT: f32 = 300.0;
 const TABLE_HEIGHT: f32 = 260.0;
@@ -268,12 +268,8 @@ impl NetDialog {
                 Kind::Pull(mode) => {
                     if current_selected {
                         ui.label(tr().net_mode_current());
-                        ui.radio_value(mode, PullMode::Merge, tr().pull_merge())
-                            .on_hover_text(tr().help_merge());
-                        ui.radio_value(mode, PullMode::Rebase, tr().pull_rebase())
-                            .on_hover_text(tr().help_rebase());
-                        ui.radio_value(mode, PullMode::FastForwardOnly, tr().pull_ff_only())
-                            .on_hover_text(tr().help_ff());
+                        let labels = [tr().pull_merge(), tr().pull_rebase(), tr().pull_ff_only()];
+                        pull_mode_choice(ui, mode, labels);
                     }
                     if others_selected {
                         ui.label(
@@ -399,10 +395,9 @@ impl NetDialog {
                                                     ui,
                                                     |ui| {
                                                         for name in &known {
-                                                            if ui.button(name).clicked() {
+                                                            if menu_item(ui, name, None, None) {
                                                                 row.remote_branch.clone_from(name);
                                                                 row.edited = true;
-                                                                ui.close();
                                                             }
                                                         }
                                                     },

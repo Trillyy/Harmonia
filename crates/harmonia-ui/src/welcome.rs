@@ -13,6 +13,7 @@ use harmonia_workspace::{WorkspaceId, WorkspaceList};
 
 use crate::command_palette::Command;
 use crate::icons::{self, Icon};
+use crate::widgets::menu_item;
 use crate::workspace_panel::PanelRequest;
 
 const MAX_WIDTH: f32 = 680.0;
@@ -215,13 +216,11 @@ impl Welcome {
                 *action = Some(WelcomeAction::OpenRecent(entry.path.clone()));
             }
             response.context_menu(|ui| {
-                if *exists && ui.button(tr().welcome_open_folder()).clicked() {
+                if *exists && menu_item(ui, tr().welcome_open_folder(), None, None) {
                     *action = Some(WelcomeAction::OpenFolder(entry.path.clone()));
-                    ui.close();
                 }
-                if ui.button(tr().welcome_forget()).clicked() {
+                if menu_item(ui, tr().welcome_forget(), None, None) {
                     *action = Some(WelcomeAction::Forget(entry.path.clone()));
-                    ui.close();
                 }
             });
         }

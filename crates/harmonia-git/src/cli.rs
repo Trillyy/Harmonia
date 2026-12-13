@@ -83,6 +83,16 @@ pub(crate) fn run_local(dir: &Path, args: &[&str], stdin: Option<Vec<u8>>) -> Re
     run_quiet(dir, args, extra)
 }
 
+/// Come [`run_local`] senza input, per i comandi di cui conta solo se riescono.
+pub(crate) fn run_ok(dir: &Path, args: &[&str]) -> Result<(), GitError> {
+    run_local(dir, args, None).map(|_| ())
+}
+
+/// Come [`run_local`] senza input, con lo stdout come testo.
+pub(crate) fn run_text(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    run_local(dir, args, None).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
 /// Come [`run_local`], con variabili d'ambiente in più (o che sostituiscono quelle di [`command`]).
 pub(crate) fn run_local_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, GitError> {
     let extra = Extra {

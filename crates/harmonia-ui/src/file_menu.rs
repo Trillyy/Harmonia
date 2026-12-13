@@ -11,6 +11,7 @@ use harmonia_theme::Theme;
 
 use crate::file_view::FileTab;
 use crate::icons::{self, Icon};
+use crate::widgets::menu_item;
 
 /// Percorso sul disco di un file del repository (`GitPath` usa sempre `/`; qui i separatori del sistema).
 pub fn on_disk(work_dir: &Path, path: &GitPath) -> PathBuf {
@@ -73,9 +74,8 @@ pub fn log_items(ui: &mut egui::Ui) -> Option<FileTab> {
         (Icon::History, tr().detail_file_history(), FileTab::History),
         (Icon::Blame, "Blame", FileTab::Blame),
     ] {
-        if ui.button(icons::label(icon, label)).clicked() {
+        if menu_item(ui, icons::label(icon, label), None, None) {
             chosen = Some(tab);
-            ui.close();
         }
     }
     ui.separator();
@@ -94,20 +94,15 @@ pub fn items(ui: &mut egui::Ui, work_dir: Option<&Path>, path: &GitPath) {
     } else {
         tr().file_open()
     };
-    if ui
-        .add_enabled(exists, egui::Button::new(open))
-        .on_disabled_hover_text(tr().file_missing())
-        .clicked()
-    {
+    if menu_item(ui, open, (!exists).then(|| tr().file_missing()), None) {
         crate::open_in_file_manager(&full);
-        ui.close();
     }
-    if ui
-        .add_enabled(exists || parent_exists, egui::Button::new(tr().file_reveal()))
-        .on_disabled_hover_text(tr().file_missing())
-        .clicked()
-    {
+    if menu_item(
+        ui,
+        tr().file_reveal(),
+        (!exists && !parent_exists).then(|| tr().file_missing()),
+        None,
+    ) {
         reveal(&full);
-        ui.close();
     }
 }

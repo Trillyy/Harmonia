@@ -12,7 +12,7 @@ use harmonia_theme::Theme;
 
 use crate::detail_view::{DetailView, Subject, pane_note};
 use crate::text_menu::submitted;
-use crate::widgets::text_field;
+use crate::widgets::{menu_item, text_field};
 
 /// Altezza massima dell'elenco dei ref nel menu di scelta.
 const PICKER_HEIGHT: f32 = 360.0;
@@ -166,10 +166,9 @@ fn rev_field(ui: &mut egui::Ui, theme: &Theme, value: &mut String, refs: Option<
             .max_height(PICKER_HEIGHT)
             .show(ui, |ui| {
                 let mut pick = |ui: &mut egui::Ui, name: String| {
-                    if ui.button(&name).clicked() {
+                    if menu_item(ui, &name, None, None) {
                         *value = name;
                         submit = true;
-                        ui.close();
                     }
                 };
                 pick(ui, "HEAD".to_owned());

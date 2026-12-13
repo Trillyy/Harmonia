@@ -12,10 +12,11 @@ use harmonia_core::repo::{
     RepoHandle,
 };
 
-use crate::cli::{run, run_local};
+use crate::cli::{run, run_local, run_ok, run_text};
 use crate::{GitError, Net};
 
-fn work_dir(repo: &RepoHandle) -> Result<&Path, GitError> {
+/// Working tree del repository: errore se è bare.
+pub(crate) fn work_dir(repo: &RepoHandle) -> Result<&Path, GitError> {
     repo.work_dir
         .as_deref()
         .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_bare_repo().into()))
@@ -28,11 +29,7 @@ const CO_AUTHOR_COMMITS: usize = 1000;
 
 pub(crate) fn commit_helpers(repo: &RepoHandle) -> Result<crate::CommitHelpers, GitError> {
     let dir = work_dir(repo)?;
-    let text = |args: &[&str]| {
-        run_local(dir, args, None)
-            .map(|out| String::from_utf8_lossy(&out).into_owned())
-            .ok()
-    };
+    let text = |args: &[&str]| run_text(dir, args).ok();
     // In un repo senza commit `git log` fallisce: nessun messaggio, nessun co-autore.
     let recent_n = format!("-n{RECENT_MESSAGES}");
     let mut recent: Vec<String> = Vec::new();
@@ -69,10 +66,10 @@ pub(crate) fn commit_helpers(repo: &RepoHandle) -> Result<crate::CommitHelpers, 
 pub(crate) fn commit_template(repo: &RepoHandle) -> Result<Option<String>, GitError> {
     let dir = work_dir(repo)?;
     // Chiave assente: git esce con codice 1, cioè nessun modello.
-    let Ok(path) = run_local(dir, &["config", "--path", "--get", "commit.template"], None) else {
+    let Ok(path) = run_text(dir, &["config", "--path", "--get", "commit.template"]) else {
         return Ok(None);
     };
-    let template = Some(dir.join(String::from_utf8_lossy(&path).trim()))
+    let template = Some(dir.join(path.trim()))
         .and_then(|path| std::fs::read_to_string(path).ok())
         .map(|t| {
             t.lines()
@@ -110,7 +107,7 @@ pub(crate) fn with_paths(dir: &Path, args: &[&str], paths: &[GitPath]) -> Result
     }
     all.push("--");
     all.extend(specs.iter().map(String::as_str));
-    run_local(dir, &all, None).map(|_| ())
+    run_ok(dir, &all)
 }
 
 /// Divide i percorsi in gruppi che stanno sulla riga di comando, per i comandi senza `--pathspec-from-file`.
@@ -323,13 +320,13 @@ pub(crate) fn commit(repo: &RepoHandle, message: &str, options: CommitOptions) -
 }
 
 pub(crate) fn checkout(repo: &RepoHandle, branch: &str) -> Result<(), GitError> {
-    run_local(work_dir(repo)?, &["switch", branch], None).map(|_| ())
+    run_ok(work_dir(repo)?, &["switch", branch])
 }
 
 /// `git switch` accetta un tag solo con `--detach`. Il nome completo evita un branch che si chiama come il tag.
 pub(crate) fn checkout_tag(repo: &RepoHandle, tag: &str) -> Result<(), GitError> {
     let reference = format!("refs/tags/{tag}");
-    run_local(work_dir(repo)?, &["switch", "--detach", &reference], None).map(|_| ())
+    run_ok(work_dir(repo)?, &["switch", "--detach", &reference])
 }
 
 pub(crate) fn create_branch(
@@ -344,16 +341,16 @@ pub(crate) fn create_branch(
         vec!["branch", name]
     };
     args.extend(start);
-    run_local(&repo_dir(repo), &args, None).map(|_| ())
+    run_ok(&repo_dir(repo), &args)
 }
 
 pub(crate) fn rename_branch(repo: &RepoHandle, old: &str, new: &str) -> Result<(), GitError> {
-    run_local(&repo_dir(repo), &["branch", "-m", old, new], None).map(|_| ())
+    run_ok(&repo_dir(repo), &["branch", "-m", old, new])
 }
 
 pub(crate) fn delete_branch(repo: &RepoHandle, name: &str, force: bool) -> Result<(), GitError> {
     let flag = if force { "-D" } else { "-d" };
-    run_local(&repo_dir(repo), &["branch", flag, name], None).map(|_| ())
+    run_ok(&repo_dir(repo), &["branch", flag, name])
 }
 
 pub(crate) fn checkout_remote_branch(
@@ -361,20 +358,18 @@ pub(crate) fn checkout_remote_branch(
     remote_branch: &str,
     local: &str,
 ) -> Result<(), GitError> {
-    run_local(
+    run_ok(
         &repo_dir(repo),
         &["switch", "--track", "-c", local, remote_branch],
-        None,
     )
-    .map(|_| ())
 }
 
 pub(crate) fn add_remote(repo: &RepoHandle, name: &str, url: &str) -> Result<(), GitError> {
-    run_local(&repo_dir(repo), &["remote", "add", "--", name, url], None).map(|_| ())
+    run_ok(&repo_dir(repo), &["remote", "add", "--", name, url])
 }
 
 pub(crate) fn rename_remote(repo: &RepoHandle, old: &str, new: &str) -> Result<(), GitError> {
-    run_local(&repo_dir(repo), &["remote", "rename", "--", old, new], None).map(|_| ())
+    run_ok(&repo_dir(repo), &["remote", "rename", "--", old, new])
 }
 
 pub(crate) fn set_remote_url(repo: &RepoHandle, name: &str, url: &str, push: bool) -> Result<(), GitError> {
@@ -383,11 +378,11 @@ pub(crate) fn set_remote_url(repo: &RepoHandle, name: &str, url: &str, push: boo
         args.push("--push");
     }
     args.extend(["--", name, url]);
-    run_local(&repo_dir(repo), &args, None).map(|_| ())
+    run_ok(&repo_dir(repo), &args)
 }
 
 pub(crate) fn remove_remote(repo: &RepoHandle, name: &str) -> Result<(), GitError> {
-    run_local(&repo_dir(repo), &["remote", "remove", "--", name], None).map(|_| ())
+    run_ok(&repo_dir(repo), &["remote", "remove", "--", name])
 }
 
 /// Cartella da cui lanciare `git config`: il repository per l'ambito locale; per quello globale basta una
@@ -415,15 +410,12 @@ pub(crate) fn config_get(
     key: &str,
 ) -> Result<Option<String>, GitError> {
     // `--default ""`: una chiave assente dà una riga vuota invece del codice d'uscita 1.
-    let out = run_local(
+    let out = run_text(
         &config_dir(repo, scope)?,
         &["config", scope_flag(scope), "--default", "", "--get", key],
-        None,
     )?;
-    let value = String::from_utf8_lossy(&out)
-        .trim_end_matches(['\r', '\n'])
-        .to_owned();
-    Ok((!value.is_empty()).then_some(value))
+    let value = out.trim_end_matches(['\r', '\n']);
+    Ok((!value.is_empty()).then(|| value.to_owned()))
 }
 
 pub(crate) fn config_set(
@@ -437,12 +429,13 @@ pub(crate) fn config_set(
         if config_get(repo, scope, key)?.is_none() {
             return Ok(());
         }
-        return run_local(&dir, &["config", scope_flag(scope), "--unset-all", key], None).map(|_| ());
+        return run_ok(&dir, &["config", scope_flag(scope), "--unset-all", key]);
     }
-    run_local(&dir, &["config", scope_flag(scope), key, value], None).map(|_| ())
+    run_ok(&dir, &["config", scope_flag(scope), key, value])
 }
 
-fn repo_dir(repo: &RepoHandle) -> std::path::PathBuf {
+/// Cartella da cui lanciare i comandi che funzionano anche in un repository bare.
+pub(crate) fn repo_dir(repo: &RepoHandle) -> std::path::PathBuf {
     repo.work_dir.clone().unwrap_or_else(|| repo.git_dir.clone())
 }
 
@@ -574,13 +567,13 @@ pub(crate) fn create_tag(
         None => {
             let mut args = vec!["tag", "--", name];
             args.extend(target);
-            run_local(&dir, &args, None).map(|_| ())
+            run_ok(&dir, &args)
         }
     }
 }
 
 pub(crate) fn delete_tag(repo: &RepoHandle, name: &str) -> Result<(), GitError> {
-    run_local(&repo_dir(repo), &["tag", "-d", "--", name], None).map(|_| ())
+    run_ok(&repo_dir(repo), &["tag", "-d", "--", name])
 }
 
 pub(crate) fn delete_remote_tag(

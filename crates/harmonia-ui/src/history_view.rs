@@ -20,6 +20,7 @@ use harmonia_workspace::RepoEntry;
 use crate::history_filter::HistoryFilter;
 use crate::list_nav;
 use crate::rows::{HeaderArea, Resize, RowArea, column_separator};
+use crate::widgets::{menu_item, while_writing};
 
 /// Ricaricamento in corso: la lista mostrata resta quella di prima finché questo non ha letto abbastanza righe da
 /// prenderne il posto senza spostare la vista.
@@ -453,24 +454,15 @@ impl HistoryView {
                             // Git rifiuta: bisognerebbe dire rispetto a quale genitore.
                             let merge_target = *merge
                                 && matches!(action, HistoryAction::CherryPick(_) | HistoryAction::Revert(_));
-                            let button = ui.add_enabled(
-                                !(writes && busy) && !self_target && !merge_target,
-                                egui::Button::new(text),
-                            );
-                            let button = match help {
-                                Some(h) => button.on_hover_text(h),
-                                None => button,
-                            }
-                            .on_disabled_hover_text(if self_target {
-                                tr().hist_already_here()
+                            let blocked = if self_target {
+                                Some(tr().hist_already_here())
                             } else if merge_target {
-                                tr().hist_is_merge()
+                                Some(tr().hist_is_merge())
                             } else {
-                                tr().wc_busy()
-                            });
-                            if button.clicked() {
+                                while_writing(writes && busy)
+                            };
+                            if menu_item(ui, text, blocked, help) {
                                 chosen = Some(action);
-                                ui.close();
                             }
                         };
                         item(

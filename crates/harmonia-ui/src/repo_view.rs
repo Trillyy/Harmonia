@@ -30,8 +30,8 @@ use crate::reset_dialog::ResetDialog;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 use crate::widgets::{
-    Answer, answer_row, append_text, ask, busy_button, busy_small_button, first_field, modal, row_label,
-    submit_row, text_field,
+    Answer, answer_row, append_text, ask, busy_button, busy_small_button, closes, first_field, menu_item,
+    modal, row_label, submit_row, text_field, while_writing,
 };
 use crate::working_copy_view::WorkingCopyView;
 
@@ -917,16 +917,16 @@ impl RepoView {
         // Lato "da" dei confronti chiesti dai menu: il branch corrente.
         let head_name = current_branch(Some(info));
         let compare_item = |ui: &mut egui::Ui, target: String, action: &mut Option<HistoryAction>| {
-            if ui
-                .button(tr().compare_with(&head_name))
-                .on_hover_text(tr().help_compare_merge_base())
-                .clicked()
-            {
+            if menu_item(
+                ui,
+                tr().compare_with(&head_name),
+                None,
+                Some(tr().help_compare_merge_base()),
+            ) {
                 *action = Some(HistoryAction::Compare {
                     base: head_name.clone(),
                     target,
                 });
-                ui.close();
             }
         };
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -934,13 +934,12 @@ impl RepoView {
             let busy = open.working.is_busy();
             let new_branch_item =
                 |ui: &mut egui::Ui, name: &str, start: String, dialog: &mut Option<BranchDialog>| {
-                    if busy_button(ui, busy, tr().repo_new_branch_here()).clicked() {
+                    if menu_item(ui, tr().repo_new_branch_here(), while_writing(busy), None) {
                         *dialog = Some(BranchDialog::New {
                             name: name.to_owned(),
                             start: Some(start),
                             checkout: true,
                         });
-                        ui.close();
                     }
                 };
             let mut dialog: Option<BranchDialog> = None;
@@ -1019,60 +1018,43 @@ impl RepoView {
                             checkout = Some(b.name.clone());
                         }
                         response.context_menu(|ui| {
-                            if ui
-                                .add_enabled(!b.is_head && !busy, egui::Button::new("Checkout"))
-                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
-                                .clicked()
-                            {
+                            let not_current =
+                                while_writing(busy).or(b.is_head.then(|| tr().branch_is_current()));
+                            if menu_item(ui, "Checkout", not_current, None) {
                                 checkout = Some(b.name.clone());
-                                ui.close();
                             }
                             if !b.is_head {
                                 compare_item(ui, b.name.clone(), &mut history_action);
                             }
                             new_branch_item(ui, "", b.name.clone(), &mut dialog);
-                            if ui
-                                .add_enabled(
-                                    !b.is_head && !busy,
-                                    egui::Button::new(tr().repo_merge_into_current()),
-                                )
-                                .on_hover_text(tr().help_merge())
-                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
-                                .clicked()
-                            {
+                            if menu_item(
+                                ui,
+                                tr().repo_merge_into_current(),
+                                not_current,
+                                Some(tr().help_merge()),
+                            ) {
                                 history_action = Some(HistoryAction::Merge(b.name.clone()));
-                                ui.close();
                             }
-                            if ui
-                                .add_enabled(
-                                    !b.is_head && !busy,
-                                    egui::Button::new(tr().repo_rebase_current_onto()),
-                                )
-                                .on_hover_text(tr().help_rebase())
-                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
-                                .clicked()
-                            {
+                            if menu_item(
+                                ui,
+                                tr().repo_rebase_current_onto(),
+                                not_current,
+                                Some(tr().help_rebase()),
+                            ) {
                                 history_action = Some(HistoryAction::Rebase(b.name.clone()));
-                                ui.close();
                             }
                             ui.separator();
-                            if busy_button(ui, busy, tr().repo_rename()).clicked() {
+                            if menu_item(ui, tr().repo_rename(), while_writing(busy), None) {
                                 dialog = Some(BranchDialog::Rename {
                                     old: b.name.clone(),
                                     new: b.name.clone(),
                                 });
-                                ui.close();
                             }
-                            if ui
-                                .add_enabled(!b.is_head && !busy, egui::Button::new(tr().repo_delete()))
-                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
-                                .clicked()
-                            {
+                            if menu_item(ui, tr().repo_delete(), not_current, None) {
                                 dialog = Some(BranchDialog::Delete {
                                     name: b.name.clone(),
                                     force: false,
                                 });
-                                ui.close();
                             }
                         });
                     };
@@ -1132,12 +1114,11 @@ impl RepoView {
                                     response = response.on_hover_text(url);
                                 }
                                 response.context_menu(|ui| {
-                                    if busy_button(ui, busy, tr().remote_fetch()).clicked() {
+                                    if menu_item(ui, tr().remote_fetch(), while_writing(busy), None) {
                                         remote_action = Some(RemoteAction::Fetch(remote.name.clone()));
-                                        ui.close();
                                     }
                                     ui.separator();
-                                    if busy_button(ui, busy, tr().remote_edit_url()).clicked() {
+                                    if menu_item(ui, tr().remote_edit_url(), while_writing(busy), None) {
                                         let push = remote
                                             .push_url
                                             .clone()
@@ -1148,18 +1129,15 @@ impl RepoView {
                                             had_push_url: push.is_some(),
                                             push_url: push.unwrap_or_default(),
                                         });
-                                        ui.close();
                                     }
-                                    if busy_button(ui, busy, tr().repo_rename()).clicked() {
+                                    if menu_item(ui, tr().repo_rename(), while_writing(busy), None) {
                                         remote_dialog = Some(RemoteDialog::Rename {
                                             old: remote.name.clone(),
                                             new: remote.name.clone(),
                                         });
-                                        ui.close();
                                     }
-                                    if busy_button(ui, busy, tr().remote_remove()).clicked() {
+                                    if menu_item(ui, tr().remote_remove(), while_writing(busy), None) {
                                         remote_action = Some(RemoteAction::Remove(remote.name.clone()));
-                                        ui.close();
                                     }
                                 });
                             },
@@ -1188,18 +1166,18 @@ impl RepoView {
                                         dialog = Some(track());
                                     }
                                     response.context_menu(|ui| {
-                                        if busy_button(ui, busy, tr().remote_checkout()).clicked() {
+                                        if menu_item(ui, tr().remote_checkout(), while_writing(busy), None) {
                                             dialog = Some(track());
-                                            ui.close();
                                         }
                                         compare_item(ui, b.full_name(), &mut history_action);
                                         new_branch_item(ui, &b.name, b.full_name(), &mut dialog);
-                                        if busy_button(ui, busy, tr().repo_merge_into_current())
-                                            .on_hover_text(tr().help_merge())
-                                            .clicked()
-                                        {
+                                        if menu_item(
+                                            ui,
+                                            tr().repo_merge_into_current(),
+                                            while_writing(busy),
+                                            Some(tr().help_merge()),
+                                        ) {
                                             history_action = Some(HistoryAction::Merge(b.full_name()));
-                                            ui.close();
                                         }
                                     });
                                 };
@@ -1262,36 +1240,33 @@ impl RepoView {
                             tag_action = Some(TagAction::Reveal(t.target));
                         }
                         response.context_menu(|ui| {
-                            if ui.button(tr().tag_show_in_history()).clicked() {
+                            if menu_item(ui, tr().tag_show_in_history(), None, None) {
                                 tag_action = Some(TagAction::Reveal(t.target));
-                                ui.close();
                             }
-                            if busy_button(ui, busy, "Checkout")
-                                .on_hover_text(tr().tag_checkout_hint())
-                                .clicked()
-                            {
+                            if menu_item(
+                                ui,
+                                "Checkout",
+                                while_writing(busy),
+                                Some(tr().tag_checkout_hint()),
+                            ) {
                                 tag_action = Some(TagAction::Checkout(t.name.clone()));
-                                ui.close();
                             }
                             compare_item(ui, t.name.clone(), &mut history_action);
                             new_branch_item(ui, "", t.name.clone(), &mut dialog);
                             if let Some(r) = &remote
-                                && busy_button(ui, busy, tr().tag_push_to(r)).clicked()
+                                && menu_item(ui, tr().tag_push_to(r), while_writing(busy), None)
                             {
                                 tag_action = Some(TagAction::Push(t.name.clone()));
-                                ui.close();
                             }
-                            if ui.button(tr().tag_copy_name()).clicked() {
+                            if menu_item(ui, tr().tag_copy_name(), None, None) {
                                 ui.ctx().copy_text(t.name.clone());
-                                ui.close();
                             }
                             ui.separator();
-                            if busy_button(ui, busy, tr().repo_delete()).clicked() {
+                            if menu_item(ui, tr().repo_delete(), while_writing(busy), None) {
                                 dialog = Some(BranchDialog::DeleteTag {
                                     name: t.name.clone(),
                                     remote: false,
                                 });
-                                ui.close();
                             }
                         });
                     };
@@ -1367,16 +1342,9 @@ impl RepoView {
                                 (tr().stash_pop(), Some(tr().help_stash_pop()), StashAction::Pop),
                                 (tr().repo_delete(), None, StashAction::Drop(s.message.clone())),
                             ] {
-                                let enabled = !busy || matches!(action, StashAction::Show(_));
-                                let button = ui.add_enabled(enabled, egui::Button::new(text));
-                                let button = match help {
-                                    Some(h) => button.on_hover_text(h),
-                                    None => button,
-                                }
-                                .on_disabled_hover_text(tr().wc_busy());
-                                if button.clicked() {
+                                let writes = !matches!(action, StashAction::Show(_));
+                                if menu_item(ui, text, while_writing(busy && writes), help) {
                                     stash_action = Some((s.index, s.target, action));
-                                    ui.close();
                                 }
                             }
                         });
@@ -1509,8 +1477,7 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             }
         }
     });
-    // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
-    let close = modal.inner.is_some() || (modal.should_close() && !dialog.dirty(open.info.as_ref()));
+    let close = closes(&modal, || dialog.dirty(open.info.as_ref()));
     let submit = (modal.inner == Some(Answer::Confirm)).then(|| dialog.clone());
     if close {
         open.remote_dialog = None;
@@ -1757,8 +1724,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             }
         }
     });
-    // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
-    let close = modal.inner.is_some() || (modal.should_close() && !dialog.dirty());
+    let close = closes(&modal, || dialog.dirty());
     let submit = (modal.inner == Some(Answer::Confirm)).then(|| dialog.clone());
     if close {
         open.branch_dialog = None;
@@ -2014,24 +1980,24 @@ fn submodule_section(
                     *action = dir.clone().map(SubAction::Open);
                 }
                 response.context_menu(|ui| {
-                    if ui
-                        .add_enabled(can_open, egui::Button::new(tr().sub_open()))
-                        .on_disabled_hover_text(tr().sub_open_missing())
-                        .clicked()
-                    {
+                    if menu_item(
+                        ui,
+                        tr().sub_open(),
+                        (!can_open).then(|| tr().sub_open_missing()),
+                        None,
+                    ) {
                         *action = dir.clone().map(SubAction::Open);
-                        ui.close();
                     }
-                    if busy_button(ui, busy, tr().sub_update())
-                        .on_hover_text(tr().help_sub_update())
-                        .clicked()
-                    {
+                    if menu_item(
+                        ui,
+                        tr().sub_update(),
+                        while_writing(busy),
+                        Some(tr().help_sub_update()),
+                    ) {
                         *action = Some(SubAction::Update(vec![s.path.clone()]));
-                        ui.close();
                     }
-                    if ui.button(tr().sub_copy_path()).clicked() {
+                    if menu_item(ui, tr().sub_copy_path(), None, None) {
                         ui.ctx().copy_text(s.path.display().into_owned());
-                        ui.close();
                     }
                 });
             }
@@ -2880,9 +2846,9 @@ impl OpenRepo {
             }
             answer
         });
-        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
-        let dirty = !dialog.message.trim().is_empty() || dialog.files.iter().any(|(_, on, _)| !on);
-        if modal.inner.is_some() || (modal.should_close() && !dirty) {
+        if closes(&modal, || {
+            !dialog.message.trim().is_empty() || dialog.files.iter().any(|(_, on, _)| !on)
+        }) {
             self.stash_dialog = None;
         }
         if gone {
