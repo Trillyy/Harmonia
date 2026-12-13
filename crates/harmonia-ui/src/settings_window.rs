@@ -234,6 +234,7 @@ impl SettingsWindow {
                     ui.separator();
                     ui.vertical(|ui| {
                         egui::ScrollArea::vertical()
+                            .id_salt(("settings-section", self.section.label()))
                             .auto_shrink([false, false])
                             .show(ui, |ui| self.section_ui(ui, theme, settings, env, events));
                     });

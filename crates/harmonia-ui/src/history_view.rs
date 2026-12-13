@@ -16,12 +16,26 @@ use harmonia_git::{GitBackend, LogQuery};
 use harmonia_theme::Theme;
 
 use crate::history_filter::HistoryFilter;
+use crate::list_nav;
+
+/// Ricaricamento in corso: la lista mostrata resta quella di prima finché questo non ha letto abbastanza righe da
+/// prenderne il posto senza spostare la vista.
+#[derive(Debug)]
+struct Reload {
+    loader: HistoryLoader,
+    /// Commit selezionato, da ritrovare nella lista nuova.
+    wanted: Option<harmonia_core::Oid>,
+    found: Option<usize>,
+    /// Righe nuove in cui è già stato cercato.
+    scanned: usize,
+}
 
 #[derive(Debug)]
 pub struct HistoryView {
     backend: Arc<dyn GitBackend>,
     repo: RepoHandle,
     loader: HistoryLoader,
+    next: Option<Reload>,
     /// Indice in [`History::rows`] (non nella lista filtrata).
     selected: Option<usize>,
     /// Riga su cui è stato aperto il menu contestuale.
@@ -33,6 +47,11 @@ pub struct HistoryView {
     /// Commit da riselezionare dopo un ricaricamento, senza scorrere.
     reselect: Option<harmonia_core::Oid>,
     filter: HistoryFilter,
+    view: list_nav::View,
+    /// Fine (esclusa) delle righe disegnate nell'ultimo frame.
+    drawn_end: usize,
+    /// Scorrimento da rimettere appena il filtro ha riconfrontato le righe: nel frattempo la lista è più corta.
+    restore: Option<f32>,
     /// C'è un bisect in corso: il menu propone di giudicare i commit invece di avviarne uno.
     bisecting: bool,
     /// Una scrittura è in corso sul repo: le azioni del menu che scrivono sono disabilitate.
@@ -86,13 +105,85 @@ impl HistoryView {
         }
     }
 
-    /// Ricarica la history (ref cambiati, nuovo commit…) tenendo filtri e commit selezionato.
+    /// Ricarica la history (ref cambiati, nuovo commit…) tenendo filtri, commit selezionato e posizione: la lista
+    /// mostrata si sostituisce in [`Self::poll`], quando quella nuova è pronta.
     pub fn reload(&mut self, ctx: &egui::Context) {
+        let loader = spawn_loader(&self.backend, &self.repo, self.filter.branch(), ctx);
+        self.filter.refresh_path(&self.backend, &self.repo, ctx);
+        let nothing_to_keep = {
+            let h = self.read();
+            h.is_empty() || matches!(h.state, LoadState::Failed(_))
+        };
+        if nothing_to_keep {
+            self.replace(loader);
+            return;
+        }
+        // Se la lista mostrata si stava ancora caricando si ferma lì: un caricamento alla volta.
+        self.loader.cancel();
+        self.next = Some(Reload {
+            loader,
+            wanted: None,
+            found: None,
+            scanned: 0,
+        });
+    }
+
+    /// Mostra subito `loader`, anche se è ancora vuoto.
+    fn replace(&mut self, loader: HistoryLoader) {
         self.reselect = self.selected_commit().or(self.reselect);
         self.selected = None;
         self.menu_row = None;
-        self.loader = spawn_loader(&self.backend, &self.repo, self.filter.branch(), ctx);
-        self.filter.history_reloaded(&self.backend, &self.repo, ctx);
+        self.next = None;
+        self.restore = None;
+        self.loader = loader;
+        self.filter.rescan();
+    }
+
+    /// Sostituisce la lista con quella ricaricata, se è pronta: tutta, o almeno fino alle righe in vista e al commit
+    /// selezionato. Da chiamare a ogni frame.
+    pub fn poll(&mut self) {
+        if self.next.is_none() {
+            return;
+        }
+        let wanted = self.selected_commit().or(self.reselect);
+        let Some(next) = &mut self.next else { return };
+        let ready = {
+            let h = next
+                .loader
+                .history
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if next.wanted != wanted {
+                (next.wanted, next.found, next.scanned) = (wanted, None, 0);
+            }
+            if let Some(id) = wanted
+                && next.found.is_none()
+            {
+                next.found = h.rows[next.scanned..]
+                    .iter()
+                    .position(|r| r.id == id)
+                    .map(|i| i + next.scanned);
+                next.scanned = h.len();
+            }
+            // Con un filtro sulle righe non si sa quante ne servano: si aspetta la fine.
+            let enough = !self.filter.filters_rows()
+                && h.len() >= self.drawn_end.max(1)
+                && (wanted.is_none() || next.found.is_some());
+            enough || !matches!(h.state, LoadState::Loading)
+        };
+        if !ready {
+            return;
+        }
+        let Some(next) = self.next.take() else { return };
+        let menu = self.menu_row.and_then(|i| self.read().rows.get(i).map(|r| r.id));
+        self.loader = next.loader;
+        self.selected = next.found;
+        self.reselect = None;
+        self.menu_row = menu.and_then(|id| self.read().rows.iter().position(|r| r.id == id));
+        if self.filter.filters_rows() {
+            self.filter.rescan();
+            self.restore.get_or_insert(self.view.offset);
+        }
     }
 
     pub fn set_bisecting(&mut self, on: bool) {
@@ -121,7 +212,7 @@ impl HistoryView {
     }
 
     pub fn is_loading(&self) -> bool {
-        matches!(self.read().state, LoadState::Loading)
+        self.next.is_some() || matches!(self.read().state, LoadState::Loading)
     }
 }
 
@@ -137,6 +228,7 @@ impl HistoryView {
             backend,
             repo,
             loader,
+            next: None,
             selected: None,
             bench_offset: None,
             menu_row: None,
@@ -144,6 +236,9 @@ impl HistoryView {
             reveal: None,
             reselect: None,
             filter: HistoryFilter::default(),
+            view: list_nav::View::default(),
+            drawn_end: 0,
+            restore: None,
             bisecting: false,
             busy: false,
         }
@@ -165,6 +260,8 @@ impl HistoryView {
             .unwrap_or_default();
         match &h.state {
             LoadState::Loading => tr().hist_loading(&n, &first),
+            // Interrotto per ricaricare: sta arrivando la lista nuova.
+            LoadState::Cancelled if self.next.is_some() => tr().hist_loading(&n, &first),
             LoadState::Done { .. } if !metrics => tr().hist_count(&n),
             LoadState::Done { elapsed } => tr().hist_loaded(
                 &n,
@@ -187,7 +284,9 @@ impl HistoryView {
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         if self.filter.take_branch_changed() {
-            self.reload(ui.ctx());
+            // È un'altra lista, non la stessa aggiornata: quella di prima non va tenuta in vista.
+            let loader = spawn_loader(&self.backend, &self.repo, self.filter.branch(), ui.ctx());
+            self.replace(loader);
         }
         let history = self.loader.history.clone();
         let h = history.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -199,6 +298,9 @@ impl HistoryView {
         ui.add_space(4.0);
         if self.filter.update(&h) {
             ui.ctx().request_repaint();
+        }
+        if self.filter.take_path_refreshed() {
+            self.restore.get_or_insert(self.view.offset);
         }
         if let LoadState::Failed(e) = &h.state {
             ui.colored_label(theme.ui.error, e);
@@ -223,7 +325,7 @@ impl HistoryView {
             if let Some(i) = h.rows.iter().position(|r| r.id == id) {
                 self.selected = Some(i);
                 self.reselect = None;
-            } else if !matches!(h.state, LoadState::Loading) {
+            } else if !matches!(h.state, LoadState::Loading) && self.next.is_none() {
                 self.reselect = None;
             }
         }
@@ -239,8 +341,22 @@ impl HistoryView {
             if let Some(d) = display_of(i) {
                 scroll_to = Some((d as f32 * row_h - row_h * 3.0).max(0.0));
             }
-        } else if self.reveal.is_some() && !matches!(h.state, LoadState::Loading) {
+        } else if self.reveal.is_some() && self.next.is_none() && !matches!(h.state, LoadState::Loading) {
             self.reveal = None; // non raggiungibile dai ref: niente da mostrare
+        }
+        if let Some(offset) = self.restore {
+            scroll_to = scroll_to.or(Some(offset));
+            if !self.filter.is_scanning(&h) {
+                self.restore = None;
+            }
+        } else if scroll_to.is_none()
+            && len > 0
+            && let Some(step) = list_nav::arrow(ui)
+            && let Some(d) = step.target(self.selected.and_then(display_of), self.view, row_h, len)
+        {
+            self.selected = Some(abs(d));
+            self.reselect = None;
+            scroll_to = self.view.offset_to_show(d, row_h);
         }
 
         if index.is_some_and(<[u32]>::is_empty) && !self.filter.is_scanning(&h) {
@@ -252,7 +368,7 @@ impl HistoryView {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             header(ui, theme, &Column::HISTORY, &columns);
-            {
+            let output = {
                 let mut area = egui::ScrollArea::vertical();
                 if let Some(offset) = scroll_to {
                     area = area.vertical_scroll_offset(offset);
@@ -266,6 +382,7 @@ impl HistoryView {
             }
             .auto_shrink(false)
             .show_rows(ui, row_h, len, |ui, range| {
+                self.drawn_end = range.end;
                 let width = ui.available_width();
                 #[allow(clippy::cast_precision_loss)]
                 let size = vec2(width, row_h * range.len() as f32);
@@ -620,6 +737,7 @@ impl HistoryView {
                     }
                 }
             });
+            self.view = list_nav::View::of(&output);
         });
     }
 }

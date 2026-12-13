@@ -85,6 +85,49 @@ struct Selected {
     untracked: bool,
     /// In conflitto: invece del diff si mostra la vista di risoluzione.
     conflicted: bool,
+    /// Rinominato in stage: nome che aveva prima.
+    from: Option<GitPath>,
+}
+
+impl Selected {
+    fn of(f: &FileStatus, staged: bool) -> Self {
+        Self {
+            path: f.path.clone(),
+            staged,
+            untracked: !staged && matches!(f.unstaged, Some(Change::Untracked)),
+            conflicted: !staged && f.conflicted,
+            from: match &f.staged {
+                Some(Change::Renamed { from }) if staged => Some(from.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// File o cartella non tracciati, aperti senza una voce dello status.
+    fn untracked(path: GitPath) -> Self {
+        Self {
+            path,
+            staged: false,
+            untracked: true,
+            conflicted: false,
+            from: None,
+        }
+    }
+}
+
+/// Percorsi dei file; dei file rinominati in stage anche quello vecchio, che nell'index risulta cancellato: senza,
+/// un unstage o uno stash annullerebbe solo metà della rinomina.
+pub(crate) fn paths_with_sources<'a>(files: impl IntoIterator<Item = &'a FileStatus>) -> Vec<GitPath> {
+    files
+        .into_iter()
+        .flat_map(|f| {
+            let from = match &f.staged {
+                Some(Change::Renamed { from }) => Some(from.clone()),
+                _ => None,
+            };
+            std::iter::once(f.path.clone()).chain(from)
+        })
+        .collect()
 }
 
 /// `path` è la cartella `folder` o sta dentro di lei.
@@ -132,7 +175,15 @@ struct WriteJob {
     started: std::time::Instant,
     /// È un commit: a successo il messaggio scritto si svuota. Se fallisce (es. un hook lo blocca) resta, per
     /// correggere e riprovare senza riscriverlo.
-    is_commit: bool,
+    commit: Option<Committed>,
+}
+
+/// Casella di commit al momento dell'invio.
+#[derive(Debug, PartialEq, Eq)]
+struct Committed {
+    subject: String,
+    body: String,
+    amend: bool,
 }
 
 /// Richiesta di conferma per un'operazione distruttiva.
@@ -330,9 +381,11 @@ impl WorkingCopyView {
             _ => None,
         };
         let task = Task::spawn("working-patch", ctx, move || {
-            let patch = backend
-                .working_patch_with(&repo, &s.path, s.staged, s.untracked, &options)
-                .map_err(|e| e.to_string())?;
+            let patch = match &s.from {
+                Some(from) => backend.renamed_patch(&repo, from, &s.path, &options),
+                None => backend.working_patch_with(&repo, &s.path, s.staged, s.untracked, &options),
+            }
+            .map_err(|e| e.to_string())?;
             let loaded = LoadedPatch::new(patch, s.path.clone());
             let colors = shown
                 .filter(|(old, _)| old.patch != loaded.patch)
@@ -387,20 +440,13 @@ impl WorkingCopyView {
         if still_there {
             // Con delle scelte già fatte un conflitto non va riletto: si perderebbero.
             if !(sel.conflicted && self.conflict.as_ref().is_some_and(ConflictState::has_choices)) {
+                // Stesso lato, ma il resto può essere cambiato: un file nuovo messo in stage solo in parte ora è
+                // tracciato, e il suo diff è quello rispetto all'index.
+                let sel = file.map_or(sel.clone(), |f| Selected::of(f, sel.staged));
                 self.select(sel, ctx);
             }
         } else if let Some(f) = file {
-            let staged = f.staged.is_some();
-            let untracked = matches!(f.unstaged, Some(Change::Untracked));
-            self.select(
-                Selected {
-                    path: sel.path,
-                    staged,
-                    untracked,
-                    conflicted: f.conflicted,
-                },
-                ctx,
-            );
+            self.select(Selected::of(f, f.staged.is_some() && !f.conflicted), ctx);
         } else {
             self.selected = None;
             self.patch = None;
@@ -455,7 +501,7 @@ impl WorkingCopyView {
             slot,
             refs_changed,
             started: std::time::Instant::now(),
-            is_commit: false,
+            commit: None,
         });
     }
 
@@ -537,9 +583,14 @@ impl WorkingCopyView {
                         // Nuovi commit: messaggi recenti e co-autori da rileggere.
                         self.helpers = None;
                     }
-                    if job.is_commit {
-                        self.subject.clear();
-                        self.body.clear();
+                    if let Some(sent) = job.commit {
+                        // Testo cambiato mentre il commit girava: è già il messaggio del prossimo.
+                        let edited = sent.amend == self.amend
+                            && (sent.subject != self.subject || sent.body != self.body);
+                        if !edited {
+                            self.subject.clear();
+                            self.body.clear();
+                        }
                         self.amend = false;
                         self.draft_before_amend = None;
                         // Come git, il modello si ripropone a ogni commit.
@@ -888,16 +939,7 @@ impl WorkingCopyView {
                     .map(|f| (f, true))
             });
             if let Some((f, staged)) = first {
-                let untracked = !staged && matches!(f.unstaged, Some(Change::Untracked));
-                self.select(
-                    Selected {
-                        path: f.path.clone(),
-                        staged,
-                        untracked,
-                        conflicted: !staged && f.conflicted,
-                    },
-                    &ctx,
-                );
+                self.select(Selected::of(f, staged), &ctx);
             }
         }
         let wc_files_panel = crate::layout::left(ui, "wc_files", 340.0)
@@ -981,7 +1023,7 @@ impl WorkingCopyView {
                             .add_enabled(!busy && !files.is_empty(), egui::Button::new(label).small())
                             .clicked()
                         {
-                            let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
+                            let paths = paths_with_sources(files.iter().copied());
                             self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths));
                         }
                     },
@@ -1161,16 +1203,7 @@ impl WorkingCopyView {
 
     /// Mostra il diff del file senza cambiare i file scelti.
     fn show_file(&mut self, f: &FileStatus, staged: bool, ctx: &egui::Context) {
-        let untracked = !staged && matches!(f.unstaged, Some(Change::Untracked));
-        self.select(
-            Selected {
-                path: f.path.clone(),
-                staged,
-                untracked,
-                conflicted: !staged && f.conflicted,
-            },
-            ctx,
-        );
+        self.select(Selected::of(f, staged), ctx);
     }
 
     /// Sceglie i file da `anchor` a `to` (posizioni in `list`) e mostra il diff di `to`.
@@ -1320,11 +1353,13 @@ impl WorkingCopyView {
             }
             _ => vec![f],
         };
-        let paths: Vec<GitPath> = group.iter().map(|x| x.path.clone()).collect();
         match action {
             RowAction::Select { staged, modifiers } => self.click_file(f, staged, modifiers, list, ctx),
             RowAction::Stage => self.stage_files(&group, ctx),
-            RowAction::Unstage => self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths)),
+            RowAction::Unstage => {
+                let paths = paths_with_sources(group);
+                self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths));
+            }
             RowAction::Discard => self.confirm = Some(discard_files(group.into_iter())),
             RowAction::History => self.file_request = Some((path, crate::file_view::FileTab::History)),
             RowAction::Blame => self.file_request = Some((path, crate::file_view::FileTab::Blame)),
@@ -1406,24 +1441,31 @@ impl WorkingCopyView {
                 action = Some(RowAction::Select { staged, modifiers });
             }
             response.context_menu(|ui| {
-                if ui
-                    .button(crate::icons::label(
-                        crate::icons::Icon::History,
-                        tr().detail_file_history(),
-                    ))
-                    .clicked()
-                {
-                    action = Some(RowAction::History);
-                    ui.close();
+                // Un file che non è mai stato in un commit non ha né storia né blame.
+                let committed = match &f.staged {
+                    None => !matches!(f.unstaged, Some(Change::Untracked)),
+                    Some(change) => *change != Change::Added,
+                };
+                if committed {
+                    if ui
+                        .button(crate::icons::label(
+                            crate::icons::Icon::History,
+                            tr().detail_file_history(),
+                        ))
+                        .clicked()
+                    {
+                        action = Some(RowAction::History);
+                        ui.close();
+                    }
+                    if ui
+                        .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
+                        .clicked()
+                    {
+                        action = Some(RowAction::Blame);
+                        ui.close();
+                    }
+                    ui.separator();
                 }
-                if ui
-                    .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
-                    .clicked()
-                {
-                    action = Some(RowAction::Blame);
-                    ui.close();
-                }
-                ui.separator();
                 crate::file_menu::items(ui, self.repo.work_dir.as_deref(), &f.path);
                 if !staged && matches!(f.unstaged, Some(Change::Untracked)) {
                     ui.separator();
@@ -1578,6 +1620,11 @@ impl WorkingCopyView {
                     amend: self.amend,
                     signoff: self.signoff,
                 };
+                let sent = Committed {
+                    subject: self.subject.clone(),
+                    body: self.body.clone(),
+                    amend: self.amend,
+                };
                 self.submit(label, true, ctx, move |b, r| {
                     // Lo stato mostrato può essere vecchio (modifiche fatte fuori da Harmonia): si ricontrolla
                     // qui, nel job, che ci sia qualcosa in stage. L'amend può anche solo cambiare il messaggio.
@@ -1587,7 +1634,7 @@ impl WorkingCopyView {
                     b.create_commit(r, &message, options)
                 });
                 if let Some(job) = &mut self.job {
-                    job.is_commit = true;
+                    job.commit = Some(sent);
                 }
             }
             let note = if status.conflicts() > 0 {
@@ -1690,15 +1737,7 @@ impl WorkingCopyView {
             }
         });
         if let Some(folder) = back {
-            self.select(
-                Selected {
-                    path: folder,
-                    staged: false,
-                    untracked: true,
-                    conflicted: false,
-                },
-                ctx,
-            );
+            self.select(Selected::untracked(folder), ctx);
             return;
         }
         match &patch.whole {
@@ -1782,7 +1821,7 @@ impl WorkingCopyView {
         let rows = files.len() + usize::from(more > 0);
         let mut open = None;
         egui::ScrollArea::vertical()
-            .id_salt("wc_folder")
+            .id_salt(("wc_folder", folder))
             .auto_shrink(false)
             .show_rows(ui, row_h, rows, |ui, range| {
                 for i in range {
@@ -1817,15 +1856,7 @@ impl WorkingCopyView {
             });
         if let Some(path) = open {
             self.folder_back = Some(folder.clone());
-            self.select(
-                Selected {
-                    path,
-                    staged: false,
-                    untracked: true,
-                    conflicted: false,
-                },
-                ctx,
-            );
+            self.select(Selected::untracked(path), ctx);
         }
     }
 
@@ -1915,7 +1946,8 @@ impl WorkingCopyView {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::both()
-                .id_salt("wc_diff")
+                // Ogni file (e ogni lato) ha la sua posizione: con un id solo si aprirebbe dov'era il precedente.
+                .id_salt(("wc_diff", &sel.path, sel.staged))
                 .auto_shrink(false)
                 .show_rows(ui, row_h, rows.len(), |ui, range| {
                     // Righe visibili impaginate prima: tutte larghe quanto la più lunga, così lo sfondo arriva
@@ -2316,7 +2348,7 @@ impl WorkingCopyView {
         let font = FontId::monospace(theme.typography.size);
         let mut block = 0;
         egui::ScrollArea::vertical()
-            .id_salt("conflict")
+            .id_salt(("conflict", &path))
             .auto_shrink(false)
             .show(ui, |ui| {
                 for segment in segments {

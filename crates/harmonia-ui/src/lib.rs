@@ -21,6 +21,7 @@ mod history_filter;
 mod history_view;
 mod icons;
 mod layout;
+mod list_nav;
 mod menu_bar;
 mod net_dialog;
 mod patch_colors;
@@ -115,6 +116,8 @@ pub struct HarmoniaApp {
     sidebar_visible: bool,
     /// Zoom applicato al contesto (per riconoscere quello cambiato da tastiera).
     zoom_applied: f32,
+    /// Tema del sistema con cui sono stati scelti i font, se si segue il sistema ([`Self::sync_system_theme`]).
+    system_theme_applied: Option<egui::Theme>,
     /// Dimensione minima della finestra chiesta al sistema e zoom di allora ([`Self::sync_min_size`]).
     min_size_sent: Option<(egui::Vec2, f32)>,
     palette: Option<command_palette::CommandPalette>,
@@ -222,6 +225,7 @@ impl HarmoniaApp {
             open_after_clone: None,
             sidebar_visible: true,
             zoom_applied: 1.0,
+            system_theme_applied: None,
             min_size_sent: None,
             palette: None,
             palette_recent: Vec::new(),
@@ -312,12 +316,19 @@ impl HarmoniaApp {
                 .remember_repo(path, dashboard_view::now_unix(), same_path);
             self.save_settings();
         }
-        self.repo = Some(repo_view::RepoView::open(
-            path,
-            Arc::clone(&self.backend),
-            Arc::clone(&self.runner),
-            ctx,
-        ));
+        // È già quello aperto: si torna a lui com'era. Una vista nuova perderebbe il messaggio di commit scritto, la
+        // selezione e l'esito di una scrittura in corso. Se l'apertura era fallita si riprova.
+        match &mut self.repo {
+            Some(repo) if same_path(repo.path(), path) && !repo.is_failed() => repo.refresh(ctx),
+            repo => {
+                *repo = Some(repo_view::RepoView::open(
+                    path,
+                    Arc::clone(&self.backend),
+                    Arc::clone(&self.runner),
+                    ctx,
+                ));
+            }
+        }
         self.center = Center::Repo;
         // Un repo fuori dal workspace attivo (singolo, recente, aperto o clonato da File) si apre fuori da ogni
         // workspace: niente tema né dashboard di un workspace a cui non appartiene. Per entrare in quello che lo
@@ -441,6 +452,11 @@ impl HarmoniaApp {
         }
         self.set_workspace(Some(id.clone()), ctx); // il workspace può avere un tema suo
         self.center = Center::Dashboard;
+        self.remember_workspace(id);
+    }
+
+    /// Workspace da riaprire al prossimo avvio.
+    fn remember_workspace(&mut self, id: &WorkspaceId) {
         if self.settings.last_workspace.as_deref() != Some(id.0.as_str()) {
             self.settings.last_workspace = Some(id.0.clone());
             self.save_settings();
@@ -463,6 +479,7 @@ impl HarmoniaApp {
                     if self.dashboard.as_ref().is_some_and(|d| d.workspace != id) {
                         self.dashboard = None;
                     }
+                    self.remember_workspace(&id);
                     self.set_workspace(Some(id), ctx);
                     self.open_repo(&entry.path, ctx);
                 }
@@ -780,13 +797,10 @@ impl HarmoniaApp {
             }
         }
         // Font: impostazione personale, altrimenti quello indicato dal tema in uso.
-        let shown = match preference {
-            egui::ThemePreference::Light => &light,
-            egui::ThemePreference::Dark => &dark,
-            egui::ThemePreference::System => match ctx.theme() {
-                egui::Theme::Light => &light,
-                egui::Theme::Dark => &dark,
-            },
+        self.system_theme_applied = (preference == egui::ThemePreference::System).then(|| system_theme(ctx));
+        let shown = match (preference, self.system_theme_applied) {
+            (egui::ThemePreference::Light, _) | (_, Some(egui::Theme::Light)) => &light,
+            _ => &dark,
         };
         let from_theme = |f: &str| (f != "default").then(|| f.to_owned());
         let choice = fonts::FontChoice {
@@ -830,6 +844,17 @@ impl HarmoniaApp {
         if (zoom - self.zoom_applied).abs() > f32::EPSILON {
             ctx.set_zoom_factor(zoom);
             self.zoom_applied = zoom;
+        }
+    }
+
+    /// Il sistema è passato da chiaro a scuro (o viceversa) e l'app lo segue: i colori cambiano da soli, i font
+    /// indicati dal tema no.
+    fn sync_system_theme(&mut self, ctx: &egui::Context) {
+        if self
+            .system_theme_applied
+            .is_some_and(|applied| applied != system_theme(ctx))
+        {
+            self.apply_theme(ctx);
         }
     }
 
@@ -1624,6 +1649,12 @@ fn settings_workers(settings: &Settings) -> usize {
         .unwrap_or_else(harmonia_workspace::jobs::default_workers)
 }
 
+/// Tema chiaro o scuro del sistema; se non si conosce, quello che egui userebbe al suo posto.
+fn system_theme(ctx: &egui::Context) -> egui::Theme {
+    ctx.input(|i| i.raw.system_theme)
+        .unwrap_or_else(|| ctx.options(|o| o.fallback_theme))
+}
+
 fn theme_names(set: &ThemeSet) -> Vec<(String, String)> {
     set.iter().map(|s| (s.id.clone(), s.name.clone())).collect()
 }
@@ -1758,6 +1789,7 @@ impl eframe::App for HarmoniaApp {
         if let Some((kind, title, detail)) = self.fetch.as_mut().and_then(BulkRun::take_notice) {
             self.toasts.push(kind, title, detail);
         }
+        self.sync_system_theme(ctx);
         self.sync_zoom(ctx);
         self.sync_min_size(ctx);
         for path in fetched {
@@ -1922,7 +1954,8 @@ impl eframe::App for HarmoniaApp {
                 self.handle_panel(actions, ui.ctx());
                 if split && let Some(repo) = &mut self.repo {
                     ui.add_space(4.0);
-                    repo.sidebar(ui, &theme);
+                    // Scorrimento e sezioni aperte sono di ogni repo.
+                    ui.push_id(repo.path().to_path_buf(), |ui| repo.sidebar(ui, &theme));
                 }
             });
         if let Some(panel) = &sidebar_panel {

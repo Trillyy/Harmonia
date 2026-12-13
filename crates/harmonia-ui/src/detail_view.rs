@@ -42,7 +42,7 @@ struct Pending<T> {
 }
 
 /// Cosa mostra il pannello.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Subject {
     Commit(Oid),
     /// Uno stash: le modifiche ai file tracciati più gli eventuali file non tracciati (terzo genitore).
@@ -412,6 +412,7 @@ impl DetailView {
                 let (clicked, request) = file_list(
                     ui,
                     theme,
+                    &self.subject,
                     loaded.files(),
                     self.file,
                     self.repo.work_dir.as_deref(),
@@ -450,7 +451,7 @@ impl DetailView {
                     pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
                     false
                 }
-                Some(Ok(diff)) => diff_view(ui, theme, diff, &self.highlights),
+                Some(Ok(diff)) => diff_view(ui, theme, &self.subject, diff, &self.highlights),
             })
             .inner;
         if show_large && let Some(key) = self.current_key() {
@@ -498,7 +499,7 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
         // che c'è dell'altro).
         let max_height = (ui.available_height() * 0.5).max(48.0);
         egui::ScrollArea::vertical()
-            .id_salt("message_body")
+            .id_salt(("message_body", c.id))
             .max_height(max_height)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
             .auto_shrink([false, true])
@@ -621,7 +622,7 @@ fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, 
         .default_open(!commits.is_empty() && commits.len() <= 50)
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
-                .id_salt((side, "commits"))
+                .id_salt((side, "commits", names))
                 .max_height(max_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -656,10 +657,11 @@ fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, 
     reveal
 }
 
-/// Lista virtualizzata dei file; restituisce l'indice cliccato e un'eventuale richiesta di history/blame.
+/// Lista virtualizzata dei file di `subject`; restituisce l'indice cliccato e un'eventuale richiesta di history/blame.
 fn file_list(
     ui: &mut egui::Ui,
     theme: &Theme,
+    subject: &Option<Subject>,
     files: &[FileChange],
     selected: Option<usize>,
     work_dir: Option<&std::path::Path>,
@@ -684,7 +686,7 @@ fn file_list(
     let mut clicked = None;
     let mut request = None;
     egui::ScrollArea::vertical()
-        .id_salt("detail_files")
+        .id_salt(("detail_files", subject))
         .auto_shrink(false)
         .show_rows(ui, row_h, files.len(), |ui, range| {
             for i in range {
@@ -877,8 +879,16 @@ pub(crate) fn number_digits(rows: &[DiffRow], additions: u32, deletions: u32) ->
         .len()
 }
 
-/// Disegna il diff; `true` se l'utente chiede di calcolarlo comunque per un file troppo grande.
-pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highlights: &Highlights) -> bool {
+/// Disegna il diff; `true` se l'utente chiede di calcolarlo comunque per un file troppo grande. `source`: da dove viene
+/// (il commit, il confronto). Ogni file di ogni `source` ha la sua posizione di scorrimento: con una sola per tutti, un
+/// file si aprirebbe a metà perché il precedente era stato scorso.
+pub(crate) fn diff_view(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    source: impl std::hash::Hash + std::fmt::Debug,
+    diff: &FileDiff,
+    highlights: &Highlights,
+) -> bool {
     let muted = theme.ui.text_muted;
     let (rows, digits) = match &diff.content {
         DiffContent::Text {
@@ -959,7 +969,7 @@ pub(crate) fn diff_view(ui: &mut egui::Ui, theme: &Theme, diff: &FileDiff, highl
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::both()
-            .id_salt("diff")
+            .id_salt(("diff", source, &diff.path))
             .auto_shrink(false)
             .show_rows(ui, row_h, rows.len(), |ui, range| {
                 // Prima si impaginano le righe visibili: tutte prendono la larghezza della più lunga, così lo

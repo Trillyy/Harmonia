@@ -38,6 +38,10 @@ pub(crate) struct HistoryFilter {
     path_input: String,
     path: String,
     path_hits: PathHits,
+    /// Nuova ricerca dei commit del percorso dopo un ricaricamento: finché non arriva valgono quelli di prima.
+    path_refresh: Option<PathSearch>,
+    /// `path_refresh` è arrivata e ha cambiato i commit del percorso.
+    path_refreshed: bool,
     /// Righe (indici in [`History::rows`]) che passano i filtri, in ordine.
     rows: Vec<u32>,
     /// Righe della history già confrontate.
@@ -122,18 +126,27 @@ impl HistoryFilter {
         };
     }
 
-    /// La history è stata ricaricata: si riconfrontano le righe e si ricercano i commit del percorso (ce ne
-    /// possono essere di nuovi).
-    pub fn history_reloaded(
-        &mut self,
-        backend: &Arc<dyn GitBackend>,
-        repo: &RepoHandle,
-        ctx: &egui::Context,
-    ) {
+    /// La history è stata sostituita: le righe vanno riconfrontate da capo.
+    pub fn rescan(&mut self) {
         self.key = None;
-        if !self.path.is_empty() {
+    }
+
+    /// La history si sta ricaricando: si ricercano i commit del percorso (ce ne possono essere di nuovi), senza
+    /// togliere di vista quelli già trovati.
+    pub fn refresh_path(&mut self, backend: &Arc<dyn GitBackend>, repo: &RepoHandle, ctx: &egui::Context) {
+        if self.path.is_empty() {
+            return;
+        }
+        if matches!(self.path_hits, PathHits::Ready(_)) {
+            self.path_refresh = Some(self.search_path(backend, repo, ctx));
+        } else {
             self.start_path_search(backend, repo, ctx);
         }
+    }
+
+    /// `true` una volta sola dopo che la ricerca di [`Self::refresh_path`] ha cambiato le righe da mostrare.
+    pub fn take_path_refreshed(&mut self) -> bool {
+        std::mem::take(&mut self.path_refreshed)
     }
 
     pub fn start_path_search(
@@ -143,10 +156,20 @@ impl HistoryFilter {
         ctx: &egui::Context,
     ) {
         self.key = None;
-        if self.path.is_empty() {
-            self.path_hits = PathHits::None;
-            return;
-        }
+        self.path_refresh = None;
+        self.path_hits = if self.path.is_empty() {
+            PathHits::None
+        } else {
+            PathHits::Pending(self.search_path(backend, repo, ctx))
+        };
+    }
+
+    fn search_path(
+        &self,
+        backend: &Arc<dyn GitBackend>,
+        repo: &RepoHandle,
+        ctx: &egui::Context,
+    ) -> PathSearch {
         let cancel = Cancel::default();
         let (backend, repo, path, c) = (
             Arc::clone(backend),
@@ -160,7 +183,7 @@ impl HistoryFilter {
                 .map(|ids| ids.into_iter().collect())
                 .map_err(|e| e.to_string())
         });
-        self.path_hits = PathHits::Pending(PathSearch { task, cancel });
+        PathSearch { task, cancel }
     }
 
     /// Ritira i commit del percorso e confronta le righe nuove, entro il tempo del frame. Restituisce `true` se
@@ -174,6 +197,21 @@ impl HistoryFilter {
                 Err(e) => PathHits::Failed(e),
             };
             self.key = None;
+        }
+        if let Some(result) = self.path_refresh.as_ref().and_then(|s| s.task.take()) {
+            self.path_refresh = None;
+            match result {
+                Ok(hits) if matches!(&self.path_hits, PathHits::Ready(old) if *old == hits) => {}
+                Ok(hits) => {
+                    self.path_hits = PathHits::Ready(hits);
+                    self.key = None;
+                    self.path_refreshed = true;
+                }
+                Err(e) => {
+                    self.path_hits = PathHits::Failed(e);
+                    self.key = None;
+                }
+            }
         }
         if !self.filters_rows() {
             return false;

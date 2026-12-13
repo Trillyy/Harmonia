@@ -751,3 +751,97 @@ fn diff_sides_match_the_real_contents() {
     std::fs::remove_file(h.work_dir.as_ref().unwrap().join("doc.txt")).unwrap();
     check(false, &index, "", "cancellato");
 }
+
+/// `old name.txt` rinominato in `new name.txt` con due modifiche, tutto in stage.
+fn staged_rename(fx: &Fixture) {
+    fx.init("r");
+    fx.write("r/old name.txt", &lines(20));
+    fx.commit_all("r", "base");
+    fx.git("r", &["mv", "old name.txt", "new name.txt"]);
+    let changed = lines(20)
+        .replace("riga 2\n", "riga DUE\n")
+        .replace("riga 18\n", "riga DICIOTTO\n");
+    fx.write("r/new name.txt", &changed);
+    fx.git("r", &["add", "-A"]);
+}
+
+#[test]
+fn staged_renames_can_be_unstaged_in_part_or_whole() {
+    let fx = Fixture::new();
+    staged_rename(&fx);
+    let (b, h) = fx.open("r");
+    let (old, new) = (gp("old name.txt"), gp("new name.txt"));
+    let patch = b.renamed_patch(&h, &old, &new, &Default::default()).unwrap();
+    assert_eq!(
+        patch.hunks.len(),
+        2,
+        "solo le modifiche, non un file nuovo intero"
+    );
+
+    let first = patch
+        .select(&[(0, HunkSelection::All)], Direction::Reverse)
+        .unwrap();
+    b.apply_patch(&h, first, PatchTarget::Unstage).unwrap();
+    assert_eq!(
+        index_content(&fx, "r", "new name.txt"),
+        lines(20).replace("riga 18\n", "riga DICIOTTO\n")
+    );
+    let names = fx.git("r", &["diff", "--cached", "--name-status", "-M"]);
+    assert!(names.starts_with('R'), "la rinomina resta: {names}");
+
+    b.unstage(&h, &[old, new]).unwrap();
+    assert_eq!(fx.git("r", &["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn a_staged_rename_can_be_stashed_alone() {
+    let fx = Fixture::new();
+    staged_rename(&fx);
+    fx.write("r/altro.txt", "resta\n");
+    let (b, h) = fx.open("r");
+    let paths = [gp("new name.txt"), gp("old name.txt")];
+    b.stash_push(&h, None, &paths, true).unwrap();
+    assert_eq!(fx.git("r", &["status", "--porcelain"]).trim(), "?? altro.txt");
+    b.stash_apply(&h, 0, true).unwrap();
+    assert!(!fx.path("r/old name.txt").exists());
+    let text = std::fs::read_to_string(fx.path("r/new name.txt")).unwrap();
+    assert!(text.contains("DICIOTTO"));
+}
+
+/// Un tag con lo stesso nome di un branch porta al tag, e troppi file per una riga di comando si passano comunque.
+#[test]
+fn tags_are_checked_out_detached_and_path_lists_have_no_size_limit() {
+    let fx = Fixture::new();
+    fx.init("r");
+    fx.write("r/a.txt", "a\n");
+    let tagged = fx.commit_all("r", "uno");
+    fx.git("r", &["tag", "v1"]);
+    fx.write("r/a.txt", "b\n");
+    fx.commit_all("r", "due");
+    fx.git("r", &["branch", "v1"]);
+    let (b, h) = fx.open("r");
+    b.checkout_tag(&h, "v1").unwrap();
+    assert_eq!(fx.rev("r", "HEAD"), tagged);
+    assert!(
+        !fx.git_raw("r", &["symbolic-ref", "-q", "HEAD"]).status.success(),
+        "HEAD staccato"
+    );
+
+    let paths: Vec<GitPath> = (0..1500)
+        .map(|i| format!("una-cartella-dal-nome-lungo/file-numero-{i:05}.txt"))
+        .map(|p| {
+            fx.write(&format!("r/{p}"), "x\n");
+            gp(&p)
+        })
+        .collect();
+    b.stage(&h, &paths).unwrap();
+    let staged = || fx.git("r", &["diff", "--cached", "--name-only"]).lines().count();
+    assert_eq!(staged(), 1500);
+    b.unstage(&h, &paths).unwrap();
+    assert_eq!(staged(), 0);
+    b.remove_untracked(&h, &paths).unwrap();
+    assert!(
+        !fx.path("r/una-cartella-dal-nome-lungo/file-numero-00000.txt")
+            .exists()
+    );
+}

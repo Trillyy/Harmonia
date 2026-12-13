@@ -393,6 +393,16 @@ impl GitBackend for GixBackend {
         crate::write::working_patch(handle, path, staged, untracked, options)
     }
 
+    fn renamed_patch(
+        &self,
+        handle: &RepoHandle,
+        from: &harmonia_core::repo::GitPath,
+        path: &harmonia_core::repo::GitPath,
+        options: &harmonia_core::diff::DiffOptions,
+    ) -> Result<harmonia_core::patch::FilePatch, GitError> {
+        crate::write::renamed_patch(handle, from, path, options)
+    }
+
     fn working_text(
         &self,
         handle: &RepoHandle,
@@ -481,6 +491,10 @@ impl GitBackend for GixBackend {
 
     fn checkout(&self, handle: &RepoHandle, branch: &str) -> Result<(), GitError> {
         crate::write::checkout(handle, branch)
+    }
+
+    fn checkout_tag(&self, handle: &RepoHandle, tag: &str) -> Result<(), GitError> {
+        crate::write::checkout_tag(handle, tag)
     }
 
     fn create_branch(

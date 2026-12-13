@@ -165,6 +165,15 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         options: &DiffOptions,
     ) -> Result<FilePatch, GitError>;
 
+    /// Diff in stage di un file rinominato da `from`: solo le righe cambiate, come modifica del file `path`.
+    fn renamed_patch(
+        &self,
+        repo: &RepoHandle,
+        from: &GitPath,
+        path: &GitPath,
+        options: &DiffOptions,
+    ) -> Result<FilePatch, GitError>;
+
     /// Contenuto del lato nuovo del diff di un file della working copy: l'index se `staged`, altrimenti il file sul
     /// disco. `None` se non è un file normale o supera `max_bytes`.
     fn working_text(
@@ -178,7 +187,8 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     /// Aggiunge all'index (anche cancellazioni e file non tracciati).
     fn stage(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
 
-    /// Riporta l'index allo stato di HEAD per questi file (le modifiche restano nei file).
+    /// Riporta l'index allo stato di HEAD per questi file (le modifiche restano nei file). Di una rinomina vanno
+    /// passati entrambi i nomi: con il solo nome nuovo quello vecchio resterebbe cancellato nell'index.
     fn unstage(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
 
     /// **Distruttivo**: riporta i file allo stato dell'index, perdendo le modifiche non in stage.
@@ -206,6 +216,8 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     // --- Branch ---
 
     fn checkout(&self, repo: &RepoHandle, branch: &str) -> Result<(), GitError>;
+    /// Passa al commit di un tag, con HEAD staccato.
+    fn checkout_tag(&self, repo: &RepoHandle, tag: &str) -> Result<(), GitError>;
     fn create_branch(
         &self,
         repo: &RepoHandle,

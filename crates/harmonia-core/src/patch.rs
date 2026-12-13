@@ -269,6 +269,27 @@ impl FilePatch {
         self.hunks.is_empty() && self.whole.is_none()
     }
 
+    /// Toglie la rinomina dall'intestazione: la patch diventa una modifica del file col nome nuovo. Così togliere
+    /// dallo stage alcune righe non annulla anche la rinomina.
+    pub fn forget_rename(&mut self) {
+        // Senza blocchi (sola rinomina) non c'è niente da applicare.
+        let new = self.header.iter().find(|l| l.starts_with(b"+++ ")).cloned();
+        self.header = new.map_or_else(Vec::new, |new| {
+            let new_name = &new[4..];
+            // `b/nome` o, con caratteri speciali, `"b/nome"`.
+            let mut old_name = new_name.to_vec();
+            if let Some(i) = old_name.iter().position(|&b| b == b'b') {
+                old_name[i] = b'a';
+            }
+            let bare = |name: &[u8]| name.strip_suffix(b"\t").unwrap_or(name).to_vec();
+            vec![
+                [b"diff --git ", bare(&old_name).as_slice(), b" ", &bare(new_name)].concat(),
+                [b"--- ", old_name.as_slice()].concat(),
+                new.clone(),
+            ]
+        });
+    }
+
     /// Costruisce la patch con le sole parti scelte. `None` se la selezione non contiene modifiche.
     pub fn select(&self, selection: &[(usize, HunkSelection)], direction: Direction) -> Option<Vec<u8>> {
         let mut body: Vec<u8> = Vec::new();

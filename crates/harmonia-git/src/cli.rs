@@ -164,7 +164,9 @@ fn is_auth_error(message: &str) -> bool {
         "permission denied (publickey",
         "host key verification failed",
         "invalid username or password",
-        "403",
+        // Non "403" da solo: comparirebbe anche in SHA, nomi di file e numeri di riga.
+        "error: 403",
+        "http 403",
         "autenticazione non riuscita",
     ];
     let lower = message.to_lowercase();
@@ -191,7 +193,13 @@ fn run_raw(
     let sub = subcommand(args);
     let mut child = cmd.spawn().map_err(|error| {
         tracing::error!(%error, cmd = sub, "impossibile avviare git");
-        GitError::GitNotFound(error.to_string())
+        // Anche una cartella sparita dà `NotFound`; gli altri errori (es. riga di comando troppo lunga) non c'entrano
+        // con l'installazione di git.
+        if error.kind() == std::io::ErrorKind::NotFound && dir.is_dir() {
+            GitError::GitNotFound(error.to_string())
+        } else {
+            GitError::Command(format!("git {sub}: {error}"))
+        }
     })?;
     if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
         // Su un thread: con input grandi la scrittura si bloccherebbe finché git non legge.
@@ -305,6 +313,7 @@ mod tests {
             "git@github.com: Permission denied (publickey).",
             "Host key verification failed.",
             "remote: Invalid username or password.",
+            "fatal: unable to access 'https://x/': The requested URL returned error: 403",
         ] {
             assert!(is_auth_error(msg), "{msg}");
         }
@@ -312,6 +321,7 @@ mod tests {
             "fatal: unable to access 'https://x/': Could not resolve host: x"
         ));
         assert!(!is_auth_error("! [rejected]        main -> main (fetch first)"));
+        assert!(!is_auth_error("error: could not apply 9a403bc... Fix"));
     }
 
     #[test]

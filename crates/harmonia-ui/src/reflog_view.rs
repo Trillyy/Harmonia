@@ -80,21 +80,25 @@ impl ReflogView {
     pub fn poll(&mut self) {
         if let Some(loaded) = self.task.as_ref().and_then(Task::take) {
             self.task = None;
-            let selected = self.selected_id();
-            self.selected = match (&loaded, selected) {
-                (Ok(entries), Some(id)) => entries.iter().position(|e| e.id == id),
+            // La voce e non il commit: più voci possono portare allo stesso commit.
+            self.selected = match (&loaded, self.selected_entry()) {
+                (Ok(entries), Some(old)) => entries.iter().position(|e| e == old),
                 _ => None,
             };
             self.entries = Some(loaded);
         }
     }
 
-    /// Commit della voce scelta, da mostrare nel pannello di dettaglio.
-    pub fn selected_id(&self) -> Option<Oid> {
+    fn selected_entry(&self) -> Option<&ReflogEntry> {
         match (&self.entries, self.selected) {
-            (Some(Ok(entries)), Some(i)) => entries.get(i).map(|e| e.id),
+            (Some(Ok(entries)), Some(i)) => entries.get(i),
             _ => None,
         }
+    }
+
+    /// Commit della voce scelta, da mostrare nel pannello di dettaglio.
+    pub fn selected_id(&self) -> Option<Oid> {
+        self.selected_entry().map(|e| e.id)
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, busy: bool) -> Option<ReflogAction> {

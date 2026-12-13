@@ -121,6 +121,8 @@ pub struct BulkDialog {
     identity_name: String,
     identity_email: String,
     remember_identity: bool,
+    /// Testo dei campi all'apertura ([`Self::texts`]).
+    initial: Option<[String; 6]>,
 }
 
 /// Operazione pronta da avviare.
@@ -173,7 +175,26 @@ impl BulkDialog {
             identity_name: String::new(),
             identity_email: String::new(),
             remember_identity: true,
+            initial: None,
         }
+    }
+
+    fn texts(&self) -> [&String; 6] {
+        [
+            &self.name,
+            &self.message,
+            &self.command,
+            &self.url_template,
+            &self.identity_name,
+            &self.identity_email,
+        ]
+    }
+
+    /// L'utente ha scritto qualcosa.
+    fn dirty(&self) -> bool {
+        self.initial
+            .as_ref()
+            .is_some_and(|initial| self.texts().into_iter().ne(initial))
     }
 
     /// Identità del workspace, proposta nei campi.
@@ -787,6 +808,9 @@ impl BulkDialog {
         backend: &Arc<dyn GitBackend>,
         snapshot: &dyn Fn(&Path) -> Option<&'a RepoSnapshot>,
     ) -> Option<Option<Launch>> {
+        if self.initial.is_none() {
+            self.initial = Some(self.texts().map(Clone::clone));
+        }
         let mut result = None;
         let modal = egui::Modal::new(egui::Id::unique("bulk-dialog")).show(ctx, |ui| {
             ui.set_width(640.0);
@@ -860,7 +884,8 @@ impl BulkDialog {
                 }
             });
         });
-        if modal.should_close() && result.is_none() {
+        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+        if modal.should_close() && result.is_none() && !self.dirty() {
             result = Some(None);
         }
         result

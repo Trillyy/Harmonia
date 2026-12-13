@@ -119,6 +119,7 @@ pub struct DashboardView {
     selection: Vec<PathBuf>,
     /// Ultima riga cliccata senza Maiusc (inizio degli intervalli).
     anchor: Option<PathBuf>,
+    view: crate::list_nav::View,
     watch_starting: Vec<(PathBuf, Task<RepoWatch>)>,
     watches: HashMap<PathBuf, RepoWatch>,
     load_started: Instant,
@@ -148,6 +149,7 @@ impl DashboardView {
             order_for: None,
             selection: Vec::new(),
             anchor: None,
+            view: crate::list_nav::View::default(),
             watch_starting: Vec::new(),
             watches: HashMap::new(),
             load_started: Instant::now(),
@@ -657,14 +659,32 @@ impl DashboardView {
         let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
         let mut clicked = None;
         let mut open = None;
-        ui.push_id("dashboard-repos", |ui| {
+        let mut scroll_to = None;
+        // Frecce: come un clic sulla riga vicina all'ultima scelta.
+        if let Some(step) = crate::list_nav::arrow(ui) {
+            let current = self
+                .anchor
+                .as_ref()
+                .filter(|a| self.is_selected(a))
+                .and_then(|a| order.iter().position(|&i| same_path(&self.rows[i].entry.path, a)));
+            if let Some(i) = step.target(current, self.view, row_h, order.len()) {
+                clicked = Some((i, egui::Modifiers::NONE));
+                scroll_to = self.view.offset_to_show(i, row_h);
+            }
+        }
+        ui.push_id(("dashboard-repos", self.workspace.0.clone()), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             list_header(ui, theme, &cols, &mut self.sort);
             let height = ui.available_height().max(200.0);
-            egui::ScrollArea::vertical()
-                .max_height(height)
-                .auto_shrink([false, true])
-                .show_rows(ui, row_h, order.len(), |ui, range| {
+            let mut area = egui::ScrollArea::vertical();
+            if let Some(offset) = scroll_to {
+                area = area.vertical_scroll_offset(offset);
+            }
+            let output = area.max_height(height).auto_shrink([false, true]).show_rows(
+                ui,
+                row_h,
+                order.len(),
+                |ui, range| {
                     let width = ui.available_width();
                     #[allow(clippy::cast_precision_loss)]
                     let size = vec2(width, row_h * range.len() as f32);
@@ -724,7 +744,9 @@ impl DashboardView {
                             cell(&mut cell_ui, theme, col, row, snap);
                         }
                     }
-                });
+                },
+            );
+            self.view = crate::list_nav::View::of(&output);
         });
         (clicked, open)
     }

@@ -14,6 +14,7 @@ use harmonia_core::repo::{
 
 use crate::GitError;
 use crate::cli::{run, run_local, run_local_env, run_probe};
+use crate::write::{literal, with_paths};
 
 /// Limite di sicurezza per una ricerca nel corpo dei messaggi.
 const GREP_TIMEOUT: Duration = Duration::from_secs(600);
@@ -26,10 +27,6 @@ fn dir(repo: &RepoHandle) -> Result<&std::path::Path, GitError> {
     repo.work_dir
         .as_deref()
         .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_bare_repo().into()))
-}
-
-fn literal(path: &GitPath) -> String {
-    format!(":(literal){}", path.display())
 }
 
 /// Esegue un comando che può fermarsi su conflitti: in caso di uscita non riuscita controlla lo stato.
@@ -344,13 +341,8 @@ pub(crate) fn sequence(
 /// Per i file in conflitto: prende la versione "nostra" (branch corrente) o "loro" e la segna come risolta.
 pub(crate) fn take_side(repo: &RepoHandle, paths: &[GitPath], ours: bool) -> Result<(), GitError> {
     let side = if ours { "--ours" } else { "--theirs" };
-    let specs: Vec<String> = paths.iter().map(literal).collect();
-    let mut args = vec!["checkout", side, "--"];
-    args.extend(specs.iter().map(String::as_str));
-    run_local(dir(repo)?, &args, None)?;
-    let mut add = vec!["add", "--"];
-    add.extend(specs.iter().map(String::as_str));
-    run_local(dir(repo)?, &add, None).map(|_| ())
+    with_paths(dir(repo)?, &["checkout", side], paths)?;
+    with_paths(dir(repo)?, &["add"], paths)
 }
 
 /// Apre il merge tool configurato in git (`merge.tool`) sul file e aspetta che venga chiuso.
@@ -380,12 +372,35 @@ pub(crate) fn stash_push(
     if let Some(m) = message {
         args.extend(["-m", m]);
     }
-    let specs: Vec<String> = paths.iter().map(literal).collect();
-    if !specs.is_empty() {
-        args.push("--");
-        args.extend(specs.iter().map(String::as_str));
+    let dir = dir(repo)?;
+    if paths.is_empty() {
+        return run_local(dir, &args, None).map(|_| ());
     }
-    run_local(dir(repo)?, &args, None).map(|_| ())
+    // `git stash push -- file` conosce solo i file dell'index: rifiuterebbe quelli cancellati in stage, compreso il
+    // nome vecchio di una rinomina. Si rimettono nell'index, dove risultano cancellati dalla sola working tree.
+    let staged = run_local(
+        dir,
+        &[
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            "-z",
+        ],
+        None,
+    )?;
+    let deleted: std::collections::HashSet<&[u8]> = staged.split(|&b| b == 0).collect();
+    let missing: Vec<GitPath> = paths
+        .iter()
+        .filter(|p| deleted.contains(p.as_bytes()))
+        .cloned()
+        .collect();
+    with_paths(dir, &["reset", "-q"], &missing)?;
+    with_paths(dir, &args, paths).inspect_err(|_| {
+        // Stash rifiutato: l'index torna com'era.
+        let _ = with_paths(dir, &["rm", "--cached", "-q"], &missing);
+    })
 }
 
 pub(crate) fn stash_apply(

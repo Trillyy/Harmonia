@@ -90,20 +90,46 @@ pub(crate) fn commit_template(repo: &RepoHandle) -> Result<Option<String>, GitEr
     Ok(template)
 }
 
-fn literal(path: &GitPath) -> String {
+pub(crate) fn literal(path: &GitPath) -> String {
     format!(":(literal){}", path.display())
 }
 
-/// `git <args> -- <percorsi>` in un'unica chiamata.
-fn with_paths(dir: &Path, args: &[&str], paths: &[GitPath]) -> Result<(), GitError> {
+/// Byte di percorsi passati al massimo sulla riga di comando: Windows ne accetta una di 32767 caratteri.
+const MAX_ARG_BYTES: usize = 16_000;
+
+/// `git <args> -- <percorsi>` in un'unica chiamata. Molti percorsi non starebbero sulla riga di comando: passano
+/// dallo standard input (`--pathspec-from-file`, git 2.26).
+pub(crate) fn with_paths(dir: &Path, args: &[&str], paths: &[GitPath]) -> Result<(), GitError> {
     if paths.is_empty() {
         return Ok(());
     }
     let specs: Vec<String> = paths.iter().map(literal).collect();
     let mut all: Vec<&str> = args.to_vec();
+    if specs.iter().map(|s| s.len() + 1).sum::<usize>() > MAX_ARG_BYTES {
+        all.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        return run_local(dir, &all, Some(specs.join("\0").into_bytes())).map(|_| ());
+    }
     all.push("--");
     all.extend(specs.iter().map(String::as_str));
     run_local(dir, &all, None).map(|_| ())
+}
+
+/// Divide i percorsi in gruppi che stanno sulla riga di comando, per i comandi senza `--pathspec-from-file`.
+fn batches(paths: &[GitPath]) -> Vec<&[GitPath]> {
+    let mut out = Vec::new();
+    let (mut start, mut size) = (0, 0);
+    for (i, path) in paths.iter().enumerate() {
+        let len = literal(path).len() + 1;
+        if i > start && size + len > MAX_ARG_BYTES {
+            out.push(&paths[start..i]);
+            (start, size) = (i, 0);
+        }
+        size += len;
+    }
+    if start < paths.len() {
+        out.push(&paths[start..]);
+    }
+    out
 }
 
 /// Diff di un file della working copy: `staged` = HEAD → index, altrimenti index → file.
@@ -135,7 +161,16 @@ pub(crate) fn working_patch(
         }
         return Ok(new_file_patch(path, &data));
     }
-    let spec = literal(path);
+    git_diff(dir, &[path], staged, options)
+}
+
+fn git_diff(
+    dir: &Path,
+    paths: &[&GitPath],
+    staged: bool,
+    options: &harmonia_core::diff::DiffOptions,
+) -> Result<FilePatch, GitError> {
+    let specs: Vec<String> = paths.iter().map(|p| literal(p)).collect();
     let context = format!("-U{}", options.context.clamp(1, 10));
     let mut args = vec![
         "-c",
@@ -144,7 +179,11 @@ pub(crate) fn working_patch(
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
-        "--no-renames",
+        if paths.len() > 1 {
+            "--find-renames"
+        } else {
+            "--no-renames"
+        },
         context.as_str(),
         "--src-prefix=a/",
         "--dst-prefix=b/",
@@ -155,9 +194,28 @@ pub(crate) fn working_patch(
     if options.ignore_whitespace {
         args.push("--ignore-all-space");
     }
-    args.extend(["--", spec.as_str()]);
+    args.push("--");
+    args.extend(specs.iter().map(String::as_str));
     let out = run_local(dir, &args, None)?;
     parse_git_diff(&out).map_err(|e| GitError::Status(e.to_string()))
+}
+
+/// Diff in stage di un file rinominato: solo le righe cambiate rispetto a `from`, non il file intero come aggiunto.
+pub(crate) fn renamed_patch(
+    repo: &RepoHandle,
+    from: &GitPath,
+    path: &GitPath,
+    options: &harmonia_core::diff::DiffOptions,
+) -> Result<FilePatch, GitError> {
+    let dir = work_dir(repo)?;
+    match git_diff(dir, &[from, path], true, options) {
+        Ok(mut patch) if patch.header.iter().any(|l| l.starts_with(b"rename to ")) => {
+            patch.forget_rename();
+            Ok(patch)
+        }
+        // Git non vede la rinomina (altra soglia di somiglianza): due file nello stesso output, o uno solo.
+        _ => git_diff(dir, &[path], true, options),
+    }
 }
 
 /// File non tracciati e non ignorati di una cartella non tracciata, cioè quelli che `git add` aggiungerebbe. Git
@@ -218,7 +276,10 @@ pub(crate) fn discard(repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitErr
 
 pub(crate) fn remove_untracked(repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError> {
     // `-d` per le cartelle non tracciate; mai `-x`: i file ignorati restano.
-    with_paths(work_dir(repo)?, &["clean", "-f", "-d", "-q"], paths)
+    let dir = work_dir(repo)?;
+    batches(paths)
+        .into_iter()
+        .try_for_each(|batch| with_paths(dir, &["clean", "-f", "-d", "-q"], batch))
 }
 
 pub(crate) fn apply_patch(repo: &RepoHandle, patch: Vec<u8>, target: PatchTarget) -> Result<(), GitError> {
@@ -253,6 +314,12 @@ pub(crate) fn commit(repo: &RepoHandle, message: &str, options: CommitOptions) -
 
 pub(crate) fn checkout(repo: &RepoHandle, branch: &str) -> Result<(), GitError> {
     run_local(work_dir(repo)?, &["switch", branch], None).map(|_| ())
+}
+
+/// `git switch` accetta un tag solo con `--detach`. Il nome completo evita un branch che si chiama come il tag.
+pub(crate) fn checkout_tag(repo: &RepoHandle, tag: &str) -> Result<(), GitError> {
+    let reference = format!("refs/tags/{tag}");
+    run_local(work_dir(repo)?, &["switch", "--detach", &reference], None).map(|_| ())
 }
 
 pub(crate) fn create_branch(

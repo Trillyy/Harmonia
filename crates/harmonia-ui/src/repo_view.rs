@@ -179,11 +179,30 @@ type BisectSlot = Arc<std::sync::Mutex<Option<BisectStep>>>;
 /// Checkout rifiutato da git (di solito: modifiche locali che verrebbero sovrascritte).
 #[derive(Debug, Clone)]
 struct CheckoutFailure {
-    /// Branch, tag o (con `track`) branch remoto da prendere.
+    /// Branch, tag o branch remoto da prendere.
     branch: String,
-    /// Checkout di un branch remoto: nome del branch locale da creare che lo segue.
-    track: Option<String>,
+    kind: CheckoutKind,
     error: String,
+}
+
+/// Che cosa si sta prendendo: ogni caso ha la sua forma di `git switch`.
+#[derive(Debug, Clone)]
+enum CheckoutKind {
+    Local,
+    /// HEAD resta staccato sul commit del tag.
+    Tag,
+    /// Branch remoto: nome del branch locale da creare che lo segue.
+    Track(String),
+}
+
+impl CheckoutKind {
+    fn run(&self, b: &dyn GitBackend, r: &RepoHandle, name: &str) -> Result<(), harmonia_git::GitError> {
+        match self {
+            Self::Local => b.checkout(r, name),
+            Self::Tag => b.checkout_tag(r, name),
+            Self::Track(local) => b.checkout_remote_branch(r, name, local),
+        }
+    }
 }
 
 type CheckoutSlot = Arc<std::sync::Mutex<Option<CheckoutFailure>>>;
@@ -343,6 +362,7 @@ impl RepoView {
                         compare.reload();
                     }
                 }
+                open.history.poll();
                 if let Some(reflog) = &mut open.reflog {
                     reflog.poll();
                 }
@@ -533,6 +553,11 @@ impl RepoView {
                 .unwrap_or_default(),
             _ => Vec::new(),
         }
+    }
+
+    /// L'apertura è fallita: per riprovare va creata una vista nuova.
+    pub fn is_failed(&self) -> bool {
+        matches!(self.state, State::Failed(_))
     }
 
     /// Percorso con cui il repo è stato aperto.
@@ -968,19 +993,21 @@ impl RepoView {
                             }
                         });
                     };
+                    let tree = ui.make_persistent_id("branch-tree");
                     ref_tree(
                         ui,
                         &refs.local,
                         &|b| b.name.as_str(),
                         0,
-                        egui::Id::unique("branch-tree"),
+                        tree,
                         muted,
                         &|group| group.iter().any(|b| b.is_head),
                         &mut leaf,
                     );
                 });
             if let Some(name) = checkout {
-                submit_checkout(&mut open.working, &open.checkout_slot, name, ui.ctx());
+                let kind = CheckoutKind::Local;
+                submit_checkout(&mut open.working, &open.checkout_slot, name, kind, ui.ctx());
             }
 
             section(ui, "sec-remotes", true)
@@ -1126,12 +1153,13 @@ impl RepoView {
                                         }
                                     });
                                 };
+                                let tree = ui.make_persistent_id(("remote-tree", &remote.name));
                                 ref_tree(
                                     ui,
                                     &branches,
                                     &|b| b.name.as_str(),
                                     0,
-                                    egui::Id::unique(("remote-tree", &remote.name)),
+                                    tree,
                                     muted,
                                     &|_| false,
                                     &mut leaf,
@@ -1232,12 +1260,13 @@ impl RepoView {
                             }
                         });
                     };
+                    let tree = ui.make_persistent_id("tag-tree");
                     ref_tree(
                         ui,
                         &refs.tags,
                         &|t| t.name.as_str(),
                         0,
-                        egui::Id::unique("tag-tree"),
+                        tree,
                         muted,
                         &|_| false,
                         &mut leaf,
@@ -1369,7 +1398,8 @@ impl RepoView {
                 }
                 // Il checkout di un tag lascia HEAD staccato: stessa gestione degli errori dei branch.
                 TagAction::Checkout(name) => {
-                    submit_checkout(&mut open.working, &open.checkout_slot, name, &ctx)
+                    let kind = CheckoutKind::Tag;
+                    submit_checkout(&mut open.working, &open.checkout_slot, name, kind, &ctx);
                 }
                 TagAction::Push(name) => {
                     if let Some(remote) = preferred_remote(open.info.as_ref()) {
@@ -1617,16 +1647,22 @@ pub(crate) fn valid_branch_name(name: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
 }
 
-/// Checkout di un branch locale in background (sidebar e status bar).
+/// Checkout di un branch o di un tag in background.
 /// Se git rifiuta, l'errore finisce in `slot` e la vista apre la finestra con la proposta di stash.
-fn submit_checkout(working: &mut WorkingCopyView, slot: &CheckoutSlot, name: String, ctx: &egui::Context) {
+fn submit_checkout(
+    working: &mut WorkingCopyView,
+    slot: &CheckoutSlot,
+    name: String,
+    kind: CheckoutKind,
+    ctx: &egui::Context,
+) {
     let label = tr().repo_checkout_of(&name);
     let slot = Arc::clone(slot);
     working.submit(label, true, ctx, move |b, r| {
-        b.checkout(r, &name).inspect_err(|e| {
+        kind.run(b, r, &name).inspect_err(|e| {
             *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CheckoutFailure {
                 branch: name.clone(),
-                track: None,
+                kind: kind.clone(),
                 error: e.to_string(),
             });
         })
@@ -1860,7 +1896,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                             *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                                 Some(CheckoutFailure {
                                     branch: remote_branch.clone(),
-                                    track: Some(name.clone()),
+                                    kind: CheckoutKind::Track(name.clone()),
                                     error: e.to_string(),
                                 });
                         })
@@ -2139,7 +2175,7 @@ fn submodule_section(
 }
 
 /// Sezione della barra laterale che si chiude col triangolo accanto al titolo; aperta o chiusa resta così (per
-/// repo, nella memoria di egui).
+/// repo, nella memoria di egui: chi disegna la barra ne sala l'id con il percorso).
 fn section(ui: &egui::Ui, id: &str, default_open: bool) -> egui::collapsing_header::CollapsingState {
     egui::collapsing_header::CollapsingState::load_with_default_open(
         ui.ctx(),
@@ -2508,16 +2544,14 @@ impl OpenRepo {
         if !go {
             return;
         }
-        let (branch, track) = (failure.branch, failure.track);
+        let (branch, kind) = (failure.branch, failure.kind);
         let label = tr().repo_checkout_of(&branch);
         let message = tr().checkout_stash_message(&branch);
         self.working.submit_msg(label, true, ctx, move |b, r| {
             b.stash_push(r, Some(&message), &[], true)?;
-            match &track {
-                Some(local) => b.checkout_remote_branch(r, &branch, local),
-                None => b.checkout(r, &branch),
-            }
-            .map_err(|e| harmonia_git::GitError::Command(tr().checkout_failed_after_stash(&e.to_string())))?;
+            kind.run(b, r, &branch).map_err(|e| {
+                harmonia_git::GitError::Command(tr().checkout_failed_after_stash(&e.to_string()))
+            })?;
             Ok(tr().checkout_stash_done().to_owned())
         });
     }
@@ -2990,11 +3024,15 @@ impl OpenRepo {
                     let paths = if selected == eligible {
                         Vec::new()
                     } else {
-                        dialog
+                        let chosen: std::collections::HashSet<&GitPath> = dialog
                             .eligible()
                             .filter(|(_, on, _)| *on)
-                            .map(|(p, _, _)| p.clone())
-                            .collect()
+                            .map(|(p, _, _)| p)
+                            .collect();
+                        let files = self.info.iter().flat_map(|i| &i.status.files);
+                        crate::working_copy_view::paths_with_sources(
+                            files.filter(|f| chosen.contains(&f.path)),
+                        )
                     };
                     let message =
                         (!dialog.message.trim().is_empty()).then(|| dialog.message.trim().to_owned());

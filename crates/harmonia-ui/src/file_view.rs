@@ -298,11 +298,9 @@ impl FileView {
                 let body_h = ui.text_style_height(&egui::TextStyle::Body);
                 let small_h = ui.text_style_height(&egui::TextStyle::Small);
                 let row_h = (body_h + gap + small_h + pad_y * 2.0).round();
-                egui::ScrollArea::vertical().auto_shrink(false).show_rows(
-                    ui,
-                    row_h,
-                    history.len(),
-                    |ui, range| {
+                let area = egui::ScrollArea::vertical().id_salt(("file_history", &self.path));
+                area.auto_shrink(false)
+                    .show_rows(ui, row_h, history.len(), |ui, range| {
                         for i in range {
                             let fc = &history[i];
                             let c = &fc.commit;
@@ -345,8 +343,7 @@ impl FileView {
                                 clicked = Some(c.id);
                             }
                         }
-                    },
-                );
+                    });
             });
         crate::layout::remember_width(ui.ctx(), "file_history_list", &file_history_list_panel);
         if let Some(id) = clicked {
@@ -368,7 +365,9 @@ impl FileView {
                     crate::detail_view::pane_note(ui, RichText::new(e.as_str()).color(theme.ui.warning));
                     false
                 }
-                Some(Ok(diff)) => crate::detail_view::diff_view(ui, theme, diff, &self.highlights),
+                Some(Ok(diff)) => {
+                    crate::detail_view::diff_view(ui, theme, self.selected, diff, &self.highlights)
+                }
             })
             .inner;
         if show_large && let Some(id) = self.selected {
@@ -401,7 +400,7 @@ impl FileView {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::both()
-                .id_salt("blame")
+                .id_salt(("blame", &self.path))
                 .auto_shrink(false)
                 .show_rows(ui, row_h, lines.len(), |ui, range| {
                     let min_w = ui.available_width();

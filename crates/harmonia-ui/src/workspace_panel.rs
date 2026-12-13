@@ -5,6 +5,7 @@
 
 use harmonia_i18n::tr;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use egui::{RichText, collapsing_header::CollapsingState};
 use harmonia_core::repo::Cancel;
@@ -15,6 +16,30 @@ use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manif
 use crate::browse::Pick;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
+
+/// Esito dell'ultima ricerca o rimozione. Sparisce da solo: più tardi non dice più niente di attuale.
+#[derive(Debug)]
+struct Message {
+    text: String,
+    error: bool,
+    since: Instant,
+}
+
+impl Message {
+    fn new(text: String, error: bool) -> Self {
+        Self {
+            text,
+            error,
+            since: Instant::now(),
+        }
+    }
+
+    /// Quanto resta ancora in vista; gli errori di più, perché c'è da leggere il motivo.
+    fn left(&self) -> Option<Duration> {
+        let life = Duration::from_secs(if self.error { 30 } else { 10 });
+        life.checked_sub(self.since.elapsed()).filter(|d| !d.is_zero())
+    }
+}
 
 /// Cosa l'app deve fare dopo un'interazione con il pannello.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +148,7 @@ struct ImportResult {
 pub struct WorkspacePanel {
     dialog: Option<Dialog>,
     job: Option<Task<Result<ImportResult, String>>>,
-    message: Option<(String, bool)>,
+    message: Option<Message>,
     /// Livelli di sottocartelle esaminati dalla ricerca dei repository (impostazioni).
     pub scan_depth: usize,
     /// Cartella proposta per i clone (impostazioni).
@@ -243,7 +268,7 @@ impl WorkspacePanel {
         let r = match result {
             Ok(r) => r,
             Err(e) => {
-                self.message = Some((e, true));
+                self.message = Some(Message::new(e, true));
                 return Vec::new();
             }
         };
@@ -269,7 +294,7 @@ impl WorkspacePanel {
             }
         };
         let text = tr().ws_import_result(added, found.saturating_sub(added), r.to_clone, r.unreadable);
-        self.message = Some((text, false));
+        self.message = Some(Message::new(text, false));
         vec![PanelAction::Changed, PanelAction::Select(id)]
     }
 
@@ -459,15 +484,24 @@ impl WorkspacePanel {
                 ui.label(RichText::new(tr().ws_scanning()).color(muted).small());
             });
         }
-        if let Some((text, error)) = &self.message {
-            let color = if *error { theme.ui.error } else { theme.status.ok };
-            ui.label(RichText::new(text).color(color).small());
+        if let Some(message) = &self.message {
+            if let Some(left) = message.left() {
+                let color = if message.error {
+                    theme.ui.error
+                } else {
+                    theme.status.ok
+                };
+                ui.label(RichText::new(&message.text).color(color).small());
+                ui.ctx().request_repaint_after(left);
+            } else {
+                self.message = None;
+            }
         }
         if let Some((ws, path)) = remove
             && let Some(ws) = list.get_mut(&ws)
             && ws.remove_repo(&path)
         {
-            self.message = Some((tr().ws_repo_removed(path.display()), false));
+            self.message = Some(Message::new(tr().ws_repo_removed(path.display()), false));
             actions.push(PanelAction::Changed);
         }
 
@@ -542,7 +576,7 @@ impl WorkspacePanel {
                 }
             }
             Some(SingleEdit::Remove(path)) if list.remove_single(&path) => {
-                self.message = Some((tr().single_removed(path.display()), false));
+                self.message = Some(Message::new(tr().single_removed(path.display()), false));
                 actions.push(PanelAction::Changed);
             }
             _ => {}
