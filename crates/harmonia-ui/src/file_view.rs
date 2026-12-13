@@ -5,12 +5,11 @@ use std::sync::Arc;
 
 use egui::{FontId, RichText, Sense, vec2};
 use harmonia_core::Oid;
-use harmonia_core::diff::FileDiff;
 use harmonia_core::repo::{BlameLine, Cancel, FileCommit, GitPath, RepoHandle};
 use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
 
-use crate::detail_view::Highlights;
+use crate::diff_pane::DiffPane;
 use crate::list_nav;
 use crate::task::Task;
 
@@ -31,7 +30,6 @@ pub struct FileRequest {
     pub tab: FileTab,
 }
 
-type DiffResult = Result<FileDiff, String>;
 type HistoryResult = Result<Arc<Vec<FileCommit>>, String>;
 
 /// Blame con quello che serve a disegnarlo, calcolato una volta sola nel thread di lettura.
@@ -72,12 +70,8 @@ pub struct FileView {
     selected: Option<Oid>,
     /// Righe in vista nell'ultimo frame (navigazione con le frecce).
     view: list_nav::View,
-    diff: Option<Result<Arc<FileDiff>, String>>,
-    diff_task: Option<(Oid, Task<DiffResult>)>,
-    highlights: Highlights,
-    /// Tema di sintassi di `highlights`: se l'app ne usa un altro i colori vanno ricalcolati.
-    highlights_theme: String,
-    highlight_task: Option<(Oid, Task<Highlights>)>,
+    /// Diff del commit scelto.
+    diff: DiffPane<Oid>,
     blame: Option<Result<Blame, String>>,
     blame_task: Option<Task<Result<Blame, String>>>,
     /// Il repository è cambiato dopo la lettura: history e blame si rileggono quando la loro scheda è in vista
@@ -85,9 +79,6 @@ pub struct FileView {
     history_stale: bool,
     blame_stale: bool,
     cancel: Cancel,
-    diff_options: harmonia_core::diff::DiffOptions,
-    /// Commit di cui l'utente ha chiesto il diff nonostante la dimensione del file.
-    show_large: Option<Oid>,
 }
 
 impl Drop for FileView {
@@ -110,18 +101,12 @@ impl FileView {
             history_task: None,
             selected: None,
             view: list_nav::View::default(),
-            diff: None,
-            diff_task: None,
-            highlights: (None, None),
-            highlights_theme: String::new(),
-            highlight_task: None,
+            diff: DiffPane::new(),
             blame: None,
             blame_task: None,
             history_stale: false,
             blame_stale: false,
             cancel: Cancel::default(),
-            diff_options: crate::prefs::get().diff_options(),
-            show_large: None,
         }
     }
 
@@ -168,13 +153,6 @@ impl FileView {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
-        let options = crate::prefs::get().diff_options();
-        if options != self.diff_options {
-            self.diff_options = options;
-            if let Some(id) = self.selected {
-                self.select_commit(id, ctx);
-            }
-        }
         if let Some(r) = self.history_task.as_ref().and_then(Task::take) {
             self.history_task = None;
             let kept = self
@@ -183,7 +161,7 @@ impl FileView {
             if !kept {
                 // Commit non più nella history (amend, rebase): niente diff di una riga che non c'è.
                 self.selected = None;
-                self.diff = None;
+                self.diff.clear();
             }
             self.history = Some(r);
         }
@@ -191,49 +169,9 @@ impl FileView {
             self.blame_task = None;
             self.blame = Some(r);
         }
-        if let Some((id, task)) = &self.diff_task
-            && let Some(r) = task.take()
-        {
-            let current = Some(*id) == self.selected;
-            self.diff_task = None;
-            if current {
-                self.diff = Some(r.map(Arc::new));
-                self.start_highlight(ctx);
-            }
+        if let Some(id) = self.diff.poll(ctx) {
+            self.select_commit(id, ctx);
         }
-        if let Some((id, task)) = &self.highlight_task
-            && let Some(h) = task.take()
-        {
-            if Some(*id) == self.selected {
-                self.highlights = h;
-            }
-            self.highlight_task = None;
-        }
-        // Tema cambiato con un diff aperto (un lavoro alla volta, come nel dettaglio dei commit).
-        if self.highlight_task.is_none()
-            && matches!(self.diff, Some(Ok(_)))
-            && harmonia_theme::current(ctx).diff.syntax_theme != self.highlights_theme
-        {
-            self.start_highlight(ctx);
-        }
-    }
-
-    /// Colora i due lati del diff mostrato, in background.
-    fn start_highlight(&mut self, ctx: &egui::Context) {
-        let (Some(id), Some(Ok(diff))) = (self.selected, &self.diff) else {
-            return;
-        };
-        self.highlights_theme
-            .clone_from(&harmonia_theme::current(ctx).diff.syntax_theme);
-        let (diff, syntax_theme) = (Arc::clone(diff), self.highlights_theme.clone());
-        let task = Task::spawn("highlight", ctx, move || {
-            let path = diff.path.display();
-            let side = |text: &Option<Arc<str>>| {
-                harmonia_syntax::highlight(text.as_deref()?, &path, &syntax_theme).map(Arc::new)
-            };
-            (side(&diff.old_text), side(&diff.new_text))
-        });
-        self.highlight_task = Some((id, task));
     }
 
     fn select_commit(&mut self, id: Oid, ctx: &egui::Context) {
@@ -242,26 +180,19 @@ impl FileView {
             return;
         };
         self.selected = Some(id);
-        self.diff = None;
-        self.highlights = (None, None);
-        self.highlight_task = None;
         let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
-        let options = harmonia_core::diff::DiffOptions {
-            ignore_size_limit: self.show_large == Some(id),
-            ..self.diff_options
-        };
-        let task = Task::spawn("file-commit-diff", ctx, move || {
+        self.diff.request(id, ctx, move |options| {
             let detail = backend.commit(&repo, &fc.commit.id).map_err(|e| e.to_string())?;
             let change = detail
                 .files
                 .iter()
                 .find(|f| f.path == fc.path)
                 .ok_or_else(|| tr().file_not_in_commit().to_owned())?;
-            backend
-                .file_diff_with(&repo, change, &options)
-                .map_err(|e| e.to_string())
+            let diff = backend
+                .file_diff_with(&repo, change, options)
+                .map_err(|e| e.to_string())?;
+            Ok((diff, [change.old, change.new]))
         });
-        self.diff_task = Some((id, task));
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
@@ -399,31 +330,12 @@ impl FileView {
             });
         crate::layout::remember_width(ui.ctx(), "file_history_list", &file_history_list_panel);
         if let Some(id) = clicked {
-            self.show_large = None;
             self.select_commit(id, ctx);
         }
-        let show_large = egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme.ui.window_bg))
-            .show(ui, |ui| match &self.diff {
-                None if self.selected.is_some() => {
-                    crate::detail_view::pane_note(ui, RichText::new(tr().file_computing_diff()).color(muted));
-                    false
-                }
-                None => {
-                    crate::detail_view::pane_note(ui, RichText::new(tr().file_select_commit()).color(muted));
-                    false
-                }
-                Some(Err(e)) => {
-                    crate::detail_view::pane_note(ui, RichText::new(e.as_str()).color(theme.ui.warning));
-                    false
-                }
-                Some(Ok(diff)) => {
-                    crate::detail_view::diff_view(ui, theme, self.selected, diff, &self.highlights)
-                }
-            })
-            .inner;
-        if show_large && let Some(id) = self.selected {
-            self.show_large = Some(id);
+        if let Some(id) = self
+            .diff
+            .show(ui, theme, self.selected, tr().file_select_commit())
+        {
             self.select_commit(id, ctx);
         }
     }

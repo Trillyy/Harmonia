@@ -96,7 +96,6 @@ strings! {
     // History e blame di un file
     file_not_in_commit => "il file non compare tra le modifiche del commit (merge?)", "the file is not among the commit's changes (merge?)";
     file_loading_history => "Lettura della history del file…", "Reading the file history…";
-    file_computing_diff => "Calcolo del diff…", "Computing the diff…";
     file_select_commit => "Seleziona un commit per vedere come ha cambiato il file", "Select a commit to see how it changed the file";
     file_computing_blame => "Calcolo del blame…", "Computing the blame…";
 

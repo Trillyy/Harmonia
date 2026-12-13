@@ -5,6 +5,7 @@ use std::fmt::Display;
 use crate::{Tr, choose, strings};
 
 strings! {
+    err_no_home_dir => "impossibile determinare la cartella dell'utente", "cannot determine the user's home folder";
     out_cancelled => "annullato", "cancelled";
     out_missing_folder => "cartella mancante", "folder missing";
     out_missing_to_clone => "da clonare (cartella mancante)", "to clone (folder missing)";
@@ -267,11 +268,11 @@ impl Tr {
         choose!(self, format!("I/O su {path}: {e}"), format!("I/O on {path}: {e}"))
     }
 
-    pub fn err_workspaces_serialize(self, e: impl Display) -> String {
+    pub fn err_serialize(self, e: impl Display) -> String {
         choose!(
             self,
-            format!("serializzazione dei workspace: {e}"),
-            format!("serializing workspaces: {e}")
+            format!("serializzazione dei dati: {e}"),
+            format!("serializing data: {e}")
         )
     }
 }

@@ -24,6 +24,7 @@ use harmonia_git::{GitBackend, LogEvent, LogQuery};
 
 use crate::bulk::{Outcome, RepoOp};
 use crate::model::RepoEntry;
+use crate::ops::{missing_folder, outcome, with_repo};
 
 #[derive(Debug, Clone, Copy)]
 struct IndexedCommit {
@@ -545,7 +546,7 @@ pub fn index_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<Arc<RepoIndex>>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
             if !entry.path.exists() {
-                return Outcome::Skipped(tr().out_missing_folder().into());
+                return Outcome::Skipped(missing_folder(entry).into());
             }
             match RepoIndex::build(backend.as_ref(), entry, cancel) {
                 Ok(index) => Outcome::Ok(Arc::new(index)),
@@ -562,20 +563,9 @@ pub fn timeline_op(
     until: i64,
     limit: usize,
 ) -> Arc<RepoOp<Vec<CommitSummary>>> {
-    Arc::new(
-        move |entry: &RepoEntry, _: &Cancel, _: &mut dyn FnMut(Progress)| {
-            if !entry.path.exists() {
-                return Outcome::Skipped(tr().out_missing_folder().into());
-            }
-            match backend
-                .open(&entry.path)
-                .and_then(|r| backend.commits_between(&r, since, until, limit))
-            {
-                Ok(commits) => Outcome::Ok(commits),
-                Err(e) => Outcome::Failed(e.to_string()),
-            }
-        },
-    )
+    with_repo(backend, move |b, repo, _, _, _| {
+        Ok(outcome(b.commits_between(repo, since, until, limit)))
+    })
 }
 
 /// Ricerca nel messaggio completo (corpo compreso) con `git log --grep`: tutte le `words`, con `authors` solo
@@ -586,18 +576,7 @@ pub fn grep_op(
     authors: Vec<String>,
     limit: usize,
 ) -> Arc<RepoOp<Vec<CommitSummary>>> {
-    Arc::new(
-        move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
-            if !entry.path.exists() {
-                return Outcome::Skipped(tr().out_missing_folder().into());
-            }
-            match backend
-                .open(&entry.path)
-                .and_then(|r| backend.grep_log(&r, &words, &authors, limit, cancel))
-            {
-                Ok(commits) => Outcome::Ok(commits),
-                Err(e) => Outcome::Failed(e.to_string()),
-            }
-        },
-    )
+    with_repo(backend, move |b, repo, _, cancel, _| {
+        Ok(outcome(b.grep_log(repo, &words, &authors, limit, cancel)))
+    })
 }

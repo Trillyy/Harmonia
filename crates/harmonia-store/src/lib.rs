@@ -2,30 +2,29 @@
 //!
 //! Un file di impostazioni illeggibile o non valido non blocca l'avvio: si usano i default e si registra un warning.
 
+mod file;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use harmonia_i18n::tr;
 use serde::{Deserialize, Serialize};
+
+use file::io_err;
+pub use file::{InvalidFile, load_toml, save_toml, write_atomic};
 
 /// Variabile d'ambiente che sostituisce la config dir (installazioni portable, test).
 pub const CONFIG_DIR_ENV: &str = "HARMONIA_CONFIG_DIR";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("impossibile determinare la home directory dell'utente")]
+    #[error("{}", tr().err_no_home_dir())]
     NoHomeDir,
-    #[error("I/O su {path}: {source}")]
+    #[error("{}", tr().err_store_io(path.display(), source))]
     Io { path: PathBuf, source: io::Error },
-    #[error("serializzazione delle impostazioni: {0}")]
+    #[error("{}", tr().err_serialize(.0))]
     Serialize(#[from] toml::ser::Error),
-}
-
-fn io_err(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
-    move |source| StoreError::Io {
-        path: path.to_path_buf(),
-        source,
-    }
 }
 
 /// Directory usate dall'app.
@@ -342,14 +341,6 @@ pub struct Settings {
     pub shortcuts: ShortcutSettings,
 }
 
-/// Il file delle impostazioni c'è, ma non si è potuto usare.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidSettings {
-    pub error: String,
-    /// Copia del file, se si è riusciti a farla.
-    pub backup: Option<PathBuf>,
-}
-
 impl Settings {
     /// Repository recenti conservati.
     pub const MAX_RECENT_REPOS: usize = 12;
@@ -368,36 +359,12 @@ impl Settings {
         self.recent_repos.truncate(Self::MAX_RECENT_REPOS);
     }
 
-    /// Legge le impostazioni; se il file manca o non è valido restituisce i default.
-    pub fn load_or_default(path: &Path) -> Self {
-        Self::load(path).0
+    /// Legge le impostazioni (vedi [`load_toml`]).
+    pub fn load(path: &Path) -> (Self, Option<InvalidFile>) {
+        load_toml(path)
     }
 
-    /// Come [`Self::load_or_default`], con il motivo se il file c'è ma non si è potuto usare. In quel caso ne resta una
-    /// copia `.bak`: il prossimo salvataggio lo sostituisce.
-    pub fn load(path: &Path) -> (Self, Option<InvalidSettings>) {
-        let error = match std::fs::read_to_string(path) {
-            Ok(text) => match toml::from_str(&text) {
-                Ok(settings) => return (settings, None),
-                Err(error) => error.message().to_owned(),
-            },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return (Self::default(), None),
-            Err(error) => error.to_string(),
-        };
-        let backup = path.with_extension("toml.bak");
-        let backup = std::fs::copy(path, &backup).is_ok().then_some(backup);
-        tracing::warn!(path = %path.display(), ?backup, %error, "impostazioni non valide, uso i default");
-        (Self::default(), Some(InvalidSettings { error, backup }))
-    }
-
-    /// Salva in modo atomico (file temporaneo + rename).
     pub fn save(&self, path: &Path) -> Result<(), StoreError> {
-        let text = toml::to_string_pretty(self)?;
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(io_err(parent))?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text).map_err(io_err(&tmp))?;
-        std::fs::rename(&tmp, path).map_err(io_err(path))
+        save_toml(path, self)
     }
 }

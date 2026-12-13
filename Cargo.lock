@@ -2646,6 +2646,7 @@ name = "harmonia-store"
 version = "0.6.0"
 dependencies = [
  "directories",
+ "harmonia-i18n",
  "serde",
  "tempfile",
  "thiserror 2.0.21",
@@ -2670,6 +2671,7 @@ version = "0.6.0"
 dependencies = [
  "egui",
  "harmonia-i18n",
+ "harmonia-store",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -2721,6 +2723,7 @@ dependencies = [
  "harmonia-core",
  "harmonia-git",
  "harmonia-i18n",
+ "harmonia-store",
  "memchr",
  "serde",
  "tempfile",

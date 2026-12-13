@@ -1,11 +1,9 @@
 //! Dettaglio del commit selezionato: metadati, file cambiati e diff con syntax highlighting.
 //!
-//! Tre passi in background, ognuno mostrato appena pronto: dettaglio commit → diff del file → colori di sintassi.
-//! Le risposte arrivate tardi (selezione cambiata nel frattempo) vengono scartate. L'highlighting ha una cache
-//! per blob e tema di sintassi: tornare su un file già visto è immediato.
+//! Prima arriva il dettaglio del commit, poi il diff del file scelto e i suoi colori ([`DiffPane`]). Le risposte
+//! arrivate tardi (selezione cambiata nel frattempo) vengono scartate.
 
 use harmonia_i18n::tr;
-use std::collections::VecDeque;
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextFormat};
@@ -19,29 +17,15 @@ use harmonia_git::GitBackend;
 use harmonia_syntax::Highlighted;
 use harmonia_theme::Theme;
 
+use crate::diff_pane::{DiffPane, Highlights};
 use crate::list_nav;
 use crate::task::Task;
 
-/// Risultati di highlighting tenuti in memoria (blob × nome del file × tema di sintassi).
-const HIGHLIGHT_CACHE: usize = 32;
 /// Caratteri massimi disegnati per riga del diff (righe minificate).
 const MAX_LINE_CHARS: usize = 2000;
 
-/// Blob, nome del file (decide il linguaggio: lo stesso contenuto può avere nomi diversi) e tema di sintassi.
-type HighlightKey = (Oid, String, String);
-pub(crate) type Highlights = (Option<Arc<Highlighted>>, Option<Arc<Highlighted>>);
-/// Esito di un lavoro di highlighting: un risultato per lato (vecchio/nuovo) mancante in cache.
-type HighlightResults = Vec<(HighlightKey, Option<Highlighted>)>;
-
 /// Commit mostrati per lato in un confronto.
 const COMPARE_COMMITS: usize = 500;
-
-#[derive(Debug)]
-struct Pending<T> {
-    /// Richiesta a cui risponde (generazione, file): se non è più quella corrente, il risultato si scarta.
-    key: (u64, usize),
-    task: Task<T>,
-}
 
 /// Cosa mostra il pannello.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -90,18 +74,10 @@ pub struct DetailView {
     file: Option<usize>,
     /// File in vista nell'ultimo frame (navigazione con le frecce).
     files_view: list_nav::View,
-    diff: Option<Result<Arc<FileDiff>, String>>,
-    diff_task: Option<Pending<Result<FileDiff, String>>>,
-    highlights: Highlights,
-    /// Tema di sintassi di `highlights`: se l'app ne usa un altro i colori vanno ricalcolati.
-    highlights_theme: String,
-    highlight_task: Option<Pending<HighlightResults>>,
-    cache: VecDeque<(HighlightKey, Option<Arc<Highlighted>>)>,
+    /// Diff di `file`: la chiave è (generazione, indice del file).
+    diff: DiffPane<(u64, usize)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
     pub file_request: Option<crate::file_view::FileRequest>,
-    diff_options: harmonia_core::diff::DiffOptions,
-    /// File (generazione, indice) di cui l'utente ha chiesto il diff nonostante la dimensione.
-    show_large: Option<(u64, usize)>,
 }
 
 impl DetailView {
@@ -117,15 +93,8 @@ impl DetailView {
             reveal_request: None,
             file: None,
             files_view: list_nav::View::default(),
-            diff: None,
-            diff_task: None,
-            highlights: (None, None),
-            highlights_theme: String::new(),
-            highlight_task: None,
-            cache: VecDeque::new(),
+            diff: DiffPane::new(),
             file_request: None,
-            diff_options: crate::prefs::get().diff_options(),
-            show_large: None,
         }
     }
 
@@ -176,10 +145,7 @@ impl DetailView {
         self.generation += 1;
         self.commit = Some(result);
         self.file = None;
-        self.diff = None;
-        self.diff_task = None;
-        self.highlights = (None, None);
-        self.highlight_task = None;
+        self.diff.clear();
         if let Some(i) = file {
             self.select_file(i, ctx);
         }
@@ -192,10 +158,7 @@ impl DetailView {
         self.generation += 1;
         self.commit = None;
         self.file = None;
-        self.diff = None;
-        self.diff_task = None;
-        self.highlights = (None, None);
-        self.highlight_task = None;
+        self.diff.clear();
         self.refresh_task = None;
         self.commit_task = self.load_task(ctx);
     }
@@ -232,88 +195,18 @@ impl DetailView {
         let Some(change) = loaded.files().get(index).cloned() else {
             return;
         };
-        let id = self.generation;
         self.file = Some(index);
-        self.diff = None;
-        self.highlights = (None, None);
-        self.highlight_task = None;
         let (backend, repo) = (Arc::clone(&self.backend), self.repo.clone());
-        let options = harmonia_core::diff::DiffOptions {
-            ignore_size_limit: self.show_large == Some((id, index)),
-            ..self.diff_options
-        };
-        let task = Task::spawn("file-diff", ctx, move || {
-            backend
-                .file_diff_with(&repo, &change, &options)
-                .map_err(|e| e.to_string())
+        self.diff.request((self.generation, index), ctx, move |options| {
+            let diff = backend
+                .file_diff_with(&repo, &change, options)
+                .map_err(|e| e.to_string())?;
+            Ok((diff, [change.old, change.new]))
         });
-        self.diff_task = Some(Pending {
-            key: (id, index),
-            task,
-        });
-    }
-
-    fn current_key(&self) -> Option<(u64, usize)> {
-        Some((self.generation, self.file?))
-    }
-
-    fn cached(&self, key: &HighlightKey) -> Option<Option<Arc<Highlighted>>> {
-        self.cache.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
-    }
-
-    fn start_highlight(
-        &mut self,
-        diff: &FileDiff,
-        change: &FileChange,
-        syntax_theme: &str,
-        ctx: &egui::Context,
-    ) {
-        syntax_theme.clone_into(&mut self.highlights_theme);
-        let path = diff.path.display().into_owned();
-        let name = diff.path.file_name().into_owned();
-        let sides = [
-            (change.old, diff.old_text.clone()),
-            (change.new, diff.new_text.clone()),
-        ];
-        let mut todo = Vec::new();
-        let mut results: [Option<Arc<Highlighted>>; 2] = [None, None];
-        for (i, (blob, text)) in sides.into_iter().enumerate() {
-            let (Some(blob), Some(text)) = (blob, text) else {
-                continue;
-            };
-            let key = (blob, name.clone(), syntax_theme.to_owned());
-            match self.cached(&key) {
-                Some(hit) => results[i] = hit,
-                None => todo.push((i, key, text)),
-            }
-        }
-        let [old, new] = results;
-        self.highlights = (old, new);
-        if todo.is_empty() {
-            return;
-        }
-        let Some(request) = self.current_key() else { return };
-        let task = Task::spawn("highlight", ctx, move || {
-            todo.into_iter()
-                .map(|(_, key, text)| {
-                    let h = harmonia_syntax::highlight(&text, &path, &key.2);
-                    (key, h)
-                })
-                .collect()
-        });
-        self.highlight_task = Some(Pending { key: request, task });
     }
 
     /// Ritira i risultati dei lavori in background.
     pub fn poll(&mut self, ctx: &egui::Context) {
-        // Opzioni del diff cambiate nelle impostazioni: si ricalcola il file mostrato.
-        let options = crate::prefs::get().diff_options();
-        if options != self.diff_options {
-            self.diff_options = options;
-            if let Some(index) = self.file {
-                self.select_file(index, ctx);
-            }
-        }
         if let Some((generation, result)) = self.commit_task.as_ref().and_then(Task::take) {
             self.commit_task = None;
             if generation == self.generation {
@@ -330,53 +223,8 @@ impl DetailView {
                 self.apply_refresh(result, ctx);
             }
         }
-        if let Some(pending) = &self.diff_task
-            && let Some(result) = pending.task.take()
-        {
-            let key = pending.key;
-            self.diff_task = None;
-            if Some(key) == self.current_key() {
-                let diff = result.map(Arc::new);
-                if let (Ok(d), Some(Ok(loaded))) = (&diff, &self.commit) {
-                    let (d, change) = (Arc::clone(d), loaded.files()[key.1].clone());
-                    let syntax_theme = harmonia_theme::current(ctx).diff.syntax_theme.clone();
-                    self.start_highlight(&d, &change, &syntax_theme, ctx);
-                }
-                self.diff = Some(diff);
-            }
-        }
-        if let Some(pending) = &self.highlight_task
-            && let Some(results) = pending.task.take()
-        {
-            let current = Some(pending.key) == self.current_key();
-            self.highlight_task = None;
-            for (key, h) in results {
-                let h = h.map(Arc::new);
-                if current && let (Some(Ok(loaded)), Some(i)) = (&self.commit, self.file) {
-                    let change = &loaded.files()[i];
-                    if change.old == Some(key.0) {
-                        self.highlights.0.clone_from(&h);
-                    }
-                    if change.new == Some(key.0) {
-                        self.highlights.1.clone_from(&h);
-                    }
-                }
-                self.cache.push_back((key, h));
-                if self.cache.len() > HIGHLIGHT_CACHE {
-                    self.cache.pop_front();
-                }
-            }
-        }
-        // Tema cambiato con un diff aperto. Un lavoro alla volta: scorrendo le anteprime dei temi nella palette se
-        // ne accumulerebbero.
-        if self.highlight_task.is_none()
-            && let (Some(Ok(diff)), Some(Ok(loaded)), Some(i)) = (&self.diff, &self.commit, self.file)
-        {
-            let theme = harmonia_theme::current(ctx);
-            if theme.diff.syntax_theme != self.highlights_theme {
-                let (diff, change) = (Arc::clone(diff), loaded.files()[i].clone());
-                self.start_highlight(&diff, &change, &theme.diff.syntax_theme, ctx);
-            }
+        if let Some((_, file)) = self.diff.poll(ctx) {
+            self.select_file(file, ctx);
         }
     }
 
@@ -439,31 +287,8 @@ impl DetailView {
             self.select_file(i, ui.ctx());
         }
 
-        let show_large = egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(theme.ui.window_bg)
-                    .inner_margin(egui::Margin::same(0)),
-            )
-            .show(ui, |ui| match &self.diff {
-                None if self.file.is_some() => {
-                    pane_note(ui, RichText::new(tr().detail_computing_diff()).color(muted));
-                    false
-                }
-                None => {
-                    pane_note(ui, RichText::new(tr().detail_no_files()).color(muted));
-                    false
-                }
-                Some(Err(e)) => {
-                    pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
-                    false
-                }
-                Some(Ok(diff)) => diff_view(ui, theme, &self.subject, diff, &self.highlights),
-            })
-            .inner;
-        if show_large && let Some(key) = self.current_key() {
-            self.show_large = Some(key);
-            self.select_file(key.1, ui.ctx());
+        if let Some((_, file)) = self.diff.show(ui, theme, &self.subject, tr().detail_no_files()) {
+            self.select_file(file, ui.ctx());
         }
     }
 }

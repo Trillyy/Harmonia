@@ -19,7 +19,7 @@ use harmonia_git::{ConfigScope, GitBackend, GitError};
 use crate::bulk::{Outcome, RepoOp};
 use crate::command::{self, CommandError};
 use crate::model::{Identity, RepoEntry};
-use crate::ops::network_timeout;
+use crate::ops::{Stop, missing_folder, names, network_timeout, outcome, with_repo};
 
 /// Timeout dei comandi personalizzati (build e test possono essere lunghi).
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -33,60 +33,19 @@ pub enum MissingBranch {
     CreateFromHead,
 }
 
-fn open(backend: &dyn GitBackend, entry: &RepoEntry) -> Result<RepoHandle, Outcome<String>> {
-    if !entry.path.exists() {
-        return Err(Outcome::Skipped(tr().out_missing_folder().into()));
-    }
-    backend
-        .open(&entry.path)
-        .map_err(|e| Outcome::Failed(e.to_string()))
-}
-
-fn status(backend: &dyn GitBackend, repo: &RepoHandle) -> Result<RepoStatus, Outcome<String>> {
+fn status(backend: &dyn GitBackend, repo: &RepoHandle) -> Result<RepoStatus, Stop> {
     backend.status(repo).map_err(|e| Outcome::Failed(e.to_string()))
 }
 
-fn outcome(result: Result<String, GitError>) -> Outcome<String> {
-    match result {
-        Ok(text) => Outcome::Ok(text),
-        Err(GitError::NoRemote) => Outcome::Skipped(tr().out_no_remote().into()),
-        Err(GitError::Cancelled) => Outcome::Skipped(tr().out_cancelled().into()),
-        Err(e) => Outcome::Failed(e.to_string()),
+/// `Err` con il motivo se il repo non va toccato: operazione in corso, conflitti o (con `skip_dirty`) modifiche locali.
+fn ready(st: &RepoStatus, skip_dirty: bool) -> Result<(), Stop> {
+    if st.in_progress.is_some() || st.conflicts() > 0 {
+        return Err(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
     }
-}
-
-/// Esegue `f` dopo aver aperto il repo; gli `Err` intermedi diventano l'esito.
-fn with_repo(
-    backend: Arc<dyn GitBackend>,
-    f: impl Fn(
-        &dyn GitBackend,
-        &RepoHandle,
-        &RepoEntry,
-        &Cancel,
-        &mut dyn FnMut(Progress),
-    ) -> Result<Outcome<String>, Outcome<String>>
-    + Send
-    + Sync
-    + 'static,
-) -> Arc<RepoOp<String>> {
-    Arc::new(
-        move |entry: &RepoEntry, cancel: &Cancel, progress: &mut dyn FnMut(Progress)| {
-            if cancel.is_cancelled() {
-                return Outcome::Skipped(tr().out_cancelled().into());
-            }
-            let repo = match open(backend.as_ref(), entry) {
-                Ok(r) => r,
-                Err(o) => return o,
-            };
-            f(backend.as_ref(), &repo, entry, cancel, progress).unwrap_or_else(|o| o)
-        },
-    )
-}
-
-fn names(backend: &dyn GitBackend, repo: &RepoHandle) -> Result<harmonia_git::BranchNames, Outcome<String>> {
-    backend
-        .branch_names(repo)
-        .map_err(|e| Outcome::Failed(e.to_string()))
+    if skip_dirty && st.is_dirty() {
+        return Err(Outcome::Skipped(tr().out_local_changes().into()));
+    }
+    Ok(())
 }
 
 /// Crea `name` (da `start` o da HEAD) dove non esiste; eventualmente ci passa sopra.
@@ -129,12 +88,7 @@ pub fn checkout_op(
         if st.head.branch_name() == Some(name.as_str()) {
             return Ok(Outcome::Skipped(tr().out_already_active().into()));
         }
-        if st.in_progress.is_some() || st.conflicts() > 0 {
-            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
-        }
-        if skip_dirty && st.is_dirty() {
-            return Ok(Outcome::Skipped(tr().out_local_changes().into()));
-        }
+        ready(&st, skip_dirty)?;
         let n = names(b, repo)?;
         if n.has_local(&name) {
             return Ok(outcome(
@@ -197,12 +151,7 @@ pub fn pull_all_op(
             }
             None => None,
         };
-        if st.in_progress.is_some() || st.conflicts() > 0 {
-            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
-        }
-        if skip_dirty && st.is_dirty() {
-            return Ok(Outcome::Skipped(tr().out_local_changes().into()));
-        }
+        ready(&st, skip_dirty)?;
         let text = match &source {
             Some(s) => tr().out_updated_from(&s.full_name()),
             None => tr().out_updated().into(),
@@ -312,12 +261,7 @@ pub fn merge_op(
         if source == current {
             return Ok(Outcome::Skipped(tr().out_current_branch().into()));
         }
-        if st.in_progress.is_some() || st.conflicts() > 0 {
-            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
-        }
-        if skip_dirty && st.is_dirty() {
-            return Ok(Outcome::Skipped(tr().out_local_changes().into()));
-        }
+        ready(&st, skip_dirty)?;
         if b.divergence_between(repo, "HEAD", &source)
             .is_some_and(|d| d.behind == 0)
         {
@@ -343,9 +287,7 @@ pub fn merge_op(
 pub fn stage_all_op(backend: Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
     with_repo(backend, move |b, repo, _, _, _| {
         let st = status(b, repo)?;
-        if st.in_progress.is_some() || st.conflicts() > 0 {
-            return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));
-        }
+        ready(&st, false)?;
         let paths: Vec<_> = st
             .files
             .into_iter()
@@ -561,7 +503,7 @@ pub fn command_op(command_line: String) -> Arc<RepoOp<String>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
             if !entry.path.is_dir() {
-                return Outcome::Skipped(tr().out_missing_folder().into());
+                return Outcome::Skipped(missing_folder(entry).into());
             }
             match command::run(&command_line, &entry.path, COMMAND_TIMEOUT, cancel) {
                 Ok(r) => {

@@ -6,6 +6,7 @@ use harmonia_i18n::tr;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::names::{self, NameKind};
 use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
@@ -16,7 +17,7 @@ use harmonia_workspace::RepoEntry;
 use harmonia_workspace::bulk::RepoOp;
 use harmonia_workspace::coordinated::{self, MissingBranch};
 use harmonia_workspace::model::Identity;
-use harmonia_workspace::ops::RepoSnapshot;
+use harmonia_workspace::ops::{RepoSnapshot, missing_folder};
 
 /// Operazioni disponibili.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,10 +224,17 @@ impl BulkDialog {
         self.name = name.to_owned();
     }
 
-    /// Il nome scritto è accettabile per git (branch, tag o remote, secondo l'operazione).
+    /// Cosa indica il nome scritto: un remote, o un branch o un tag.
+    fn name_kind(&self) -> NameKind {
+        if self.kind == BulkKind::AddRemote {
+            NameKind::Remote
+        } else {
+            NameKind::Ref
+        }
+    }
+
     fn valid_name(&self) -> bool {
-        let n = self.name.trim();
-        crate::repo_view::valid_branch_name(n) && (self.kind != BulkKind::AddRemote || !n.contains('/'))
+        self.name_kind().accepts(&self.name)
     }
 
     fn valid(&self) -> bool {
@@ -259,21 +267,21 @@ impl BulkDialog {
             return if is_dir {
                 Plan::Run(tr().plan_identity_check().into())
             } else {
-                Plan::Skip(tr().out_missing_folder().into())
+                Plan::Skip(missing_folder(entry).into())
             };
         }
         if self.kind == BulkKind::Command {
             return if is_dir {
                 Plan::Run(self.command.trim().to_owned())
             } else {
-                Plan::Skip(tr().out_missing_folder().into())
+                Plan::Skip(missing_folder(entry).into())
             };
         }
         let Some(s) = snap else {
             return if exists {
                 Plan::Unknown
             } else {
-                Plan::Skip(tr().out_missing_folder().into())
+                Plan::Skip(missing_folder(entry).into())
             };
         };
         let st = &s.status;
@@ -462,16 +470,6 @@ impl BulkDialog {
         let warn = |ui: &mut egui::Ui, text: &str| {
             ui.label(RichText::new(text).color(theme.ui.warning));
         };
-        // Con un nome non valido il pulsante resta spento: si dice perché.
-        let name_note = |ui: &mut egui::Ui, name: &str, valid: bool| {
-            if !name.trim().is_empty() && !valid {
-                ui.label(
-                    RichText::new(tr().branch_invalid_name())
-                        .small()
-                        .color(theme.ui.warning),
-                );
-            }
-        };
         match self.kind {
             BulkKind::CreateBranch => {
                 let edit = ui
@@ -483,7 +481,7 @@ impl BulkDialog {
                     .text_menu();
                 focus_on_open(&edit);
                 enter = submitted(&edit);
-                name_note(ui, &self.name, self.valid_name());
+                names::check(ui, &self.name, self.name_kind(), None);
                 ui.checkbox(&mut self.checkout, tr().bulk_checkout_new());
                 ui.label(RichText::new(tr().bulk_branch_from_current()).small());
             }
@@ -497,7 +495,7 @@ impl BulkDialog {
                     .text_menu();
                 focus_on_open(&edit);
                 enter = submitted(&edit);
-                name_note(ui, &self.name, self.valid_name());
+                names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(tr().bulk_missing_branch());
                 ui.radio_value(&mut self.missing, MissingBranch::Skip, tr().bulk_missing_skip());
                 ui.radio_value(
@@ -516,7 +514,7 @@ impl BulkDialog {
                     )
                     .text_menu();
                 focus_on_open(&edit);
-                name_note(ui, &self.name, self.valid_name());
+                names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_delete_note()).small());
                 ui.checkbox(&mut self.force, tr().bulk_force_delete())
                     .on_hover_text(tr().help_force_delete());
@@ -534,7 +532,7 @@ impl BulkDialog {
                     .text_menu();
                 focus_on_open(&edit);
                 enter = submitted(&edit);
-                name_note(ui, &self.name, self.valid_name());
+                names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_merge_note()).small());
                 ui.checkbox(&mut self.no_ff, tr().bulk_merge_no_ff())
                     .on_hover_text(tr().help_merge());
@@ -598,7 +596,7 @@ impl BulkDialog {
                     .text_menu();
                 focus_on_open(&edit);
                 enter = submitted(&edit);
-                name_note(ui, &self.name, self.valid_name());
+                names::check(ui, &self.name, self.name_kind(), None);
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
                         .hint_text(tr().bulk_tag_message_hint())
@@ -618,7 +616,7 @@ impl BulkDialog {
                     )
                     .text_menu();
                 focus_on_open(&edit);
-                name_note(ui, &self.name, self.valid_name());
+                names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_delete_tag_note()).small());
                 ui.checkbox(&mut self.delete_remote, tr().bulk_delete_tag_remote());
                 if self.delete_remote {
@@ -638,7 +636,7 @@ impl BulkDialog {
                     .text_menu();
                 focus_on_open(&edit);
                 enter = submitted(&edit);
-                name_note(ui, &self.name, self.valid_name());
+                names::check(ui, &self.name, self.name_kind(), None);
                 let url = ui
                     .add(
                         egui::TextEdit::singleline(&mut self.url_template)

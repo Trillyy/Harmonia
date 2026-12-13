@@ -150,7 +150,7 @@ fn workspace_deduplicates_repos_by_path() {
 fn workspace_list_roundtrip_and_corrupt_file_backup() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspaces.toml");
-    assert_eq!(WorkspaceList::load_or_default(&path), WorkspaceList::default());
+    assert_eq!(WorkspaceList::load(&path).0, WorkspaceList::default());
 
     let mut ws = Workspace::new("piattaforma");
     ws.identity = Some(harmonia_workspace::model::Identity {
@@ -168,7 +168,7 @@ fn workspace_list_roundtrip_and_corrupt_file_backup() {
     assert!(list.add_single(dir.path().join("dotfiles")));
     assert!(!list.add_single(dir.path().join("dotfiles")), "niente doppioni");
     list.save(&path).unwrap();
-    assert_eq!(WorkspaceList::load_or_default(&path), list);
+    assert_eq!(WorkspaceList::load(&path).0, list);
     assert_eq!(list.get(&ws.id).unwrap().repos[0].name(), "ordini");
 
     // File scritto prima dell'identità dei workspace: si legge, senza identità.
@@ -180,13 +180,13 @@ name = \"vecchio\"
 ",
     )
     .unwrap();
-    let old = WorkspaceList::load_or_default(&path);
+    let old = WorkspaceList::load(&path).0;
     assert_eq!(old.workspaces[0].name, "vecchio");
     assert_eq!(old.workspaces[0].identity, None);
 
     std::fs::write(&path, "[[workspace]]\nid = 42\n").unwrap();
     assert_eq!(
-        WorkspaceList::load_or_default(&path),
+        WorkspaceList::load(&path).0,
         WorkspaceList::default(),
         "file non valido → vuoto"
     );

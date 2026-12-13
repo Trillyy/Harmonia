@@ -8,28 +8,20 @@ use harmonia_store::{Settings, ThemeMode};
 fn roundtrip_and_fallback_to_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nested").join("settings.toml");
-    assert_eq!(
-        Settings::load_or_default(&path),
-        Settings::default(),
-        "file mancante"
-    );
+    assert_eq!(Settings::load(&path).0, Settings::default(), "file mancante");
 
     let mut s = Settings::default();
     s.appearance.mode = ThemeMode::Dark;
     s.appearance.dark_theme = "nord".into();
     s.save(&path).unwrap();
-    assert_eq!(
-        Settings::load_or_default(&path),
-        s,
-        "roundtrip (crea anche la cartella)"
-    );
+    assert_eq!(Settings::load(&path).0, s, "roundtrip (crea anche la cartella)");
     assert!(
         !path.with_extension("toml.tmp").exists(),
         "nessun file temporaneo residuo"
     );
 
     std::fs::write(&path, "[appearance]\nmode = \"dark\"\n").unwrap();
-    let partial = Settings::load_or_default(&path);
+    let partial = Settings::load(&path).0;
     assert_eq!(partial.appearance.mode, ThemeMode::Dark);
     assert_eq!(
         partial.appearance.light_theme, "harmonia-light",
@@ -60,7 +52,7 @@ preset = "function-keys"
 overrides = { Fetch = "Ctrl+Alt+F" }
 "#;
     std::fs::write(&path, m6).unwrap();
-    let old = Settings::load_or_default(&path);
+    let old = Settings::load(&path).0;
     assert_ne!(old, Settings::default(), "il file vecchio non va scartato");
     assert_eq!(old.appearance.dark_theme, "nord");
     assert!((old.appearance.zoom - 1.25).abs() < f32::EPSILON);
@@ -82,11 +74,7 @@ overrides = { Fetch = "Ctrl+Alt+F" }
     );
 
     std::fs::write(&path, "appearance = 42").unwrap();
-    assert_eq!(
-        Settings::load_or_default(&path),
-        Settings::default(),
-        "file non valido"
-    );
+    assert_eq!(Settings::load(&path).0, Settings::default(), "file non valido");
     assert_eq!(
         std::fs::read_to_string(path.with_extension("toml.bak")).unwrap(),
         "appearance = 42",

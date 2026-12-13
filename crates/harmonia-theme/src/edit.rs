@@ -163,13 +163,10 @@ impl ThemeDraft {
         dir.join(format!("{}.toml", self.id))
     }
 
-    /// Scrive `<dir>/<id>.toml` (prima in un file temporaneo, poi rinomina: il watcher non vede file a metà).
-    pub fn save(&self, dir: &Path) -> std::io::Result<PathBuf> {
-        std::fs::create_dir_all(dir)?;
+    /// Scrive `<dir>/<id>.toml`.
+    pub fn save(&self, dir: &Path) -> Result<PathBuf, harmonia_store::StoreError> {
         let path = self.path(dir);
-        let tmp = dir.join(format!(".{}.toml.tmp", self.id));
-        std::fs::write(&tmp, self.to_toml())?;
-        std::fs::rename(&tmp, &path)?;
+        harmonia_store::write_atomic(&path, &self.to_toml())?;
         Ok(path)
     }
 }

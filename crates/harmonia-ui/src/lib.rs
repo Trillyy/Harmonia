@@ -12,6 +12,7 @@ mod compare_view;
 mod dashboard_view;
 mod date_picker;
 mod detail_view;
+mod diff_pane;
 mod failure_view;
 mod file_menu;
 mod file_view;
@@ -23,6 +24,7 @@ mod icons;
 mod layout;
 mod list_nav;
 mod menu_bar;
+mod names;
 mod net_dialog;
 mod patch_colors;
 mod prefs;
@@ -221,7 +223,7 @@ impl HarmoniaApp {
             .ok()
         };
 
-        let dirs_workspaces = dirs.workspaces_file();
+        let (workspaces, workspaces_error) = WorkspaceList::load(&dirs.workspaces_file());
         let app = Self {
             dirs,
             settings: settings.clone(),
@@ -255,7 +257,7 @@ impl HarmoniaApp {
             workspaces_failed: false,
             backend: Arc::new(GixBackend::new()),
             runner: Arc::new(JobRunner::new(settings_workers(&settings))),
-            workspaces: WorkspaceList::load_or_default(&dirs_workspaces),
+            workspaces,
             panel: WorkspacePanel::default(),
             active_ws: None,
             dashboard: None,
@@ -276,13 +278,17 @@ impl HarmoniaApp {
         app.keymap = shortcuts::Keymap::new(&app.settings.shortcuts);
         app.apply_settings(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
-        if let Some(invalid) = settings_error {
-            let mut detail = invalid.error;
-            if let Some(backup) = invalid.backup {
-                detail = format!("{detail}\n{}", tr().settings_backup(backup.display()));
-            }
+        for (title, invalid) in [
+            (tr().settings_invalid(), settings_error),
+            (tr().workspaces_invalid(), workspaces_error),
+        ] {
+            let Some(invalid) = invalid else { continue };
+            let kept = match invalid.backup {
+                Some(backup) => tr().file_backup(backup.display()),
+                None => tr().file_backup_failed().to_owned(),
+            };
             app.toasts
-                .push(toast::Kind::Error, tr().settings_invalid(), detail);
+                .push(toast::Kind::Error, title, format!("{}\n{kept}", invalid.error));
         }
         if let Some(path) = app.launch.repo.clone() {
             app.open_repo(&path, &cc.egui_ctx);

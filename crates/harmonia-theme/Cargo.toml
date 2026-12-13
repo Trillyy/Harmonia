@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 egui.workspace = true
 harmonia-i18n.workspace = true
+harmonia-store.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 

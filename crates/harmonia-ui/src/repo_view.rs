@@ -21,6 +21,7 @@ use crate::compare_view::CompareView;
 use crate::detail_view::DetailView;
 use crate::gitignore::GitignoreEditor;
 use crate::history_view::{HistoryAction, HistoryView};
+use crate::names::{self, NameKind};
 use crate::rebase_dialog::RebaseDialog;
 use crate::reflog_view::{ReflogAction, ReflogView};
 use crate::repo_watch::{self, RepoWatch};
@@ -162,11 +163,6 @@ impl RemoteDialog {
                 }),
         }
     }
-}
-
-/// Nome di remote accettabile: le regole dei branch, senza `/` (git li accetta, ma confondono `remote/branch`).
-fn valid_remote_name(name: &str) -> bool {
-    valid_branch_name(name) && !name.contains('/')
 }
 
 #[derive(Debug)]
@@ -1554,20 +1550,13 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
         .unwrap_or_default();
     let mut close = false;
     let mut submit: Option<RemoteDialog> = None;
-    let warning = harmonia_theme::current(ctx).ui.warning;
     let modal = egui::Modal::new(egui::Id::unique("remote-dialog")).show(ctx, |ui| {
         ui.set_width(460.0);
-        let name_problem = |name: &str, current: Option<&str>| -> Option<&'static str> {
-            let n = name.trim();
-            if n.is_empty() {
-                None
-            } else if !valid_remote_name(n) {
-                Some(tr().remote_invalid_name())
-            } else if Some(n) != current && existing.iter().any(|e| e == n) {
-                Some(tr().remote_exists())
-            } else {
-                None
-            }
+        let taken = |name: &str| {
+            existing
+                .iter()
+                .any(|e| e == name.trim())
+                .then(|| tr().remote_exists())
         };
         match dialog {
             RemoteDialog::Add { name, url, fetch } => {
@@ -1580,10 +1569,7 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                             .desired_width(440.0),
                     )
                     .text_menu();
-                let problem = name_problem(name, None);
-                if let Some(p) = problem {
-                    ui.label(RichText::new(p).small().color(warning));
-                }
+                let name_ok = names::check(ui, name, NameKind::Remote, taken(name));
                 ui.label(tr().remote_url());
                 let url_edit = ui
                     .add(
@@ -1601,7 +1587,7 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                 focus_on_open(first);
                 focus_on_open(last);
                 ui.checkbox(fetch, tr().remote_fetch_after());
-                let ok = problem.is_none() && !name.trim().is_empty() && !url.trim().is_empty();
+                let ok = name_ok && !url.trim().is_empty();
                 let enter = submitted(&name_edit) || submitted(&url_edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() || (ok && enter) {
@@ -1619,11 +1605,8 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
                     .add(egui::TextEdit::singleline(new).desired_width(440.0))
                     .text_menu();
                 focus_on_open(&edit);
-                let problem = name_problem(new, Some(old.as_str()));
-                if let Some(p) = problem {
-                    ui.label(RichText::new(p).small().color(warning));
-                }
-                let ok = problem.is_none() && !new.trim().is_empty() && new.trim() != old.as_str();
+                let changed = new.trim() != old.as_str();
+                let ok = names::check(ui, new, NameKind::Remote, taken(new).filter(|_| changed)) && changed;
                 let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() || (ok && enter) {
@@ -1788,22 +1771,6 @@ pub(crate) fn why_disabled(busy: bool, reason: &'static str) -> &'static str {
     if busy { tr().wc_busy() } else { reason }
 }
 
-/// Nome di branch o tag accettabile per git (`git check-ref-format`, regole principali).
-pub(crate) fn valid_branch_name(name: &str) -> bool {
-    let n = name.trim();
-    !matches!(n, "" | "@" | "HEAD")
-        && !n.starts_with('-')
-        && !n.ends_with('.')
-        && !n.contains("..")
-        && !n.contains("@{")
-        // Ogni parte tra le `/`: non vuota, senza punto iniziale né `.lock` finale.
-        && n.split('/')
-            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
-        && !n
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
-}
-
 /// Checkout di un branch o di un tag in background.
 /// Se git rifiuta, l'errore finisce in `slot` e la vista apre la finestra con la proposta di stash.
 fn submit_checkout(
@@ -1870,7 +1837,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 let must_switch = unborn && start.is_none();
                 *checkout |= must_switch;
                 ui.add_enabled(!must_switch, egui::Checkbox::new(checkout, tr().branch_switch()));
-                let ok = name_feedback(ui, name, None, &local_exists, warning);
+                let taken = local_exists(name.trim()).then(|| tr().branch_exists());
+                let ok = names::check(ui, name, NameKind::Ref, taken);
                 let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().create())).clicked() || (ok && enter) {
@@ -1889,18 +1857,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     .add(egui::TextEdit::singleline(name).desired_width(400.0))
                     .text_menu();
                 focus_on_open(&edit);
-                let n = name.trim();
-                let exists = local_exists(n);
-                let ok = valid_branch_name(n) && !exists;
-                if !n.is_empty() && !valid_branch_name(n) {
-                    ui.label(RichText::new(tr().branch_invalid_name()).small().color(warning));
-                } else if exists {
-                    ui.label(
-                        RichText::new(tr().remote_checkout_exists())
-                            .small()
-                            .color(warning),
-                    );
-                }
+                let taken = local_exists(name.trim()).then(|| tr().remote_checkout_exists());
+                let ok = names::check(ui, name, NameKind::Ref, taken);
                 let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new("Checkout")).clicked() || (ok && enter) {
@@ -1918,8 +1876,9 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     .add(egui::TextEdit::singleline(new).desired_width(400.0))
                     .text_menu();
                 focus_on_open(&edit);
-                let ok = name_feedback(ui, new, Some(old.as_str()), &local_exists, warning)
-                    && new.trim() != old.as_str();
+                let changed = new.trim() != old.as_str();
+                let taken = (changed && local_exists(new.trim())).then(|| tr().branch_exists());
+                let ok = names::check(ui, new, NameKind::Ref, taken) && changed;
                 let enter = submitted(&edit);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(ok, egui::Button::new(tr().rename())).clicked() || (ok && enter) {
@@ -1961,15 +1920,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 } else {
                     *push = false;
                 }
-                let n = name.trim();
-                let valid = valid_branch_name(n);
-                let exists = tag_exists(n);
-                if !n.is_empty() && !valid {
-                    ui.label(RichText::new(tr().branch_invalid_name()).small().color(warning));
-                } else if exists {
-                    ui.label(RichText::new(tr().tag_exists()).small().color(warning));
-                }
-                let ok = valid && !exists;
+                let taken = tag_exists(name.trim()).then(|| tr().tag_exists());
+                let ok = names::check(ui, name, NameKind::Ref, taken);
                 // Invio solo dal nome: nel messaggio (più righe) va a capo.
                 let enter = submitted(&edit);
                 ui.horizontal(|ui| {
@@ -2114,30 +2066,6 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 });
         }
     }
-}
-
-/// Controlla il nome di un nuovo branch (o rinominato da `current`), mostra il problema sotto il campo e dice se
-/// il nome si può usare.
-fn name_feedback(
-    ui: &mut egui::Ui,
-    name: &str,
-    current: Option<&str>,
-    exists: &dyn Fn(&str) -> bool,
-    warning: egui::Color32,
-) -> bool {
-    let n = name.trim();
-    if n.is_empty() {
-        return false;
-    }
-    if !valid_branch_name(n) {
-        ui.label(RichText::new(tr().branch_invalid_name()).small().color(warning));
-        return false;
-    }
-    if Some(n) != current && exists(n) {
-        ui.label(RichText::new(tr().branch_exists()).small().color(warning));
-        return false;
-    }
-    true
 }
 
 /// Mostra `items` come albero diviso sugli `/` del nome (`feature/deploy` → `feature` › `deploy`). `items` deve

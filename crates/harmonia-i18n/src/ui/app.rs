@@ -49,6 +49,8 @@ strings! {
     pull_all_hint => "Pull di tutti i repo, con anteprima", "Pull all repos, with preview";
     push_all_hint => "Push di tutti i repo, con anteprima", "Push all repos, with preview";
     settings_invalid => "Impostazioni non leggibili: uso quelle predefinite", "Settings could not be read: using the defaults";
+    workspaces_invalid => "Workspace non leggibili: l'elenco è vuoto", "Workspaces could not be read: the list is empty";
+    file_backup_failed => "Non si è potuto farne una copia: il prossimo salvataggio lo sostituisce.", "It could not be copied: the next save will replace it.";
     pull_hint => "Pull: fetch + integrazione delle novità del remote nel branch corrente (merge, rebase o solo fast-forward).", "Pull: fetch + integration of the remote's changes into the current branch (merge, rebase or fast-forward only).";
     push_hint => "Pubblica il branch corrente (o più branch insieme)", "Push the current branch (or several branches at once)";
     stash_hint => "Metti da parte le modifiche (anche solo alcuni file)", "Set changes aside (even just some files)";
@@ -115,7 +117,7 @@ strings! {
 }
 
 impl Tr {
-    pub fn settings_backup(self, path: impl std::fmt::Display) -> String {
+    pub fn file_backup(self, path: impl std::fmt::Display) -> String {
         choose!(
             self,
             format!("Il file di prima è conservato in {path}"),
