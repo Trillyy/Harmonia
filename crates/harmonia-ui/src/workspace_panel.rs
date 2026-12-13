@@ -16,7 +16,7 @@ use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manif
 use crate::browse::Pick;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
-use crate::widgets::{Answer, answer_row, modal, submit_row, text_field};
+use crate::widgets::{Answer, answer_row, first_field, modal, submit_row};
 
 /// Esito dell'ultima ricerca o rimozione. Sparisce da solo: più tardi non dice più niente di attuale.
 #[derive(Debug)]
@@ -293,10 +293,9 @@ impl WorkspacePanel {
 
     /// Applica i risultati dei lavori in background alla lista.
     pub fn poll(&mut self, list: &mut WorkspaceList) -> Vec<PanelAction> {
-        let Some(result) = self.job.as_ref().and_then(Task::take) else {
+        let Some(result) = Task::poll(&mut self.job) else {
             return Vec::new();
         };
-        self.job = None;
         let r = match result {
             Ok(r) => r,
             Err(e) => {
@@ -648,9 +647,7 @@ impl WorkspacePanel {
                     ui.heading(tr().ws_new());
                     // `|` e non `||`: tutti i campi vanno disegnati.
                     ui.label(tr().ws_name());
-                    let field = text_field(ui, name, tr().ws_name_hint(), 420.0);
-                    crate::text_menu::focus_on_open(&field);
-                    let enter = crate::text_menu::submitted(&field)
+                    let enter = first_field(ui, name, tr().ws_name_hint(), 420.0)
                         | path_field(
                             ui,
                             tr().ws_scan_folder(),
@@ -776,9 +773,7 @@ impl WorkspacePanel {
                 }
                 Dialog::Rename { ws, name } => {
                     ui.heading(tr().ws_rename_title());
-                    let edit = text_field(ui, name, "", 420.0);
-                    crate::text_menu::focus_on_open(&edit);
-                    let enter = crate::text_menu::submitted(&edit);
+                    let enter = first_field(ui, name, "", 420.0);
                     let answer = submit_row(ui, tr().ws_rename(), !name.trim().is_empty(), enter);
                     if answer == Some(Answer::Confirm)
                         && let Some(w) = list.get_mut(ws)

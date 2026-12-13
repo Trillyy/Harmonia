@@ -647,8 +647,7 @@ impl SettingsWindow {
     }
 
     fn poll_git(&mut self, _ctx: &egui::Context, _env: &Env<'_>) {
-        if let Some(result) = self.git.loading.as_ref().and_then(Task::take) {
-            self.git.loading = None;
+        if let Some(result) = Task::poll(&mut self.git.loading) {
             match result {
                 Ok(cfg) => {
                     self.git.edited = match &self.git.loaded {
@@ -668,8 +667,7 @@ impl SettingsWindow {
                 }
             }
         }
-        if let Some(result) = self.git.saving.as_ref().and_then(Task::take) {
-            self.git.saving = None;
+        if let Some(result) = Task::poll(&mut self.git.saving) {
             match result {
                 Ok(cfg) => {
                     self.git.edited = cfg.clone();

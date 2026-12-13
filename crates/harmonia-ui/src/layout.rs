@@ -10,6 +10,7 @@
 use egui::containers::panel::PanelState;
 use egui::{Context, Id, InnerResponse, Panel, Ui};
 use harmonia_store::PanelLayout;
+use harmonia_theme::Theme;
 
 /// Chiave del layout fuori da un workspace.
 pub const GLOBAL: &str = "global";
@@ -95,6 +96,28 @@ pub fn set_hidden(ctx: &Context, column: &str, hide: bool) {
 /// Pannello sinistro con larghezza ricordata (registrarla con [`remember_width`] sulla risposta).
 pub fn left(ui: &Ui, name: &str, default: f32) -> Panel {
     Panel::left(follow_remembered(ui, name)).default_size(size(ui.ctx(), name).unwrap_or(default))
+}
+
+/// Pannello sinistro ridimensionabile con larghezza ricordata, al massimo metà dello spazio e mai oltre `max`.
+pub fn side_panel(
+    ui: &mut Ui,
+    theme: &Theme,
+    name: &str,
+    default: f32,
+    max: f32,
+    margin: i8,
+    content: impl FnOnce(&mut Ui),
+) {
+    let panel = left(ui, name, default)
+        .resizable(true)
+        .size_range(side_range(ui.available_width(), 200.0, max, 0.5))
+        .frame(
+            egui::Frame::new()
+                .fill(theme.ui.panel_bg)
+                .inner_margin(egui::Margin::same(margin)),
+        )
+        .show(ui, content);
+    remember_width(ui.ctx(), name, &panel);
 }
 
 /// Pannello superiore con altezza ricordata (registrarla con [`remember_height`] sulla risposta).

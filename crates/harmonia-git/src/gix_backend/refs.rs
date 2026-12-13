@@ -6,12 +6,11 @@ use super::{oid, upstream};
 use crate::GitError;
 
 pub(super) fn refs(repo: &gix::Repository) -> Result<Refs, GitError> {
-    let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
-    let head_name = repo.head_name().map_err(|e| err(&e))?;
-    let platform = repo.references().map_err(|e| err(&e))?;
+    let head_name = repo.head_name().map_err(GitError::refs)?;
+    let platform = repo.references().map_err(GitError::refs)?;
     let mut out = Refs::default();
 
-    for r in platform.local_branches().map_err(|e| err(&e))? {
+    for r in platform.local_branches().map_err(GitError::refs)? {
         let Ok(mut r) = r else { continue };
         let Ok(id) = r.peel_to_id() else { continue };
         let id = id.detach();
@@ -23,7 +22,7 @@ pub(super) fn refs(repo: &gix::Repository) -> Result<Refs, GitError> {
         });
     }
 
-    for r in platform.remote_branches().map_err(|e| err(&e))? {
+    for r in platform.remote_branches().map_err(GitError::refs)? {
         let Ok(mut r) = r else { continue };
         let short = r.name().shorten().to_string();
         // `origin/HEAD` è un alias del branch di default del remote, non un branch.
@@ -39,7 +38,7 @@ pub(super) fn refs(repo: &gix::Repository) -> Result<Refs, GitError> {
         });
     }
 
-    for r in platform.tags().map_err(|e| err(&e))? {
+    for r in platform.tags().map_err(GitError::refs)? {
         let Ok(mut r) = r else { continue };
         let name = r.name().shorten().to_string();
         let annotated = r

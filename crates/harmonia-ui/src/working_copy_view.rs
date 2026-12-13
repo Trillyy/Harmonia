@@ -27,7 +27,8 @@ use crate::repo_view::why_disabled;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, submitted};
 use crate::widgets::{
-    Answer, answer_row, ask, busy_button, busy_small_button, modal, submit_row, text_field,
+    Answer, Place, answer_row, ask, busy_button, busy_small_button, first_field, loaded, modal, submit_row,
+    text_field,
 };
 
 /// Patch del file selezionato con quello che serve a mostrarla (diff con le parole cambiate, posizione di ogni
@@ -689,8 +690,7 @@ impl WorkingCopyView {
             }
             self.conflict_task = None;
         }
-        if let Some(result) = self.amend_task.as_ref().and_then(Task::take) {
-            self.amend_task = None;
+        if let Some(result) = Task::poll(&mut self.amend_task) {
             match result {
                 Ok(message) if self.amend => {
                     let (subject, body) = message.split_once('\n').unwrap_or((&message, ""));
@@ -799,15 +799,13 @@ impl WorkingCopyView {
     /// Raccoglie gli aiuti letti in background; il modello si chiede una volta sola e, all'arrivo, riempie il
     /// messaggio se è vuoto.
     fn poll_helpers(&mut self, ctx: &egui::Context) {
-        if let Some(result) = self.helpers_task.as_ref().and_then(Task::take) {
-            self.helpers_task = None;
+        if let Some(result) = Task::poll(&mut self.helpers_task) {
             self.helpers = Some(result.unwrap_or_else(|error| {
                 tracing::warn!(%error, "aiuti al messaggio di commit");
                 harmonia_git::CommitHelpers::default()
             }));
         }
-        if let Some(result) = self.template_task.as_ref().and_then(Task::take) {
-            self.template_task = None;
+        if let Some(result) = Task::poll(&mut self.template_task) {
             let template = result.unwrap_or_else(|error| {
                 tracing::warn!(%error, "modello di commit");
                 None
@@ -987,15 +985,13 @@ impl WorkingCopyView {
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
                     ui.label(tr().wc_co_author_name());
-                    let first = text_field(ui, name, "", 260.0);
-                    // Appena aperta, il cursore va nel nome.
-                    crate::text_menu::focus_on_open(&first);
+                    let enter = first_field(ui, name, "", 260.0);
                     ui.end_row();
                     ui.label(tr().wc_co_author_email());
                     let second =
                         text_field(ui, email, "", 260.0).on_hover_text(tr().wc_co_author_email_help());
                     ui.end_row();
-                    submitted(&first) || submitted(&second)
+                    enter || submitted(&second)
                 })
                 .inner;
             let author = manual_co_author(name, email);
@@ -1067,20 +1063,11 @@ impl WorkingCopyView {
                 self.select(Selected::of(f, staged), &ctx);
             }
         }
-        let wc_files_panel = crate::layout::left(ui, "wc_files", 340.0)
-            .resizable(true)
-            .size_range(crate::layout::side_range(ui.available_width(), 200.0, 640.0, 0.5))
-            .frame(
-                egui::Frame::new()
-                    .fill(theme.ui.panel_bg)
-                    .inner_margin(egui::Margin::same(8)),
-            )
-            .show(ui, |ui| {
-                self.commit_box(ui, theme, status, &ctx);
-                ui.separator();
-                self.file_lists(ui, theme, status, &ctx);
-            });
-        crate::layout::remember_width(ui.ctx(), "wc_files", &wc_files_panel);
+        crate::layout::side_panel(ui, theme, "wc_files", 340.0, 640.0, 8, |ui| {
+            self.commit_box(ui, theme, status, &ctx);
+            ui.separator();
+            self.file_lists(ui, theme, status, &ctx);
+        });
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme.ui.window_bg))
             .show(ui, |ui| self.diff_panel(ui, theme, &ctx));
@@ -1791,16 +1778,9 @@ impl WorkingCopyView {
             self.conflict_panel(ui, theme, &sel, ctx);
             return;
         }
-        let patch = match &self.patch {
-            None => {
-                pane_note(ui, RichText::new(tr().detail_computing_diff()).color(muted));
-                return;
-            }
-            Some(Err(e)) => {
-                pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
-                return;
-            }
-            Some(Ok(p)) => Arc::clone(p),
+        let loading = tr().detail_computing_diff();
+        let Some(patch) = loaded(ui, theme, &self.patch, loading, Place::Pane).cloned() else {
+            return;
         };
         self.update_colors(&patch, &sel, theme, ctx);
         let busy = self.is_busy();

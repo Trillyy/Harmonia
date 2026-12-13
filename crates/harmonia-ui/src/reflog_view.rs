@@ -13,7 +13,7 @@ use harmonia_theme::Theme;
 
 use crate::list_nav;
 use crate::task::Task;
-use crate::widgets::busy_button;
+use crate::widgets::{Place, busy_button, loaded};
 
 /// Voci lette: le più vecchie servono di rado e la lettura resta istantanea.
 const LIMIT: usize = 500;
@@ -83,8 +83,7 @@ impl ReflogView {
     }
 
     pub fn poll(&mut self) {
-        if let Some(loaded) = self.task.as_ref().and_then(Task::take) {
-            self.task = None;
+        if let Some(loaded) = Task::poll(&mut self.task) {
             // La voce e non il commit: più voci possono portare allo stesso commit.
             self.selected = match (&loaded, self.selected_entry()) {
                 (Ok(entries), Some(old)) => entries.iter().position(|e| e == old),
@@ -110,21 +109,11 @@ impl ReflogView {
         let muted = theme.ui.text_muted;
         ui.label(RichText::new(tr().reflog_intro()).small().color(muted));
         ui.add_space(4.0);
-        let entries = match &self.entries {
-            None => {
-                ui.label(RichText::new(tr().reflog_loading()).color(muted));
-                return None;
-            }
-            Some(Err(e)) => {
-                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
-                return None;
-            }
-            Some(Ok(entries)) if entries.is_empty() => {
-                ui.label(RichText::new(tr().reflog_empty()).color(muted));
-                return None;
-            }
-            Some(Ok(entries)) => entries,
-        };
+        let entries = loaded(ui, theme, &self.entries, tr().reflog_loading(), Place::Panel)?;
+        if entries.is_empty() {
+            ui.label(RichText::new(tr().reflog_empty()).color(muted));
+            return None;
+        }
         let mut action = None;
         let mut clicked = None;
         // Le etichette non devono prendere i clic, che vanno alla riga.

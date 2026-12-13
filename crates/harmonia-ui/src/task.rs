@@ -23,6 +23,13 @@ impl<T: Send + 'static> Task<T> {
         Self { slot }
     }
 
+    /// Ritira il risultato di `task` e lo mette a `None`; finché non è pronto non cambia niente.
+    pub fn poll(task: &mut Option<Self>) -> Option<T> {
+        let value = task.as_ref()?.take()?;
+        *task = None;
+        Some(value)
+    }
+
     pub fn take(&self) -> Option<T> {
         self.slot
             .lock()

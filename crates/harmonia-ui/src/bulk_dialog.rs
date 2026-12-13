@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::names::{self, NameKind};
 use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
-use crate::widgets::{Answer, modal, submit_row, text_field};
+use crate::widgets::{Answer, first_field, modal, submit_row, text_field};
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
 use harmonia_core::repo::PullMode;
@@ -406,17 +406,13 @@ impl BulkDialog {
         };
         match self.kind {
             BulkKind::CreateBranch => {
-                let edit = text_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
-                focus_on_open(&edit);
-                enter = submitted(&edit);
+                enter = first_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.checkbox(&mut self.checkout, tr().bulk_checkout_new());
                 ui.label(RichText::new(tr().bulk_branch_from_current()).small());
             }
             BulkKind::Checkout => {
-                let edit = text_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
-                focus_on_open(&edit);
-                enter = submitted(&edit);
+                enter = first_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(tr().bulk_missing_branch());
                 ui.radio_value(&mut self.missing, MissingBranch::Skip, tr().bulk_missing_skip());
@@ -428,8 +424,7 @@ impl BulkDialog {
                 ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
             }
             BulkKind::DeleteBranch => {
-                let edit = text_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
-                focus_on_open(&edit);
+                first_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_delete_note()).small());
                 ui.checkbox(&mut self.force, tr().bulk_force_delete())
@@ -439,9 +434,7 @@ impl BulkDialog {
                 }
             }
             BulkKind::Merge => {
-                let edit = text_field(ui, &mut self.name, "develop", 400.0);
-                focus_on_open(&edit);
-                enter = submitted(&edit);
+                enter = first_field(ui, &mut self.name, "develop", 400.0);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_merge_note()).small());
                 ui.checkbox(&mut self.no_ff, tr().bulk_merge_no_ff())
@@ -497,9 +490,7 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_commit_note()).small());
             }
             BulkKind::Tag => {
-                let edit = text_field(ui, &mut self.name, "v1.4.0", 400.0);
-                focus_on_open(&edit);
-                enter = submitted(&edit);
+                enter = first_field(ui, &mut self.name, "v1.4.0", 400.0);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
@@ -512,8 +503,7 @@ impl BulkDialog {
                 ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
             BulkKind::DeleteTag => {
-                let edit = text_field(ui, &mut self.name, "v1.4.0", 400.0);
-                focus_on_open(&edit);
+                first_field(ui, &mut self.name, "v1.4.0", 400.0);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_delete_tag_note()).small());
                 ui.checkbox(&mut self.delete_remote, tr().bulk_delete_tag_remote());
@@ -525,9 +515,7 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_clone_note()).small());
             }
             BulkKind::AddRemote => {
-                let edit = text_field(ui, &mut self.name, "upstream", 400.0);
-                focus_on_open(&edit);
-                enter = submitted(&edit);
+                enter = first_field(ui, &mut self.name, "upstream", 400.0);
                 names::check(ui, &self.name, self.name_kind(), None);
                 let url = ui
                     .add(
@@ -544,9 +532,7 @@ impl BulkDialog {
             BulkKind::Identity => {
                 egui::Grid::new("bulk-identity").num_columns(2).show(ui, |ui| {
                     ui.label(tr().bulk_identity_name());
-                    let edit = text_field(ui, &mut self.identity_name, "Ada Lovelace", 320.0);
-                    focus_on_open(&edit);
-                    enter |= submitted(&edit);
+                    enter |= first_field(ui, &mut self.identity_name, "Ada Lovelace", 320.0);
                     ui.end_row();
                     ui.label(tr().bulk_identity_email());
                     let edit = text_field(ui, &mut self.identity_email, "ada@example.com", 320.0);

@@ -155,10 +155,9 @@ impl RebaseDialog {
     }
 
     fn poll(&mut self) {
-        let Some(loaded) = self.task.as_ref().and_then(Task::take) else {
+        let Some(loaded) = Task::poll(&mut self.task) else {
             return;
         };
-        self.task = None;
         self.rows = Some(loaded.map(|commits| {
             self.original = commits.iter().map(|c| c.summary.id).collect();
             commits

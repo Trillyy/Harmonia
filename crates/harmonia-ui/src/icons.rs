@@ -155,12 +155,7 @@ pub fn text(style: &Style, icon: Icon, text: impl Into<RichText>) -> LayoutJob {
 /// Come [`text`], aggiunto in coda a `job`.
 pub fn append(job: &mut LayoutJob, style: &Style, icon: Icon, text: impl Into<RichText>) {
     let mut rest = LayoutJob::default();
-    text.into().append_to(
-        &mut rest,
-        style,
-        egui::FontSelection::Default,
-        egui::Align::Center,
-    );
+    crate::widgets::append_text(&mut rest, style, text.into());
     if icon.is_shown()
         && let Some(first) = rest.sections.first()
     {

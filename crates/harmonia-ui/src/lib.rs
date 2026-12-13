@@ -8,6 +8,7 @@ mod browse;
 mod bulk_dialog;
 mod bulk_view;
 mod command_palette;
+mod command_state;
 mod compare_view;
 mod dashboard_view;
 mod date_picker;
@@ -1172,7 +1173,8 @@ impl HarmoniaApp {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         layout::wrapped(ui, |ui| {
-            let busy = self.fetch.as_ref().is_some_and(BulkRun::is_running);
+            let state = self.command_state();
+            let busy = state.net_busy;
             let fired = self.fired;
             let ctx = ui.ctx().clone();
             let keys = self.keymap.clone();
@@ -1188,7 +1190,7 @@ impl HarmoniaApp {
             } else {
                 "Fetch"
             };
-            let can_fetch = self.can_fetch() && !busy;
+            let can_fetch = state.can_fetch;
             // Tooltip dei pulsanti disabilitati: perché non si possono usare adesso.
             let blocked = |hint: &'static str| if busy { tr().network_busy() } else { hint };
             let no_fetch = match &self.dashboard {
@@ -1199,7 +1201,6 @@ impl HarmoniaApp {
             };
             // Nessun repo su cui agire: come Fetch All.
             let no_targets = self.dashboard.as_ref().and_then(DashboardView::no_targets);
-            let can_bulk = !busy && no_targets.is_none();
             let mut fetch_remote: Option<String> = None;
             let fetch_button = ui
                 .horizontal(|ui| {
@@ -1252,13 +1253,10 @@ impl HarmoniaApp {
                 None => {}
             }
             // In dashboard Pull e Push sono operazioni di massa con anteprima; nel repo agiscono su quello aperto.
-            let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
-            let in_repo = self.center == Center::Repo && self.repo.is_some();
-            let can_net = in_repo && !busy && self.can_fetch();
-            if in_dashboard {
+            if state.in_dashboard {
                 let r = ui
                     .add_enabled(
-                        can_bulk,
+                        state.can_bulk,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull All")),
                     )
                     .on_hover_text(tip(tr().pull_all_hint(), shortcuts::Action::Pull))
@@ -1268,7 +1266,7 @@ impl HarmoniaApp {
                 }
                 let r = ui
                     .add_enabled(
-                        can_bulk,
+                        state.can_bulk,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push All")),
                     )
                     .on_hover_text(tip(tr().push_all_hint(), shortcuts::Action::Push))
@@ -1279,7 +1277,7 @@ impl HarmoniaApp {
             } else {
                 let r = ui
                     .add_enabled(
-                        can_net,
+                        state.can_net,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull")),
                     )
                     .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull))
@@ -1289,7 +1287,7 @@ impl HarmoniaApp {
                 }
                 let r = ui
                     .add_enabled(
-                        can_net,
+                        state.can_net,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push")),
                     )
                     .on_hover_text(tip(tr().push_hint(), shortcuts::Action::Push))
@@ -1299,16 +1297,15 @@ impl HarmoniaApp {
                 }
             }
             // Come la voce del menu: niente stash mentre gira un'altra scrittura sul repo.
-            let can_stash = in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy());
             let r = ui
                 .add_enabled(
-                    can_stash,
+                    state.can_stash,
                     egui::Button::new(icons::label(icons::Icon::Stash, "Stash")),
                 )
                 .on_hover_text(tip(tr().stash_hint(), shortcuts::Action::Stash))
                 .on_disabled_hover_text(match &self.repo {
-                    Some(repo) if in_repo && repo.is_busy() => tr().wc_busy(),
-                    Some(repo) if in_repo => repo.stash_blocked().unwrap_or(tr().stash_hint()),
+                    Some(repo) if state.in_repo && repo.is_busy() => tr().wc_busy(),
+                    Some(repo) if state.in_repo => repo.stash_blocked().unwrap_or(tr().stash_hint()),
                     _ => tr().stash_hint(),
                 });
             if run(&r, shortcuts::Action::Stash)
@@ -1317,7 +1314,7 @@ impl HarmoniaApp {
                 repo.open_stash_dialog();
             }
             ui.separator();
-            ui.add_enabled_ui(in_dashboard && can_bulk, |ui| {
+            ui.add_enabled_ui(state.can_bulk, |ui| {
                 ui.menu_button(icons::label(icons::Icon::Bulk, tr().bulk_ops()), |ui| {
                     for kind in bulk_dialog::BulkKind::MENU {
                         if ui.button(kind.title()).clicked() {
@@ -1328,7 +1325,7 @@ impl HarmoniaApp {
                 })
                 .response
                 .on_disabled_hover_text(blocked(match no_targets {
-                    Some(reason) if in_dashboard => reason,
+                    Some(reason) if state.in_dashboard => reason,
                     _ => tr().bulk_ops_hint(),
                 }));
             });
@@ -1524,34 +1521,27 @@ impl HarmoniaApp {
     fn palette_items(&self, ctx: &egui::Context) -> Vec<command_palette::Item> {
         use command_palette::{Command as C, Item};
         use shortcuts::Action as A;
-        let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
-        let in_repo = self.center == Center::Repo && self.repo.is_some();
-        // Stesse condizioni delle voci del menu.
-        let repo_busy = self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy);
-        let repo_open = self.repo.as_ref().is_some_and(repo_view::RepoView::is_open);
-        let can_write = in_repo && repo_open && !repo_busy;
-        let can_bulk = in_dashboard && self.can_fetch();
+        let state = self.command_state();
         let mut items = Vec::new();
         for action in A::ALL {
             let available = match action {
                 A::Refresh => self.center != Center::Welcome,
-                A::Fetch => self.can_fetch(),
-                A::Pull | A::Push => can_bulk || (in_repo && repo_open),
-                A::Stash => in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy()),
-                A::Commit => in_repo,
+                A::Fetch | A::Pull | A::Push => state.can_fetch,
+                A::Stash => state.can_stash,
+                A::Commit => state.in_repo,
                 A::Dashboard => self.active_ws.is_some(),
                 A::History | A::WorkingCopy => self.repo.is_some(),
-                A::Reflog => repo_open,
-                A::Undo => repo_open && !repo_busy,
+                A::Reflog => state.repo_open,
+                A::Undo => state.can_undo,
                 A::Search | A::Timeline => self.active_ws.is_some(),
                 A::Palette => false,
                 A::Settings | A::OpenRepo | A::Quit => true,
             };
             if available {
                 let label = match action {
-                    A::Fetch if in_dashboard => "Fetch All",
-                    A::Pull if in_dashboard => "Pull All…",
-                    A::Push if in_dashboard => "Push All…",
+                    A::Fetch if state.in_dashboard => "Fetch All",
+                    A::Pull if state.in_dashboard => "Pull All…",
+                    A::Push if state.in_dashboard => "Push All…",
                     A::Pull => "Pull…",
                     A::Push => "Push…",
                     A::Stash => "Stash…",
@@ -1561,7 +1551,7 @@ impl HarmoniaApp {
                 items.push(Item::new(C::Action(action), label, self.keymap.hint(ctx, action)));
             }
         }
-        if can_bulk {
+        if state.can_bulk {
             for kind in bulk_dialog::BulkKind::MENU {
                 items.push(Item::new(C::Bulk(kind), tr().palette_bulk_item(kind.title()), ""));
             }
@@ -1621,27 +1611,27 @@ impl HarmoniaApp {
                 hint,
             ));
         }
-        if can_write {
+        if state.can_write {
             items.push(Item::new(C::NewBranch, tr().menu_new_branch(), ""));
-            if self.repo.as_ref().is_some_and(repo_view::RepoView::can_tag) {
+            if state.can_tag {
                 items.push(Item::new(C::NewTag, tr().menu_new_tag(), ""));
             }
             items.push(Item::new(C::AddRemote, tr().remote_add(), ""));
         }
-        if self.can_fetch() {
+        if state.can_fetch {
             for remote in self.fetch_remote_choices() {
                 let label = format!("{}: {remote}", tr().fetch_from_menu());
                 items.push(Item::new(C::FetchRemote(remote), label, ""));
             }
         }
-        if in_repo && repo_open {
+        if state.in_repo && state.repo_open {
             items.push(Item::new(C::Compare, tr().menu_compare(), ""));
             items.push(Item::new(C::EditGitignore, tr().menu_edit_gitignore(), ""));
-            if can_write {
+            if state.can_write {
                 items.push(Item::new(C::ApplyPatch, tr().menu_apply_patch(), ""));
             }
         }
-        if !self.net_busy() {
+        if !state.net_busy {
             items.push(Item::new(C::CloneDialog, tr().menu_clone_repo(), ""));
         }
         items.push(Item::new(

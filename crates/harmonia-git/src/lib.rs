@@ -72,6 +72,29 @@ pub enum GitError {
     Timeout(u64),
 }
 
+/// Da usare in `map_err`: conservano solo il testo dell'errore d'origine.
+impl GitError {
+    pub(crate) fn open(e: impl std::fmt::Display) -> Self {
+        Self::Open(e.to_string())
+    }
+
+    pub(crate) fn refs(e: impl std::fmt::Display) -> Self {
+        Self::Refs(e.to_string())
+    }
+
+    pub(crate) fn status(e: impl std::fmt::Display) -> Self {
+        Self::Status(e.to_string())
+    }
+
+    pub(crate) fn walk(e: impl std::fmt::Display) -> Self {
+        Self::Walk(e.to_string())
+    }
+
+    pub(crate) fn command(e: impl std::fmt::Display) -> Self {
+        Self::Command(e.to_string())
+    }
+}
+
 /// Parametri di una visita della history.
 #[derive(Debug, Clone)]
 pub struct LogQuery {

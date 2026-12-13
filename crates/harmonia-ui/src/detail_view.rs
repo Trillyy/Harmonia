@@ -20,6 +20,7 @@ use harmonia_theme::Theme;
 use crate::diff_pane::{DiffPane, Highlights};
 use crate::list_nav;
 use crate::task::Task;
+use crate::widgets::{Place, loaded};
 
 /// Caratteri massimi disegnati per riga del diff (righe minificate).
 const MAX_LINE_CHARS: usize = 2000;
@@ -41,7 +42,7 @@ pub enum Subject {
     },
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Loaded {
     Commit(Arc<CommitDetail>),
     Compare(Arc<Comparison>),
@@ -207,21 +208,19 @@ impl DetailView {
 
     /// Ritira i risultati dei lavori in background.
     pub fn poll(&mut self, ctx: &egui::Context) {
-        if let Some((generation, result)) = self.commit_task.as_ref().and_then(Task::take) {
-            self.commit_task = None;
-            if generation == self.generation {
-                let has_files = result.as_ref().is_ok_and(|c| !c.files().is_empty());
-                self.commit = Some(result);
-                if has_files {
-                    self.select_file(0, ctx);
-                }
+        if let Some((generation, result)) = Task::poll(&mut self.commit_task)
+            && generation == self.generation
+        {
+            let has_files = result.as_ref().is_ok_and(|c| !c.files().is_empty());
+            self.commit = Some(result);
+            if has_files {
+                self.select_file(0, ctx);
             }
         }
-        if let Some((generation, result)) = self.refresh_task.as_ref().and_then(Task::take) {
-            self.refresh_task = None;
-            if generation == self.generation {
-                self.apply_refresh(result, ctx);
-            }
+        if let Some((generation, result)) = Task::poll(&mut self.refresh_task)
+            && generation == self.generation
+        {
+            self.apply_refresh(result, ctx);
         }
         if let Some((_, file)) = self.diff.poll(ctx) {
             self.select_file(file, ctx);
@@ -229,18 +228,9 @@ impl DetailView {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
-        let muted = theme.ui.text_muted;
-        let loaded = match &self.commit {
-            None => {
-                pane_note(ui, RichText::new(tr().detail_loading()).color(muted));
-                return;
-            }
-            Some(Err(e)) => {
-                pane_note(ui, RichText::new(e.as_str()).color(theme.ui.error));
-                return;
-            }
-            Some(Ok(Loaded::Commit(c))) => Loaded::Commit(Arc::clone(c)),
-            Some(Ok(Loaded::Compare(c))) => Loaded::Compare(Arc::clone(c)),
+        let Some(loaded) = loaded(ui, theme, &self.commit, tr().detail_loading(), Place::Pane).cloned()
+        else {
+            return;
         };
         let names = match &self.subject {
             Some(Subject::Compare { base, target, .. }) => (base.as_str(), target.as_str()),
@@ -249,35 +239,26 @@ impl DetailView {
 
         let mut clicked_file = None;
         let mut reveal = None;
-        let detail_meta_panel = crate::layout::left(ui, "detail_meta", 340.0)
-            .resizable(true)
-            .size_range(crate::layout::side_range(ui.available_width(), 200.0, 700.0, 0.5))
-            .frame(
-                egui::Frame::new()
-                    .fill(theme.ui.panel_bg)
-                    .inner_margin(egui::Margin::same(8)),
-            )
-            .show(ui, |ui| {
-                match &loaded {
-                    Loaded::Commit(c) => commit_meta(ui, theme, c),
-                    Loaded::Compare(c) => reveal = compare_meta(ui, theme, c, names),
-                }
-                ui.separator();
-                let (clicked, request) = file_list(
-                    ui,
-                    theme,
-                    &self.subject,
-                    loaded.files(),
-                    self.file,
-                    &mut self.files_view,
-                    self.repo.work_dir.as_deref(),
-                );
-                clicked_file = clicked;
-                if let Some((index, tab)) = request {
-                    self.file_request = file_request(&loaded, &self.subject, index, tab);
-                }
-            });
-        crate::layout::remember_width(ui.ctx(), "detail_meta", &detail_meta_panel);
+        crate::layout::side_panel(ui, theme, "detail_meta", 340.0, 700.0, 8, |ui| {
+            match &loaded {
+                Loaded::Commit(c) => commit_meta(ui, theme, c),
+                Loaded::Compare(c) => reveal = compare_meta(ui, theme, c, names),
+            }
+            ui.separator();
+            let (clicked, request) = file_list(
+                ui,
+                theme,
+                &self.subject,
+                loaded.files(),
+                self.file,
+                &mut self.files_view,
+                self.repo.work_dir.as_deref(),
+            );
+            clicked_file = clicked;
+            if let Some((index, tab)) = request {
+                self.file_request = file_request(&loaded, &self.subject, index, tab);
+            }
+        });
         if reveal.is_some() {
             self.reveal_request = reveal;
         }

@@ -143,6 +143,15 @@ impl ThemeEditor {
         self.draft != self.saved
     }
 
+    /// Passa a modificare `draft`, un tema nuovo non ancora salvato.
+    fn adopt(&mut self, draft: ThemeDraft, message: &str) {
+        self.previous = std::mem::replace(&mut self.selected, draft.id.clone());
+        self.draft = Some(draft);
+        self.saved = None;
+        self.buffers.clear();
+        self.message = Some((true, message.into()));
+    }
+
     fn select(&mut self, set: &ThemeSet, id: &str) {
         self.selected = id.to_owned();
         self.draft = set
@@ -280,11 +289,7 @@ impl ThemeEditor {
                         .map_or(tr().te_theme(), |s| s.name.as_str()),
                 );
                 let draft = ThemeDraft::duplicate(set, &self.selected, &name);
-                self.previous = std::mem::replace(&mut self.selected, draft.id.clone());
-                self.draft = Some(draft);
-                self.saved = None; // mai salvato
-                self.buffers.clear();
-                self.message = Some((true, tr().te_duplicated().into()));
+                self.adopt(draft, tr().te_duplicated());
             }
             if ui
                 .button(tr().te_import_menu())
@@ -327,13 +332,9 @@ impl ThemeEditor {
                     {
                         match ThemeDraft::import(set, &self.import_text) {
                             Ok(draft) => {
-                                self.previous = std::mem::replace(&mut self.selected, draft.id.clone());
-                                self.draft = Some(draft);
-                                self.saved = None;
-                                self.buffers.clear();
+                                self.adopt(draft, tr().te_imported());
                                 self.show_import = false;
                                 self.import_text.clear();
-                                self.message = Some((true, tr().te_imported().into()));
                             }
                             Err(e) => self.message = Some((false, tr().te_import_failed(e))),
                         }
@@ -614,24 +615,30 @@ impl ThemeEditor {
             if edit.lost_focus() {
                 self.buffers.remove(&buf_key);
             }
-            if overridden {
-                if ui
-                    .small_button(tr().te_inherit())
-                    .on_hover_text(tr().te_inherit_hint())
-                    .clicked()
-                    && let Some(d) = &mut self.draft
-                {
-                    d.unset(section, key);
-                    self.buffers.remove(&buf_key);
-                }
-            } else if !defined_in.is_empty() {
-                ui.label(
-                    RichText::new(tr().te_from(defined_in))
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
-            }
+            self.origin_ui(ui, theme, buf_key, defined_in);
         });
+    }
+
+    /// In fondo alla riga del token `key` (sezione e nome): «eredita» se lo definisce il tema in modifica,
+    /// altrimenti il tema da cui viene.
+    fn origin_ui(&mut self, ui: &mut egui::Ui, theme: &Theme, key: (String, String), defined_in: String) {
+        if defined_in == self.selected && self.draft.is_some() {
+            if ui
+                .small_button(tr().te_inherit())
+                .on_hover_text(tr().te_inherit_hint())
+                .clicked()
+                && let Some(d) = &mut self.draft
+            {
+                d.unset(&key.0, &key.1);
+                self.buffers.remove(&key);
+            }
+        } else if !defined_in.is_empty() {
+            ui.label(
+                RichText::new(tr().te_from(defined_in))
+                    .small()
+                    .color(theme.ui.text_muted),
+            );
+        }
     }
 
     fn lanes_row(&mut self, ui: &mut egui::Ui, theme: &Theme) {
@@ -671,20 +678,7 @@ impl ThemeEditor {
                     ui.painter().rect_filled(rect, theme.shape.radius, c);
                 }
             }
-            if defined_in == self.selected && editable {
-                if ui.small_button(tr().te_inherit()).clicked()
-                    && let Some(d) = &mut self.draft
-                {
-                    d.unset("graph", "lanes");
-                    self.buffers.remove(&buf_key);
-                }
-            } else if !defined_in.is_empty() {
-                ui.label(
-                    RichText::new(tr().te_from(defined_in))
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
-            }
+            self.origin_ui(ui, theme, buf_key, defined_in);
         });
     }
 

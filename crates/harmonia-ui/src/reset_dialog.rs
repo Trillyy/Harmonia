@@ -61,8 +61,7 @@ impl ResetDialog {
     /// `dirty`: la working copy ha modifiche adesso (con hard vanno perse). Si passa a ogni frame: possono comparire
     /// a finestra aperta.
     pub fn show(&mut self, ctx: &egui::Context, theme: &Theme, busy: bool, dirty: bool) -> Response {
-        if let Some(d) = self.task.as_ref().and_then(Task::take) {
-            self.task = None;
+        if let Some(d) = Task::poll(&mut self.task) {
             self.divergence = d;
         }
         // Il branch solo avanza (recupero dal reflog) e non ci sono modifiche: con hard i file seguono il branch e non

@@ -151,11 +151,11 @@ pub(crate) fn working_patch(
             };
             return Ok(FilePatch::whole(whole));
         }
-        let meta = std::fs::metadata(&full).map_err(|e| GitError::Status(e.to_string()))?;
+        let meta = std::fs::metadata(&full).map_err(GitError::status)?;
         if meta.len() > FileDiff::MAX_BYTES && !options.ignore_size_limit {
             return Ok(FilePatch::whole(Whole::TooLarge { size: meta.len() }));
         }
-        let data = std::fs::read(&full).map_err(|e| GitError::Status(e.to_string()))?;
+        let data = std::fs::read(&full).map_err(GitError::status)?;
         if data[..data.len().min(8000)].contains(&0) {
             return Ok(FilePatch::whole(Whole::Binary));
         }
@@ -197,7 +197,7 @@ fn git_diff(
     args.push("--");
     args.extend(specs.iter().map(String::as_str));
     let out = run_local(dir, &args, None)?;
-    parse_git_diff(&out).map_err(|e| GitError::Status(e.to_string()))
+    parse_git_diff(&out).map_err(GitError::status)
 }
 
 /// Diff in stage di un file rinominato: solo le righe cambiate rispetto a `from`, non il file intero come aggiunto.
@@ -293,23 +293,34 @@ pub(crate) fn apply_patch(repo: &RepoHandle, patch: Vec<u8>, target: PatchTarget
     run_local(work_dir(repo)?, &args, Some(patch)).map(|_| ())
 }
 
+/// Esegue `run` con il messaggio in un file temporaneo `name` nella cartella .git: niente limiti di lunghezza della
+/// riga di comando.
+fn with_message_file(
+    repo: &RepoHandle,
+    name: &str,
+    message: &str,
+    run: impl FnOnce(&str) -> Result<Vec<u8>, GitError>,
+) -> Result<(), GitError> {
+    let file = repo.git_dir.join(name);
+    std::fs::write(&file, message).map_err(GitError::command)?;
+    let result = run(&file.to_string_lossy());
+    let _ = std::fs::remove_file(&file);
+    result.map(|_| ())
+}
+
 pub(crate) fn commit(repo: &RepoHandle, message: &str, options: CommitOptions) -> Result<(), GitError> {
     let dir = work_dir(repo)?;
-    // Il messaggio passa da un file nella cartella .git: niente limiti di lunghezza della riga di comando.
-    let file = repo.git_dir.join("HARMONIA_COMMIT_MSG");
-    std::fs::write(&file, message).map_err(|e| GitError::Command(e.to_string()))?;
-    let file_arg = file.to_string_lossy().into_owned();
-    // `whitespace`: toglie solo spazi in eccesso; le righe che iniziano con `#` (es. "#123") restano.
-    let mut args = vec!["commit", "--cleanup=whitespace", "-F", file_arg.as_str()];
-    if options.amend {
-        args.push("--amend");
-    }
-    if options.signoff {
-        args.push("--signoff");
-    }
-    let result = run_local(dir, &args, None).map(|_| ());
-    let _ = std::fs::remove_file(&file);
-    result
+    with_message_file(repo, "HARMONIA_COMMIT_MSG", message, |file| {
+        // `whitespace`: toglie solo spazi in eccesso; le righe che iniziano con `#` (es. "#123") restano.
+        let mut args = vec!["commit", "--cleanup=whitespace", "-F", file];
+        if options.amend {
+            args.push("--amend");
+        }
+        if options.signoff {
+            args.push("--signoff");
+        }
+        run_local(dir, &args, None)
+    })
 }
 
 pub(crate) fn checkout(repo: &RepoHandle, branch: &str) -> Result<(), GitError> {
@@ -572,16 +583,11 @@ pub(crate) fn create_tag(
     let dir = repo_dir(repo);
     match message.map(str::trim).filter(|m| !m.is_empty()) {
         // Annotato: il messaggio passa da un file come per i commit.
-        Some(msg) => {
-            let file = repo.git_dir.join("HARMONIA_TAG_MSG");
-            std::fs::write(&file, msg).map_err(|e| GitError::Command(e.to_string()))?;
-            let file_arg = file.to_string_lossy().into_owned();
-            let mut args = vec!["tag", "-a", "-F", file_arg.as_str(), "--", name];
+        Some(msg) => with_message_file(repo, "HARMONIA_TAG_MSG", msg, |file| {
+            let mut args = vec!["tag", "-a", "-F", file, "--", name];
             args.extend(target);
-            let result = run_local(&dir, &args, None).map(|_| ());
-            let _ = std::fs::remove_file(&file);
-            result
-        }
+            run_local(&dir, &args, None)
+        }),
         None => {
             let mut args = vec!["tag", "--", name];
             args.extend(target);
@@ -602,15 +608,7 @@ pub(crate) fn delete_remote_tag(
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), GitError> {
-    let refspec = format!("refs/tags/{tag}");
-    run(
-        &repo_dir(repo),
-        &["push", "--progress", "--delete", remote, refspec.as_str()],
-        timeout,
-        cancel,
-        progress,
-    )
-    .map(|_| ())
+    send_tag(repo, &["--delete", remote], tag, timeout, cancel, progress)
 }
 
 pub(crate) fn push_tag(
@@ -621,15 +619,21 @@ pub(crate) fn push_tag(
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), GitError> {
+    send_tag(repo, &[remote], tag, timeout, cancel, progress)
+}
+
+/// `git push <args> refs/tags/<tag>`.
+fn send_tag(
+    repo: &RepoHandle,
+    args: &[&str],
+    tag: &str,
+    timeout: Duration,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<(), GitError> {
     let refspec = format!("refs/tags/{tag}");
-    run(
-        &repo_dir(repo),
-        &["push", "--progress", remote, refspec.as_str()],
-        timeout,
-        cancel,
-        progress,
-    )
-    .map(|_| ())
+    let args = [&["push", "--progress"][..], args, &[refspec.as_str()]].concat();
+    run(&repo_dir(repo), &args, timeout, cancel, progress).map(|_| ())
 }
 
 /// `git clone` in `dest` (che non deve esistere o essere vuota). Una cartella lasciata a metà da un clone
@@ -645,7 +649,7 @@ pub(crate) fn clone(
     let parent = dest
         .parent()
         .ok_or_else(|| GitError::Command(harmonia_i18n::tr().err_invalid_destination().into()))?;
-    std::fs::create_dir_all(parent).map_err(|e| GitError::Command(e.to_string()))?;
+    std::fs::create_dir_all(parent).map_err(GitError::command)?;
     let existed = dest.exists();
     let dest_arg = dest.to_string_lossy().into_owned();
     let mut args = vec!["clone", "--progress"];

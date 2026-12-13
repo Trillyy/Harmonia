@@ -251,7 +251,7 @@ fn run_raw(
             progress(parse_progress(&line));
             lines.push(line);
         }
-        if let Some(status) = child.try_wait().map_err(|e| GitError::Command(e.to_string()))? {
+        if let Some(status) = child.try_wait().map_err(GitError::command)? {
             break status;
         }
         if cancel.is_cancelled() || started.elapsed() > timeout {

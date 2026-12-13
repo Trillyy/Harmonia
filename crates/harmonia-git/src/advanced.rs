@@ -180,7 +180,6 @@ fn sh_quote(path: &std::path::Path) -> String {
 /// Todo di `git rebase -i` per `steps`. I nuovi messaggi (reword, gruppi squash) finiscono in file di `work` e si
 /// applicano con un `exec git commit --amend` alla fine del gruppo: nessun editor e nessun testo da quotare.
 fn rebase_todo(steps: &[RebaseStep], work: &std::path::Path) -> Result<String, GitError> {
-    let io = |e: std::io::Error| GitError::Command(e.to_string());
     let amend = |file: &std::path::Path| {
         format!(
             "exec git commit --amend --only --allow-empty -F {}\n",
@@ -205,7 +204,7 @@ fn rebase_todo(steps: &[RebaseStep], work: &std::path::Path) -> Result<String, G
                         ));
                     }
                     let file = work.join(format!("msg-{n}"));
-                    std::fs::write(&file, message).map_err(io)?;
+                    std::fs::write(&file, message).map_err(GitError::command)?;
                     pending = Some(file);
                 }
             }
@@ -234,12 +233,11 @@ pub(crate) fn rebase_interactive(
     steps: &[RebaseStep],
     status: impl Fn() -> Result<harmonia_core::repo::RepoStatus, GitError>,
 ) -> Result<Integration, GitError> {
-    let io = |e: std::io::Error| GitError::Command(e.to_string());
     let work = repo.git_dir.join("harmonia-rebase");
     let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).map_err(io)?;
+    std::fs::create_dir_all(&work).map_err(GitError::command)?;
     let todo = work.join("todo");
-    std::fs::write(&todo, rebase_todo(steps, &work)?).map_err(io)?;
+    std::fs::write(&todo, rebase_todo(steps, &work)?).map_err(GitError::command)?;
     let editor = format!("cp {}", sh_quote(&todo));
     let upstream = format!("{base}^");
     let args: &[&str] = if base_has_parent {

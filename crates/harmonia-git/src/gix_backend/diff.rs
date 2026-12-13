@@ -22,10 +22,6 @@ use crate::GitError;
 /// Byte esaminati per riconoscere un file binario (come git: un NUL nei primi 8000 byte).
 const BINARY_PROBE: usize = 8000;
 
-fn err(e: &dyn std::fmt::Display) -> GitError {
-    GitError::Walk(e.to_string())
-}
-
 fn signature(s: gix::actor::SignatureRef<'_>) -> Signature {
     let time = s.time().unwrap_or_default();
     Signature {
@@ -37,20 +33,20 @@ fn signature(s: gix::actor::SignatureRef<'_>) -> Signature {
 }
 
 pub(super) fn commit(repo: &gix::Repository, id: &Oid) -> Result<CommitDetail, GitError> {
-    let commit = repo.find_commit(gix_id(id)?).map_err(|e| err(&e))?;
-    let decoded = commit.decode().map_err(|e| err(&e))?;
+    let commit = repo.find_commit(gix_id(id)?).map_err(GitError::walk)?;
+    let decoded = commit.decode().map_err(GitError::walk)?;
     let parents: Vec<Oid> = decoded.parents().map(|p| oid(&p)).collect();
-    let author = signature(decoded.author().map_err(|e| err(&e))?);
-    let committer = signature(decoded.committer().map_err(|e| err(&e))?);
+    let author = signature(decoded.author().map_err(GitError::walk)?);
+    let committer = signature(decoded.committer().map_err(GitError::walk)?);
     let message = decoded.message.to_str_lossy().into_owned();
 
-    let new_tree = commit.tree().map_err(|e| err(&e))?;
+    let new_tree = commit.tree().map_err(GitError::walk)?;
     let old_tree = match decoded.parents().next() {
         Some(parent) => Some(
             repo.find_commit(parent)
-                .map_err(|e| err(&e))?
+                .map_err(GitError::walk)?
                 .tree()
-                .map_err(|e| err(&e))?,
+                .map_err(GitError::walk)?,
         ),
         None => None,
     };
@@ -97,15 +93,15 @@ fn only_in(
             CommitTimeOrder::NewestFirst,
         ))
         .all()
-        .map_err(|e| err(&e))?;
+        .map_err(GitError::walk)?;
     let mut out = Vec::new();
     for info in walk {
         if out.len() >= limit {
             return Ok((out, true));
         }
-        let info = info.map_err(|e| err(&e))?;
-        let commit = info.object().map_err(|e| err(&e))?;
-        let decoded = commit.decode().map_err(|e| err(&e))?;
+        let info = info.map_err(GitError::walk)?;
+        let commit = info.object().map_err(GitError::walk)?;
+        let decoded = commit.decode().map_err(GitError::walk)?;
         out.push(summary_of(
             oid(&info.id),
             &decoded,
@@ -125,7 +121,7 @@ pub(super) fn compare(
     let (base_id, target_id) = (resolve(repo, base)?, resolve(repo, target)?);
     let merge_base = repo
         .merge_base(base_id, target_id)
-        .map_err(|e| err(&e))?
+        .map_err(GitError::walk)?
         .map(gix::Id::detach);
     let start = if from_merge_base {
         merge_base.unwrap_or(base_id)
@@ -134,9 +130,9 @@ pub(super) fn compare(
     };
     let tree_of = |id: gix::ObjectId| -> Result<gix::Tree<'_>, GitError> {
         repo.find_commit(id)
-            .map_err(|e| err(&e))?
+            .map_err(GitError::walk)?
             .tree()
-            .map_err(|e| err(&e))
+            .map_err(GitError::walk)
     };
     // Senza un antenato comune, "dal punto di divergenza" vuol dire dall'albero vuoto: tutto è aggiunto.
     let old_tree = if from_merge_base && merge_base.is_none() {
@@ -169,7 +165,7 @@ fn tree_changes(
     options.track_rewrites(Some(gix::diff::Rewrites::default()));
     let changes = repo
         .diff_tree_to_tree(old_tree, Some(new_tree), options)
-        .map_err(|e| err(&e))?;
+        .map_err(GitError::walk)?;
 
     use gix::object::tree::diff::ChangeDetached as C;
     let mut files: Vec<FileChange> = changes
@@ -240,13 +236,15 @@ fn tree_changes(
 /// Contenuto di un blob, o `None` per il lato mancante di un'aggiunta/cancellazione.
 fn blob(repo: &gix::Repository, id: Option<&Oid>) -> Result<Option<Vec<u8>>, GitError> {
     let Some(id) = id else { return Ok(None) };
-    let object = repo.find_object(gix_id(id)?).map_err(|e| err(&e))?;
+    let object = repo.find_object(gix_id(id)?).map_err(GitError::walk)?;
     Ok(Some(object.detach().data))
 }
 
 fn blob_size(repo: &gix::Repository, id: Option<&Oid>) -> Result<Option<u64>, GitError> {
     let Some(id) = id else { return Ok(None) };
-    Ok(Some(repo.find_header(gix_id(id)?).map_err(|e| err(&e))?.size()))
+    Ok(Some(
+        repo.find_header(gix_id(id)?).map_err(GitError::walk)?.size(),
+    ))
 }
 
 fn is_binary(data: &[u8]) -> bool {

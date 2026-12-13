@@ -132,7 +132,7 @@ impl GixBackend {
     }
 
     fn repo(handle: &RepoHandle) -> Result<gix::Repository, GitError> {
-        let mut repo = gix::open(&handle.git_dir).map_err(|e| GitError::Open(e.to_string()))?;
+        let mut repo = gix::open(&handle.git_dir).map_err(GitError::open)?;
         repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
         Ok(repo)
     }
@@ -151,7 +151,18 @@ fn submodule_head(sm: &gix::Submodule<'_>) -> Option<Oid> {
 fn gix_id(id: &Oid) -> Result<gix::ObjectId, GitError> {
     gix::hash::oid::try_from_bytes(id.as_bytes())
         .map(ToOwned::to_owned)
-        .map_err(|e| GitError::Walk(e.to_string()))
+        .map_err(GitError::walk)
+}
+
+/// Legge il commit `id` e ne ricava quello che serve con `read`.
+fn with_commit<T>(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    read: impl FnOnce(&gix::objs::CommitRef<'_>) -> T,
+) -> Result<T, GitError> {
+    let commit = repo.find_commit(id).map_err(GitError::walk)?;
+    let decoded = commit.decode().map_err(GitError::walk)?;
+    Ok(read(&decoded))
 }
 
 /// Data del commit (non quella dell'autore); 0 se non è leggibile.
@@ -179,7 +190,7 @@ pub(crate) fn oid(id: &gix::oid) -> Oid {
 }
 
 pub(crate) fn head(repo: &gix::Repository) -> Result<Head, GitError> {
-    let head = repo.head().map_err(|e| GitError::Refs(e.to_string()))?;
+    let head = repo.head().map_err(GitError::refs)?;
     let name = head.referent_name().map(|n| n.shorten().to_string());
     Ok(match (name, head.id()) {
         (Some(name), Some(id)) => Head::Branch {
@@ -258,10 +269,9 @@ pub(crate) fn divergence(
 
 /// Punte dei branch remoti (`refs/remotes/*`, senza `HEAD`), per confrontare lo stato prima e dopo un fetch.
 fn remote_tips(repo: &gix::Repository) -> Result<HashMap<String, gix::ObjectId>, GitError> {
-    let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
-    let platform = repo.references().map_err(|e| err(&e))?;
+    let platform = repo.references().map_err(GitError::refs)?;
     let mut tips = HashMap::new();
-    for r in platform.remote_branches().map_err(|e| err(&e))? {
+    for r in platform.remote_branches().map_err(GitError::refs)? {
         let Ok(r) = r else { continue };
         let name = r.name().as_bstr().to_string();
         if name.ends_with("/HEAD") {
@@ -309,11 +319,11 @@ fn without_parent_components(path: &Path) -> PathBuf {
 impl GitBackend for GixBackend {
     fn open(&self, path: &Path) -> Result<RepoHandle, GitError> {
         // Path assoluti: il nome mostrato e la chiave del repo non devono dipendere dalla cartella corrente.
-        let path = &std::path::absolute(path).map_err(|e| GitError::Open(e.to_string()))?;
+        let path = &std::path::absolute(path).map_err(GitError::open)?;
         if gix::discover::upwards(path).is_err() {
             return Err(GitError::NotARepository(path.to_path_buf()));
         }
-        let repo = gix::discover(path).map_err(|e| GitError::Open(e.to_string()))?;
+        let repo = gix::discover(path).map_err(GitError::open)?;
         Ok(RepoHandle {
             git_dir: repo.git_dir().to_path_buf(),
             common_dir: without_parent_components(repo.common_dir()),
@@ -362,12 +372,9 @@ impl GitBackend for GixBackend {
     }
 
     fn commit_summary(&self, handle: &RepoHandle, id: &Oid) -> Result<CommitSummary, GitError> {
-        let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
-        let gid = gix_id(id)?;
-        let commit = repo.find_commit(gid).map_err(|e| err(&e))?;
-        let decoded = commit.decode().map_err(|e| err(&e))?;
-        Ok(summary_of(*id, &decoded, commit_time(&decoded)))
+        with_commit(&Self::repo(handle)?, gix_id(id)?, |c| {
+            summary_of(*id, c, commit_time(c))
+        })
     }
 
     fn last_fetch(&self, handle: &RepoHandle) -> Option<std::time::SystemTime> {
@@ -425,31 +432,33 @@ impl GitBackend for GixBackend {
         staged: bool,
         max_bytes: u64,
     ) -> Result<Option<String>, GitError> {
-        let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());
         let data = if staged {
             let repo = Self::repo(handle)?;
-            let index = repo.index_or_empty().map_err(|e| err(&e))?;
+            let index = repo.index_or_empty().map_err(GitError::status)?;
             let Some(entry) = index
                 .entry_by_path(path.as_bytes().into())
                 .filter(|e| e.mode.contains(gix::index::entry::Mode::FILE))
             else {
                 return Ok(None);
             };
-            if repo.find_header(entry.id).map_err(|e| err(&e))?.size() > max_bytes {
+            if repo.find_header(entry.id).map_err(GitError::status)?.size() > max_bytes {
                 return Ok(None);
             }
-            repo.find_object(entry.id).map_err(|e| err(&e))?.detach().data
+            repo.find_object(entry.id)
+                .map_err(GitError::status)?
+                .detach()
+                .data
         } else {
             let Some(dir) = &handle.work_dir else {
                 return Ok(None);
             };
             let full = dir.join(path.display().as_ref());
             // Senza seguire i collegamenti simbolici: di quelli git confronta la destinazione, non il contenuto.
-            let meta = std::fs::symlink_metadata(&full).map_err(|e| err(&e))?;
+            let meta = std::fs::symlink_metadata(&full).map_err(GitError::status)?;
             if !meta.is_file() || meta.len() > max_bytes {
                 return Ok(None);
             }
-            std::fs::read(&full).map_err(|e| err(&e))?
+            std::fs::read(&full).map_err(GitError::status)?
         };
         Ok(Some(String::from_utf8_lossy(&data).into_owned()))
     }
@@ -494,12 +503,7 @@ impl GitBackend for GixBackend {
     }
 
     fn commit_message(&self, handle: &RepoHandle, id: &Oid) -> Result<String, GitError> {
-        let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
-        let gid = gix_id(id)?;
-        let commit = repo.find_commit(gid).map_err(|e| err(&e))?;
-        let decoded = commit.decode().map_err(|e| err(&e))?;
-        Ok(decoded.message.to_string())
+        with_commit(&Self::repo(handle)?, gix_id(id)?, |c| c.message.to_string())
     }
 
     fn checkout(&self, handle: &RepoHandle, branch: &str) -> Result<(), GitError> {
@@ -550,8 +554,7 @@ impl GitBackend for GixBackend {
 
     fn submodules(&self, handle: &RepoHandle) -> Result<Vec<harmonia_core::repo::Submodule>, GitError> {
         let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Command(e.to_string());
-        let Some(list) = repo.submodules().map_err(|e| err(&e))? else {
+        let Some(list) = repo.submodules().map_err(GitError::command)? else {
             return Ok(Vec::new());
         };
         let mut out = Vec::new();
@@ -672,19 +675,18 @@ impl GitBackend for GixBackend {
 
     fn branch_names(&self, handle: &RepoHandle) -> Result<crate::BranchNames, GitError> {
         let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
-        let platform = repo.references().map_err(|e| err(&e))?;
+        let platform = repo.references().map_err(GitError::refs)?;
         let mut names = crate::BranchNames::default();
-        for r in platform.local_branches().map_err(|e| err(&e))?.flatten() {
+        for r in platform.local_branches().map_err(GitError::refs)?.flatten() {
             names.local.push(r.name().shorten().to_string());
         }
-        for r in platform.remote_branches().map_err(|e| err(&e))?.flatten() {
+        for r in platform.remote_branches().map_err(GitError::refs)?.flatten() {
             let short = r.name().shorten().to_string();
             if !short.ends_with("/HEAD") {
                 names.remote.push(short);
             }
         }
-        for r in platform.tags().map_err(|e| err(&e))?.flatten() {
+        for r in platform.tags().map_err(GitError::refs)?.flatten() {
             names.tags.push(r.name().shorten().to_string());
         }
         names.remotes = repo.remote_names().iter().map(ToString::to_string).collect();
@@ -819,17 +821,16 @@ impl GitBackend for GixBackend {
         limit: usize,
     ) -> Result<Vec<harmonia_core::repo::ReflogEntry>, GitError> {
         let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
         let Ok(reference) = repo.find_reference(reference) else {
             return Ok(Vec::new());
         };
         let mut platform = reference.log_iter();
-        let Some(lines) = platform.rev().map_err(|e| err(&e))? else {
+        let Some(lines) = platform.rev().map_err(GitError::refs)? else {
             return Ok(Vec::new());
         };
         let mut entries = Vec::new();
         for line in lines.take(limit) {
-            let line = line.map_err(|e| err(&e))?;
+            let line = line.map_err(GitError::refs)?;
             entries.push(harmonia_core::repo::ReflogEntry {
                 id: oid(&line.new_oid),
                 previous: (!line.previous_oid.is_null()).then(|| oid(&line.previous_oid)),
@@ -869,28 +870,27 @@ impl GitBackend for GixBackend {
         limit: usize,
     ) -> Result<Vec<harmonia_core::repo::RebaseCommit>, GitError> {
         let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
         let tr = harmonia_i18n::tr();
-        let mut id = repo.head_id().map_err(|e| err(&e))?.detach();
+        let mut id = repo.head_id().map_err(GitError::walk)?.detach();
         let mut commits = Vec::new();
         loop {
             if commits.len() >= limit {
                 return Err(GitError::Command(tr.err_rebase_too_many().into()));
             }
-            let commit = repo.find_commit(id).map_err(|e| err(&e))?;
-            let decoded = commit.decode().map_err(|e| err(&e))?;
-            let parents: Vec<gix::ObjectId> = decoded.parents().collect();
-            let summary = summary_of(oid(&id), &decoded, commit_time(&decoded));
-            commits.push(harmonia_core::repo::RebaseCommit {
-                summary,
-                message: decoded.message.to_string(),
-                is_merge: parents.len() > 1,
-            });
+            let (commit, parent) = with_commit(&repo, id, |c| {
+                let commit = harmonia_core::repo::RebaseCommit {
+                    summary: summary_of(oid(&id), c, commit_time(c)),
+                    message: c.message.to_string(),
+                    is_merge: c.parents().count() > 1,
+                };
+                (commit, c.parents().next())
+            })?;
+            commits.push(commit);
             if oid(&id) == *base {
                 return Ok(commits);
             }
-            match parents.first() {
-                Some(parent) => id = *parent,
+            match parent {
+                Some(parent) => id = parent,
                 None => return Err(GitError::Command(tr.err_rebase_not_ancestor().into())),
             }
         }
@@ -903,11 +903,10 @@ impl GitBackend for GixBackend {
         steps: &[harmonia_core::repo::RebaseStep],
     ) -> Result<Integration, GitError> {
         let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
         let gid = gix_id(base)?;
         let has_parent = repo
             .find_commit(gid)
-            .map_err(|e| err(&e))?
+            .map_err(GitError::walk)?
             .parent_ids()
             .next()
             .is_some();
@@ -960,15 +959,14 @@ impl GitBackend for GixBackend {
 
     fn ignored(&self, handle: &RepoHandle, paths: &[std::path::PathBuf]) -> Result<Vec<bool>, GitError> {
         let repo = Self::repo(handle)?;
-        let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());
-        let index = repo.index_or_empty().map_err(|e| err(&e))?;
+        let index = repo.index_or_empty().map_err(GitError::status)?;
         let mut excludes = repo
             .excludes(
                 &index,
                 None,
                 gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
             )
-            .map_err(|e| err(&e))?;
+            .map_err(GitError::status)?;
         paths
             .iter()
             .map(|p| {
@@ -977,7 +975,7 @@ impl GitBackend for GixBackend {
                 excludes
                     .at_path(p, mode)
                     .map(|platform| platform.is_excluded())
-                    .map_err(|e| err(&e))
+                    .map_err(GitError::status)
             })
             .collect()
     }

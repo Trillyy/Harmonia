@@ -12,6 +12,7 @@ use harmonia_theme::Theme;
 use crate::diff_pane::DiffPane;
 use crate::list_nav;
 use crate::task::Task;
+use crate::widgets::{Place, loaded};
 
 /// Commit mostrati al massimo nella history di un file.
 const HISTORY_LIMIT: usize = 5000;
@@ -153,8 +154,7 @@ impl FileView {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
-        if let Some(r) = self.history_task.as_ref().and_then(Task::take) {
-            self.history_task = None;
+        if let Some(r) = Task::poll(&mut self.history_task) {
             let kept = self
                 .selected
                 .is_some_and(|id| r.as_ref().is_ok_and(|h| h.iter().any(|fc| fc.commit.id == id)));
@@ -165,8 +165,7 @@ impl FileView {
             }
             self.history = Some(r);
         }
-        if let Some(r) = self.blame_task.as_ref().and_then(Task::take) {
-            self.blame_task = None;
+        if let Some(r) = Task::poll(&mut self.blame_task) {
             self.blame = Some(r);
         }
         if let Some(id) = self.diff.poll(ctx) {
@@ -228,107 +227,84 @@ impl FileView {
 
     fn history_view(&mut self, ui: &mut egui::Ui, theme: &Theme, ctx: &egui::Context) {
         let muted = theme.ui.text_muted;
-        let history = match &self.history {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new(tr().file_loading_history()).color(muted));
-                });
-                return;
-            }
-            Some(Err(e)) => {
-                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
-                return;
-            }
-            Some(Ok(h)) => Arc::clone(h),
+        let loading = tr().file_loading_history();
+        let Some(history) = loaded(ui, theme, &self.history, loading, Place::Panel).cloned() else {
+            return;
         };
         let mut clicked = None;
-        let file_history_list_panel = crate::layout::left(ui, "file_history_list", 380.0)
-            .resizable(true)
-            .size_range(crate::layout::side_range(ui.available_width(), 200.0, 700.0, 0.5))
-            .frame(
-                egui::Frame::new()
-                    .fill(theme.ui.panel_bg)
-                    .inner_margin(egui::Margin::same(6)),
-            )
-            .show(ui, |ui| {
-                let count = if history.len() >= HISTORY_LIMIT {
-                    tr().file_history_capped(history.len())
-                } else {
-                    tr().n_commits(history.len())
-                };
-                ui.label(RichText::new(count).small().color(muted));
-                let (pad_x, pad_y, gap) = (8.0, 5.0, 2.0);
-                let body_h = ui.text_style_height(&egui::TextStyle::Body);
-                let small_h = ui.text_style_height(&egui::TextStyle::Small);
-                let row_h = (body_h + gap + small_h + pad_y * 2.0).round();
-                let mut area = egui::ScrollArea::vertical().id_salt(("file_history", &self.path));
-                let pitch = row_h + ui.spacing().item_spacing.y;
-                if let Some(step) = list_nav::arrow(ui) {
-                    let current = history.iter().position(|fc| Some(fc.commit.id) == self.selected);
-                    if let Some(i) = step.target(current, self.view, pitch, history.len())
-                        && Some(i) != current
-                    {
-                        clicked = Some(history[i].commit.id);
-                        if let Some(offset) = self.view.offset_to_show(i, pitch) {
-                            area = area.vertical_scroll_offset(offset);
-                        }
+        crate::layout::side_panel(ui, theme, "file_history_list", 380.0, 700.0, 6, |ui| {
+            let count = if history.len() >= HISTORY_LIMIT {
+                tr().file_history_capped(history.len())
+            } else {
+                tr().n_commits(history.len())
+            };
+            ui.label(RichText::new(count).small().color(muted));
+            let (pad_x, pad_y, gap) = (8.0, 5.0, 2.0);
+            let body_h = ui.text_style_height(&egui::TextStyle::Body);
+            let small_h = ui.text_style_height(&egui::TextStyle::Small);
+            let row_h = (body_h + gap + small_h + pad_y * 2.0).round();
+            let mut area = egui::ScrollArea::vertical().id_salt(("file_history", &self.path));
+            let pitch = row_h + ui.spacing().item_spacing.y;
+            if let Some(step) = list_nav::arrow(ui) {
+                let current = history.iter().position(|fc| Some(fc.commit.id) == self.selected);
+                if let Some(i) = step.target(current, self.view, pitch, history.len())
+                    && Some(i) != current
+                {
+                    clicked = Some(history[i].commit.id);
+                    if let Some(offset) = self.view.offset_to_show(i, pitch) {
+                        area = area.vertical_scroll_offset(offset);
                     }
                 }
-                let output = area
-                    .auto_shrink(false)
-                    .show_rows(ui, row_h, history.len(), |ui, range| {
-                        for i in range {
-                            let fc = &history[i];
-                            let c = &fc.commit;
-                            let selected = self.selected == Some(c.id);
-                            let (rect, response) = ui
-                                .allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::click());
-                            if ui.is_rect_visible(rect) {
-                                if selected {
-                                    ui.painter()
-                                        .rect_filled(rect, theme.shape.radius, theme.ui.selection_bg);
-                                } else if response.hovered() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        theme.shape.radius,
-                                        theme.ui.surface_hover_bg,
-                                    );
-                                }
-                                let inner = rect.shrink2(vec2(pad_x, pad_y));
-                                let wrap = Some(egui::TextWrapMode::Truncate);
-                                let title_color = if selected {
-                                    theme.ui.text_strong
-                                } else {
-                                    theme.ui.text
-                                };
-                                let title =
-                                    egui::WidgetText::from(RichText::new(&c.summary).color(title_color))
-                                        .into_galley(ui, wrap, inner.width(), egui::TextStyle::Body);
-                                let meta = format!(
-                                    "{} · {} · {}",
-                                    c.id.short(8),
-                                    c.author,
-                                    tr().format_date_time(c.time)
-                                );
-                                let meta = egui::WidgetText::from(RichText::new(meta).small().color(muted))
-                                    .into_galley(ui, wrap, inner.width(), egui::TextStyle::Small);
-                                ui.painter().galley(inner.left_top(), title, title_color);
+            }
+            let output = area
+                .auto_shrink(false)
+                .show_rows(ui, row_h, history.len(), |ui, range| {
+                    for i in range {
+                        let fc = &history[i];
+                        let c = &fc.commit;
+                        let selected = self.selected == Some(c.id);
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::click());
+                        if ui.is_rect_visible(rect) {
+                            if selected {
                                 ui.painter()
-                                    .galley(inner.left_top() + vec2(0.0, body_h + gap), meta, muted);
+                                    .rect_filled(rect, theme.shape.radius, theme.ui.selection_bg);
+                            } else if response.hovered() {
+                                ui.painter()
+                                    .rect_filled(rect, theme.shape.radius, theme.ui.surface_hover_bg);
                             }
-                            let mut tip = c.summary.clone();
-                            if fc.path != self.path {
-                                tip.push_str(&tr().file_path_in_commit(fc.path.display()));
-                            }
-                            if response.on_hover_text(tip).clicked() {
-                                clicked = Some(c.id);
-                            }
+                            let inner = rect.shrink2(vec2(pad_x, pad_y));
+                            let wrap = Some(egui::TextWrapMode::Truncate);
+                            let title_color = if selected {
+                                theme.ui.text_strong
+                            } else {
+                                theme.ui.text
+                            };
+                            let title = egui::WidgetText::from(RichText::new(&c.summary).color(title_color))
+                                .into_galley(ui, wrap, inner.width(), egui::TextStyle::Body);
+                            let meta = format!(
+                                "{} · {} · {}",
+                                c.id.short(8),
+                                c.author,
+                                tr().format_date_time(c.time)
+                            );
+                            let meta = egui::WidgetText::from(RichText::new(meta).small().color(muted))
+                                .into_galley(ui, wrap, inner.width(), egui::TextStyle::Small);
+                            ui.painter().galley(inner.left_top(), title, title_color);
+                            ui.painter()
+                                .galley(inner.left_top() + vec2(0.0, body_h + gap), meta, muted);
                         }
-                    });
-                self.view = list_nav::View::of(&output);
-            });
-        crate::layout::remember_width(ui.ctx(), "file_history_list", &file_history_list_panel);
+                        let mut tip = c.summary.clone();
+                        if fc.path != self.path {
+                            tip.push_str(&tr().file_path_in_commit(fc.path.display()));
+                        }
+                        if response.on_hover_text(tip).clicked() {
+                            clicked = Some(c.id);
+                        }
+                    }
+                });
+            self.view = list_nav::View::of(&output);
+        });
         if let Some(id) = clicked {
             self.select_commit(id, ctx);
         }
@@ -342,19 +318,9 @@ impl FileView {
 
     fn blame_view(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let muted = theme.ui.text_muted;
-        let Blame { lines, shaded } = match &self.blame {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new(tr().file_computing_blame()).color(muted));
-                });
-                return;
-            }
-            Some(Err(e)) => {
-                ui.label(RichText::new(e.as_str()).color(theme.ui.error));
-                return;
-            }
-            Some(Ok(b)) => b,
+        let loading = tr().file_computing_blame();
+        let Some(Blame { lines, shaded }) = loaded(ui, theme, &self.blame, loading, Place::Panel) else {
+            return;
         };
         let font = FontId::monospace(theme.typography.size);
         let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();

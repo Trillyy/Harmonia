@@ -39,7 +39,6 @@ fn in_progress(state: gix::state::InProgress) -> InProgress {
 /// Il secondo valore è `true` se l'indice andrebbe aggiornato (voci "racy" o con dati di stat superati, tipico dopo
 /// un clone o un checkout): finché non lo si riscrive, ogni status rilegge il contenuto di quei file.
 pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<(RepoStatus, bool), GitError> {
-    let err = |e: &dyn std::fmt::Display| GitError::Status(e.to_string());
     let head = head(repo)?;
     let upstream = match &head {
         Head::Branch { name, .. } => repo
@@ -57,7 +56,7 @@ pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<(
     if repo.workdir().is_some() {
         let mut iter = repo
             .status(gix::progress::Discard)
-            .map_err(|e| err(&e))?
+            .map_err(GitError::status)?
             // Come `git status` di default: una cartella non tracciata compare come `cartella/`.
             .untracked_files(gix::status::UntrackedFiles::Collapsed)
             .index_worktree_options_mut(|o| {
@@ -66,9 +65,9 @@ pub(super) fn status(repo: &gix::Repository, threads: Option<usize>) -> Result<(
                 }
             })
             .into_iter(None)
-            .map_err(|e| err(&e))?;
+            .map_err(GitError::status)?;
         for item in iter.by_ref() {
-            match item.map_err(|e| err(&e))? {
+            match item.map_err(GitError::status)? {
                 gix::status::Item::IndexWorktree(item) => {
                     let Some(summary) = item.summary() else { continue };
                     let change = match summary {

@@ -79,11 +79,10 @@ struct Tips {
 }
 
 fn split_tips(repo: &gix::Repository) -> Result<Tips, GitError> {
-    let err = |e: &dyn std::fmt::Display| GitError::Refs(e.to_string());
     let mut branches = Vec::new();
     let mut tags = Vec::new();
-    let platform = repo.references().map_err(|e| err(&e))?;
-    for r in platform.all().map_err(|e| err(&e))? {
+    let platform = repo.references().map_err(GitError::refs)?;
+    for r in platform.all().map_err(GitError::refs)? {
         let Ok(mut r) = r else { continue };
         let name = r.name().as_bstr();
         let target = if name.starts_with(b"refs/heads/")
@@ -165,7 +164,6 @@ pub(super) fn log(
         shown: HashSet::new(),
         last_flush: Instant::now(),
     };
-    let walk_err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
 
     // 1. HEAD, branch e remote.
     if !branches.is_empty() {
@@ -173,7 +171,7 @@ pub(super) fn log(
             .rev_walk(branches.iter().copied())
             .sorting(sorting(order))
             .all()
-            .map_err(|e| walk_err(&e))?;
+            .map_err(GitError::walk)?;
         if !emitter.drain(walk, cancel, sink)? {
             return Ok(LogOutcome {
                 order,
@@ -193,7 +191,7 @@ pub(super) fn log(
             .with_hidden(branches)
             .sorting(sorting(order))
             .all()
-            .map_err(|e| walk_err(&e))?;
+            .map_err(GitError::walk)?;
         if !emitter.drain(walk, cancel, sink)? {
             return Ok(LogOutcome {
                 order,
@@ -226,18 +224,17 @@ impl Emitter {
         cancel: &Cancel,
         sink: &mut dyn FnMut(LogEvent),
     ) -> Result<bool, GitError> {
-        let walk_err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
         for info in walk {
             if cancel.is_cancelled() {
                 return Ok(false);
             }
-            let info = info.map_err(|e| walk_err(&e))?;
+            let info = info.map_err(GitError::walk)?;
             let id = oid(&info.id);
             if self.shown.contains(&id) {
                 continue;
             }
-            let commit = info.object().map_err(|e| walk_err(&e))?;
-            let decoded = commit.decode().map_err(|e| walk_err(&e))?;
+            let commit = info.object().map_err(GitError::walk)?;
+            let decoded = commit.decode().map_err(GitError::walk)?;
             let parents = info
                 .parent_ids
                 .iter()
@@ -294,18 +291,18 @@ pub(super) fn commits_between(
             seconds: since,
         })
         .all()
-        .map_err(|e| GitError::Walk(e.to_string()))?;
+        .map_err(GitError::walk)?;
     let mut out = Vec::new();
     for info in walk {
         if out.len() >= limit {
             break;
         }
-        let info = info.map_err(|e| GitError::Walk(e.to_string()))?;
+        let info = info.map_err(GitError::walk)?;
         if info.commit_time.unwrap_or_default() > until {
             continue;
         }
-        let commit = info.object().map_err(|e| GitError::Walk(e.to_string()))?;
-        let decoded = commit.decode().map_err(|e| GitError::Walk(e.to_string()))?;
+        let commit = info.object().map_err(GitError::walk)?;
+        let decoded = commit.decode().map_err(GitError::walk)?;
         out.push(super::summary_of(
             oid(&info.id),
             &decoded,

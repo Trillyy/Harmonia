@@ -1,9 +1,11 @@
 //! Pezzi di interfaccia usati in più viste: pulsanti, campi di testo e finestre modali.
 
-use egui::{Button, Response, TextEdit, Ui};
+use egui::text::LayoutJob;
+use egui::{Button, Response, RichText, TextEdit, Ui};
 use harmonia_i18n::tr;
+use harmonia_theme::Theme;
 
-use crate::text_menu::TextMenuExt;
+use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 
 /// Pulsante spento (con il motivo al passaggio del mouse) mentre è in corso un'altra scrittura nel repository.
 pub fn busy_button<'a>(ui: &mut Ui, busy: bool, label: impl egui::IntoAtoms<'a>) -> Response {
@@ -24,6 +26,68 @@ fn busy_add(ui: &mut Ui, busy: bool, button: Button<'_>) -> Response {
 pub fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Response {
     ui.add(TextEdit::singleline(value).hint_text(hint).desired_width(width))
         .text_menu()
+}
+
+/// Campo da cui si comincia in una finestra: prende il cursore all'apertura. `true` se si è premuto Invio.
+pub fn first_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> bool {
+    let field = text_field(ui, value, hint, width);
+    focus_on_open(&field);
+    submitted(&field)
+}
+
+/// Dove [`loaded`] scrive attesa ed errore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// In un pannello senza margine interno, come quelli dei diff.
+    Pane,
+    /// In un pannello con il suo margine: l'attesa ha anche la rotellina.
+    Panel,
+}
+
+/// Dati letti in background: se non sono ancora arrivati (`loading` dice cosa si aspetta) o la lettura è fallita lo
+/// scrive e restituisce `None`.
+pub fn loaded<'a, T>(
+    ui: &mut Ui,
+    theme: &Theme,
+    data: &'a Option<Result<T, String>>,
+    loading: &str,
+    place: Place,
+) -> Option<&'a T> {
+    let (text, color) = match data {
+        Some(Ok(value)) => return Some(value),
+        Some(Err(error)) => (error.as_str(), theme.ui.error),
+        None => (loading, theme.ui.text_muted),
+    };
+    let text = RichText::new(text).color(color);
+    match place {
+        Place::Pane => crate::detail_view::pane_note(ui, text),
+        Place::Panel if data.is_none() => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(text);
+            });
+        }
+        Place::Panel => {
+            ui.label(text);
+        }
+    }
+    None
+}
+
+/// Aggiunge `text` in coda a `job`: più stili in una sola etichetta.
+pub fn append_text(job: &mut LayoutJob, style: &egui::Style, text: RichText) {
+    text.append_to(job, style, egui::FontSelection::Default, egui::Align::Center);
+}
+
+/// Riga cliccabile di un elenco, accorciata se non ci sta.
+pub fn row_label(ui: &mut Ui, text: LayoutJob) -> Response {
+    ui.add(
+        egui::Label::new(text)
+            .selectable(false)
+            .truncate()
+            .show_tooltip_when_elided(false)
+            .sense(egui::Sense::click()),
+    )
 }
 
 /// Finestra modale larga `width`. Chi la usa decide se Esc o un clic fuori (`should_close`) la chiudono: di regola

@@ -137,8 +137,7 @@ impl GitignoreEditor {
 
     pub fn show(&mut self, ctx: &egui::Context, theme: &Theme) -> Outcome {
         let mut outcome = Outcome::default();
-        if let Some(result) = self.loading.as_ref().and_then(Task::take) {
-            self.loading = None;
+        if let Some(result) = Task::poll(&mut self.loading) {
             match result {
                 Ok(text) => {
                     self.crlf = all_crlf(&text);
@@ -158,8 +157,7 @@ impl GitignoreEditor {
                 }
             }
         }
-        if let Some(result) = self.saving.as_ref().and_then(Task::take) {
-            self.saving = None;
+        if let Some(result) = Task::poll(&mut self.saving) {
             match result {
                 Ok(text) => {
                     self.saved = text;

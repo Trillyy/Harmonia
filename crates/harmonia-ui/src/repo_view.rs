@@ -29,7 +29,8 @@ use crate::reset_dialog::ResetDialog;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 use crate::widgets::{
-    Answer, answer_row, ask, busy_button, busy_small_button, modal, submit_row, text_field,
+    Answer, answer_row, append_text, ask, busy_button, busy_small_button, first_field, modal, row_label,
+    submit_row, text_field,
 };
 use crate::working_copy_view::WorkingCopyView;
 
@@ -431,8 +432,7 @@ impl RepoView {
             },
             State::Failed(_) => {}
             State::Open(open) => {
-                if let Some(watch) = open.watch_starting.as_ref().and_then(Task::take) {
-                    open.watch_starting = None;
+                if let Some(watch) = Task::poll(&mut open.watch_starting) {
                     open.watch = Some(watch);
                 }
                 let requested = open.watch.as_ref().map_or(0, RepoWatch::take);
@@ -542,8 +542,7 @@ impl RepoView {
                 if after.refresh_status {
                     open.refresh_again = true;
                 }
-                if let Some(result) = open.refreshing.as_ref().and_then(Task::take) {
-                    open.refreshing = None;
+                if let Some(result) = Task::poll(&mut open.refreshing) {
                     match result {
                         Ok(info) => {
                             open.working.reload(&info.status, ctx);
@@ -938,6 +937,17 @@ impl RepoView {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let refs = &info.refs;
             let busy = open.working.is_busy();
+            let new_branch_item =
+                |ui: &mut egui::Ui, name: &str, start: String, dialog: &mut Option<BranchDialog>| {
+                    if busy_button(ui, busy, tr().repo_new_branch_here()).clicked() {
+                        *dialog = Some(BranchDialog::New {
+                            name: name.to_owned(),
+                            start: Some(start),
+                            checkout: true,
+                        });
+                        ui.close();
+                    }
+                };
             let mut dialog: Option<BranchDialog> = None;
             let mut checkout: Option<String> = None;
             section(ui, "sec-branches", true)
@@ -974,13 +984,10 @@ impl RepoView {
                         };
                         let mut job = egui::text::LayoutJob::default();
                         let style = ui.style().clone();
-                        let append = |job: &mut egui::text::LayoutJob, text: RichText| {
-                            text.append_to(job, &style, egui::FontSelection::Default, egui::Align::Center);
-                        };
-                        append(&mut job, name);
+                        append_text(&mut job, &style, name);
                         if let Some(d) = b.upstream.as_ref().and_then(|u| u.divergence) {
                             for (icon, text, color) in divergence_parts(d, theme) {
-                                append(&mut job, RichText::new(" "));
+                                append_text(&mut job, &style, RichText::new(" "));
                                 crate::icons::append(
                                     &mut job,
                                     &style,
@@ -1028,14 +1035,7 @@ impl RepoView {
                             if !b.is_head {
                                 compare_item(ui, b.name.clone(), &mut history_action);
                             }
-                            if busy_button(ui, busy, tr().repo_new_branch_here()).clicked() {
-                                dialog = Some(BranchDialog::New {
-                                    name: String::new(),
-                                    start: Some(b.name.clone()),
-                                    checkout: true,
-                                });
-                                ui.close();
-                            }
+                            new_branch_item(ui, "", b.name.clone(), &mut dialog);
                             if ui
                                 .add_enabled(
                                     !b.is_head && !busy,
@@ -1198,14 +1198,7 @@ impl RepoView {
                                             ui.close();
                                         }
                                         compare_item(ui, b.full_name(), &mut history_action);
-                                        if busy_button(ui, busy, tr().repo_new_branch_here()).clicked() {
-                                            dialog = Some(BranchDialog::New {
-                                                name: b.name.clone(),
-                                                start: Some(b.full_name()),
-                                                checkout: true,
-                                            });
-                                            ui.close();
-                                        }
+                                        new_branch_item(ui, &b.name, b.full_name(), &mut dialog);
                                         if busy_button(ui, busy, tr().repo_merge_into_current())
                                             .on_hover_text(tr().help_merge())
                                             .clicked()
@@ -1286,14 +1279,7 @@ impl RepoView {
                                 ui.close();
                             }
                             compare_item(ui, t.name.clone(), &mut history_action);
-                            if busy_button(ui, busy, tr().repo_new_branch_here()).clicked() {
-                                dialog = Some(BranchDialog::New {
-                                    name: String::new(),
-                                    start: Some(t.name.clone()),
-                                    checkout: true,
-                                });
-                                ui.close();
-                            }
+                            new_branch_item(ui, "", t.name.clone(), &mut dialog);
                             if let Some(r) = &remote
                                 && busy_button(ui, busy, tr().tag_push_to(r)).clicked()
                             {
@@ -1364,28 +1350,12 @@ impl RepoView {
                         let label = RichText::new(text.unwrap_or(tr().stash_untitled())).color(color);
                         let label = if text.is_none() { label.italics() } else { label };
                         let mut job = egui::text::LayoutJob::default();
-                        label.append_to(
-                            &mut job,
-                            ui.style(),
-                            egui::FontSelection::Default,
-                            egui::Align::Center,
-                        );
+                        append_text(&mut job, ui.style(), label);
                         if let Some(b) = branch {
-                            RichText::new(format!("  {b}")).small().color(muted).append_to(
-                                &mut job,
-                                ui.style(),
-                                egui::FontSelection::Default,
-                                egui::Align::Center,
-                            );
+                            let note = RichText::new(format!("  {b}")).small().color(muted);
+                            append_text(&mut job, ui.style(), note);
                         }
-                        let response = ui
-                            .add(
-                                egui::Label::new(job)
-                                    .selectable(false)
-                                    .truncate()
-                                    .show_tooltip_when_elided(false)
-                                    .sense(egui::Sense::click()),
-                            )
+                        let response = row_label(ui, job)
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(format!("{}\n\n{}", s.message, tr().stash_tooltip()));
                         if response.clicked() {
@@ -1524,11 +1494,9 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             }
             RemoteDialog::Rename { old, new } => {
                 ui.heading(tr().remote_rename_title(old));
-                let edit = text_field(ui, new, "", 440.0);
-                focus_on_open(&edit);
+                let enter = first_field(ui, new, "", 440.0);
                 let changed = new.trim() != old.as_str();
                 let ok = names::check(ui, new, NameKind::Remote, taken(new).filter(|_| changed)) && changed;
-                let enter = submitted(&edit);
                 submit_row(ui, tr().rename(), ok, enter)
             }
             RemoteDialog::SetUrl {
@@ -1536,12 +1504,11 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             } => {
                 ui.heading(tr().remote_url_title(name));
                 ui.label(tr().remote_url());
-                let url_edit = text_field(ui, url, "", 440.0);
-                focus_on_open(&url_edit);
+                let url_enter = first_field(ui, url, "", 440.0);
                 ui.label(tr().remote_push_url());
                 let push_edit = text_field(ui, push_url, tr().remote_push_url_hint(), 440.0);
                 let ok = !url.trim().is_empty();
-                let enter = submitted(&url_edit) || submitted(&push_edit);
+                let enter = url_enter || submitted(&push_edit);
                 submit_row(ui, tr().remote_save(), ok, enter)
             }
         }
@@ -1715,34 +1682,28 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             } => {
                 ui.heading(tr().branch_new());
                 ui.label(tr().branch_from(start.as_deref().map_or("HEAD", crate::compare_view::short)));
-                let edit = text_field(ui, name, "feature/JIRA-123", 400.0);
-                focus_on_open(&edit);
+                let enter = first_field(ui, name, "feature/JIRA-123", 400.0);
                 let must_switch = unborn && start.is_none();
                 *checkout |= must_switch;
                 ui.add_enabled(!must_switch, egui::Checkbox::new(checkout, tr().branch_switch()));
                 let taken = local_exists(name.trim()).then(|| tr().branch_exists());
                 let ok = names::check(ui, name, NameKind::Ref, taken);
-                let enter = submitted(&edit);
                 submit_row(ui, tr().create(), ok, enter)
             }
             BranchDialog::TrackRemote { remote_branch, name } => {
                 ui.heading(tr().remote_checkout_title(remote_branch));
                 ui.label(tr().remote_checkout_local_name());
-                let edit = text_field(ui, name, "", 400.0);
-                focus_on_open(&edit);
+                let enter = first_field(ui, name, "", 400.0);
                 let taken = local_exists(name.trim()).then(|| tr().remote_checkout_exists());
                 let ok = names::check(ui, name, NameKind::Ref, taken);
-                let enter = submitted(&edit);
                 submit_row(ui, "Checkout", ok, enter)
             }
             BranchDialog::Rename { old, new } => {
                 ui.heading(tr().branch_rename_title(old));
-                let edit = text_field(ui, new, "", 400.0);
-                focus_on_open(&edit);
+                let enter = first_field(ui, new, "", 400.0);
                 let changed = new.trim() != old.as_str();
                 let taken = (changed && local_exists(new.trim())).then(|| tr().branch_exists());
                 let ok = names::check(ui, new, NameKind::Ref, taken) && changed;
-                let enter = submitted(&edit);
                 submit_row(ui, tr().rename(), ok, enter)
             }
             BranchDialog::Tag {
@@ -1754,8 +1715,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 ui.heading(tr().tag_title());
                 let from = target.as_deref().map_or("HEAD", crate::compare_view::short);
                 ui.label(tr().branch_from(from));
-                let edit = text_field(ui, name, "v1.4.0", 400.0);
-                focus_on_open(&edit);
+                // Invio solo dal nome: nel messaggio (più righe) va a capo.
+                let enter = first_field(ui, name, "v1.4.0", 400.0);
                 ui.add(
                     egui::TextEdit::multiline(message)
                         .hint_text(tr().tag_message())
@@ -1771,8 +1732,6 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 }
                 let taken = tag_exists(name.trim()).then(|| tr().tag_exists());
                 let ok = names::check(ui, name, NameKind::Ref, taken);
-                // Invio solo dal nome: nel messaggio (più righe) va a capo.
-                let enter = submitted(&edit);
                 submit_row(ui, tr().create(), ok, enter)
             }
             BranchDialog::DeleteTag { name, remote } => {
@@ -2021,42 +1980,25 @@ fn submodule_section(
                     SubmoduleState::NotInitialized => (Some(tr().sub_not_initialized()), muted),
                 };
                 let mut job = egui::text::LayoutJob::default();
-                RichText::new(s.path.display()).color(color).append_to(
-                    &mut job,
-                    ui.style(),
-                    egui::FontSelection::Default,
-                    egui::Align::Center,
-                );
+                append_text(&mut job, ui.style(), RichText::new(s.path.display()).color(color));
                 if let Some(note) = note {
-                    RichText::new(format!("  {note}")).small().color(color).append_to(
-                        &mut job,
-                        ui.style(),
-                        egui::FontSelection::Default,
-                        egui::Align::Center,
-                    );
+                    let note = RichText::new(format!("  {note}")).small().color(color);
+                    append_text(&mut job, ui.style(), note);
                 }
                 let dir = handle
                     .work_dir
                     .as_ref()
                     .map(|w| w.join(s.path.display().as_ref()));
                 let can_open = state != SubmoduleState::NotInitialized && dir.is_some();
-                let response = ui
-                    .add(
-                        egui::Label::new(job)
-                            .selectable(false)
-                            .truncate()
-                            .show_tooltip_when_elided(false)
-                            .sense(egui::Sense::click()),
+                let response = row_label(ui, job).on_hover_text(format!(
+                    "{}\n{}",
+                    s.path.display(),
+                    tr().sub_tooltip(
+                        s.url.as_deref().unwrap_or("—"),
+                        &short(s.recorded),
+                        &short(s.checked_out),
                     )
-                    .on_hover_text(format!(
-                        "{}\n{}",
-                        s.path.display(),
-                        tr().sub_tooltip(
-                            s.url.as_deref().unwrap_or("—"),
-                            &short(s.recorded),
-                            &short(s.checked_out),
-                        )
-                    ));
+                ));
                 let response = if can_open {
                     response.on_hover_cursor(egui::CursorIcon::PointingHand)
                 } else {
@@ -2895,8 +2837,7 @@ impl OpenRepo {
         let modal = modal(ctx, "stash-dialog", 460.0, |ui| {
             ui.heading(tr().stash_title());
             ui.label(tr().stash_intro());
-            let message = text_field(ui, &mut dialog.message, tr().stash_description_hint(), 440.0);
-            focus_on_open(&message);
+            let enter = first_field(ui, &mut dialog.message, tr().stash_description_hint(), 440.0);
             ui.checkbox(&mut dialog.include_untracked, tr().stash_include_untracked());
             ui.label(RichText::new(tr().stash_files()).small());
             let include_untracked = dialog.include_untracked;
@@ -2909,7 +2850,6 @@ impl OpenRepo {
             });
             let eligible = dialog.eligible().count();
             let selected = dialog.eligible().filter(|(_, on, _)| *on).count();
-            let enter = submitted(&message);
             let ok = selected > 0 && !busy;
             let answer = answer_row(ui, tr().cancel(), |ui| {
                 ui.add_enabled(ok, egui::Button::new(tr().stash_title()))
