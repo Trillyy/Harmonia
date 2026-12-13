@@ -28,8 +28,8 @@ use crate::repo_view::why_disabled;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, submitted};
 use crate::widgets::{
-    Answer, Place, answer_row, ask, busy_button, busy_small_button, closes, first_field, loaded, menu_item,
-    modal, submit_row, text_field, while_writing,
+    Answer, Place, answer_row, ask, busy_button, busy_small_button, closes, confirmed, first_field, loaded,
+    menu_item, modal, small_label, submit_row, text_field, while_writing,
 };
 
 /// Patch del file selezionato con quello che serve a mostrarla (diff con le parole cambiate, posizione di ogni
@@ -456,8 +456,7 @@ impl WorkingCopyView {
         self.colors = Arc::default();
         self.colors_theme = None;
         self.color_task = None;
-        self.lines = BTreeSet::new();
-        self.anchor = None;
+        self.clear_lines();
         self.helpers = None;
         self.helpers_task = None;
         self.confirm = None;
@@ -467,6 +466,19 @@ impl WorkingCopyView {
     /// Torna in uso per il repo appena riaperto.
     pub fn resume(&mut self, repo: RepoHandle) {
         self.repo = repo;
+    }
+
+    /// Nessuna riga del diff scelta.
+    fn clear_lines(&mut self) {
+        self.lines.clear();
+        self.anchor = None;
+    }
+
+    /// Tolto Amend: torna il messaggio scritto prima di attivarlo.
+    fn restore_draft(&mut self) {
+        if let Some(draft) = self.draft_before_amend.take() {
+            (self.subject, self.body) = draft;
+        }
     }
 
     /// Commit da scorciatoia (stesse condizioni del pulsante).
@@ -488,12 +500,7 @@ impl WorkingCopyView {
         }
         if sel.conflicted {
             // Il file con i marcatori si legge in background (nessuna I/O sul thread UI).
-            let full = self
-                .repo
-                .work_dir
-                .clone()
-                .unwrap_or_default()
-                .join(sel.path.display().as_ref());
+            let full = self.full_path(&sel.path);
             let task = Task::spawn("conflict-read", ctx, move || {
                 let bytes = std::fs::read(&full).map_err(|e| e.to_string())?;
                 String::from_utf8(bytes).map_err(|_| tr().wc_binary_or_not_utf8().to_owned())
@@ -531,8 +538,7 @@ impl WorkingCopyView {
             Ok((loaded, colors))
         });
         if self.selected.as_ref() != Some(&sel) {
-            self.lines.clear();
-            self.anchor = None;
+            self.clear_lines();
             self.patch = None;
         }
         self.selected = Some(sel.clone());
@@ -588,8 +594,7 @@ impl WorkingCopyView {
         } else {
             self.selected = None;
             self.patch = None;
-            self.lines.clear();
-            self.anchor = None;
+            self.clear_lines();
         }
     }
 
@@ -658,8 +663,7 @@ impl WorkingCopyView {
                     _ => (false, false),
                 };
                 if !same_lines {
-                    self.lines.clear();
-                    self.anchor = None;
+                    self.clear_lines();
                 }
                 // Patch identica (cambiava altro nel repo): si tiene quella mostrata, con i colori già calcolati.
                 if !same_patch {
@@ -896,7 +900,7 @@ impl WorkingCopyView {
                 let matches = |a: &str| needle.is_empty() || a.to_lowercase().contains(&needle);
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     if !saved.is_empty() {
-                        ui.label(RichText::new(tr().wc_co_author_saved()).small().color(muted));
+                        small_label(ui, tr().wc_co_author_saved(), muted);
                         for author in saved.iter().filter(|a| matches(a)) {
                             let button = ui.button(author.as_str());
                             if button.clicked() {
@@ -911,7 +915,7 @@ impl WorkingCopyView {
                         }
                         ui.separator();
                     }
-                    ui.label(RichText::new(tr().wc_co_author_history()).small().color(muted));
+                    small_label(ui, tr().wc_co_author_history(), muted);
                     match helpers {
                         None => {
                             ui.spinner();
@@ -967,11 +971,7 @@ impl WorkingCopyView {
         let mut save: Option<String> = None;
         let modal = modal(ctx, "co-author-dialog", 380.0, |ui| {
             ui.heading(tr().wc_co_author_new_title());
-            ui.label(
-                RichText::new(tr().wc_co_author_new_help())
-                    .small()
-                    .color(theme.ui.text_muted),
-            );
+            small_label(ui, tr().wc_co_author_new_help(), theme.ui.text_muted);
             ui.add_space(6.0);
             let enter = egui::Grid::new("co-author-fields")
                 .num_columns(2)
@@ -990,19 +990,11 @@ impl WorkingCopyView {
             let author = manual_co_author(name, email);
             let blank = name.trim().is_empty() && email.trim().is_empty();
             if !blank && author.is_none() {
-                ui.label(
-                    RichText::new(tr().wc_co_author_invalid())
-                        .small()
-                        .color(theme.ui.warning),
-                );
+                small_label(ui, tr().wc_co_author_invalid(), theme.ui.warning);
             } else if let Some(a) = &author
                 && is_saved(&crate::prefs::get().co_authors, a)
             {
-                ui.label(
-                    RichText::new(tr().wc_co_author_exists())
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
+                small_label(ui, tr().wc_co_author_exists(), theme.ui.text_muted);
             }
             ui.add_space(6.0);
             let answer = submit_row(ui, tr().wc_co_author_save(), author.is_some(), enter);
@@ -1614,11 +1606,7 @@ impl WorkingCopyView {
         text_field(ui, &mut self.subject, tr().wc_subject_hint(), f32::INFINITY);
         let len = self.subject.chars().count();
         if len > crate::prefs::get().subject_limit {
-            ui.label(
-                RichText::new(tr().wc_subject_too_long(len))
-                    .small()
-                    .color(theme.ui.warning),
-            );
+            small_label(ui, tr().wc_subject_too_long(len), theme.ui.warning);
         }
         // Un messaggio lungo scorre: il pulsante Commit e la lista dei file devono restare visibili.
         egui::ScrollArea::vertical()
@@ -1639,10 +1627,7 @@ impl WorkingCopyView {
             let unborn = matches!(status.head, Head::Unborn { .. });
             if unborn && self.amend {
                 self.amend = false;
-                if let Some((subject, body)) = self.draft_before_amend.take() {
-                    self.subject = subject;
-                    self.body = body;
-                }
+                self.restore_draft();
             }
             if ui
                 .add_enabled(!unborn, egui::Checkbox::new(&mut self.amend, "Amend"))
@@ -1656,10 +1641,7 @@ impl WorkingCopyView {
                     self.load_amend_message(&status.head, ctx);
                 } else {
                     self.amend_task = None;
-                    if let Some((subject, body)) = self.draft_before_amend.take() {
-                        self.subject = subject;
-                        self.body = body;
-                    }
+                    self.restore_draft();
                 }
             }
             let default = crate::prefs::get().signoff;
@@ -1678,11 +1660,7 @@ impl WorkingCopyView {
             .and_then(Option::as_deref)
             .is_some_and(|t| template_message(t) == normalize_message(&message));
         if template_unchanged {
-            ui.label(
-                RichText::new(tr().wc_template_unchanged())
-                    .small()
-                    .color(theme.ui.warning),
-            );
+            small_label(ui, tr().wc_template_unchanged(), theme.ui.warning);
         }
         // Perché non si può fare il commit adesso, se non si può.
         let blocked = if self.is_busy() {
@@ -1736,16 +1714,12 @@ impl WorkingCopyView {
             } else {
                 tr().n_staged_files(staged)
             };
-            ui.label(RichText::new(note).small().color(theme.ui.text_muted));
+            small_label(ui, note, theme.ui.text_muted);
         });
         if let Some(job) = &self.job {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(
-                    RichText::new(format!("{}…", job.label))
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
+                small_label(ui, format!("{}…", job.label), theme.ui.text_muted);
             });
         }
         if let Some((text, error)) = &self.message {
@@ -1784,14 +1758,8 @@ impl WorkingCopyView {
             } else {
                 tr().wc_unstaged()
             };
-            crate::layout::truncated_label(
-                ui,
-                RichText::new(sel.path.display())
-                    .strong()
-                    .color(theme.ui.text_strong),
-                110.0,
-            );
-            ui.label(RichText::new(side).small().color(muted));
+            crate::detail_view::path_title(ui, theme, &sel.path, 110.0);
+            small_label(ui, side, muted);
             if !self.lines.is_empty() {
                 ui.separator();
                 ui.label(RichText::new(tr().wc_chosen_lines(self.lines.len())).small());
@@ -1809,8 +1777,7 @@ impl WorkingCopyView {
                     }
                 }
                 if ui.button(tr().wc_deselect()).clicked() {
-                    self.lines.clear();
-                    self.anchor = None;
+                    self.clear_lines();
                 }
             }
         });
@@ -1907,18 +1874,14 @@ impl WorkingCopyView {
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
                         let Some(entry) = files.get(i) else {
-                            ui.label(RichText::new(tr().wc_folder_more(more)).small().color(muted));
+                            small_label(ui, tr().wc_folder_more(more), muted);
                             return;
                         };
                         let bytes = entry.path.as_bytes();
                         let name = String::from_utf8_lossy(bytes.get(skip..).unwrap_or(bytes));
                         if entry.repo {
                             ui.label(RichText::new(format!("{name}/")).color(muted));
-                            ui.label(
-                                RichText::new(tr().wc_nested_repo_entry())
-                                    .small()
-                                    .color(theme.ui.warning),
-                            );
+                            small_label(ui, tr().wc_nested_repo_entry(), theme.ui.warning);
                             return;
                         }
                         if ui
@@ -1928,7 +1891,7 @@ impl WorkingCopyView {
                             open = Some(entry.path.clone());
                         }
                         if let Some(size) = entry.size {
-                            ui.label(RichText::new(tr().detail_bytes(size)).small().color(muted));
+                            small_label(ui, tr().detail_bytes(size), muted);
                         }
                     });
                 }
@@ -1972,8 +1935,7 @@ impl WorkingCopyView {
             PatchTarget::Unstage => "Unstage",
             PatchTarget::Discard => tr().wc_discard(),
         };
-        self.lines.clear();
-        self.anchor = None;
+        self.clear_lines();
         self.submit(label, false, ctx, move |b, r| b.apply_patch(r, bytes, target));
     }
 
@@ -2204,13 +2166,9 @@ impl WorkingCopyView {
                 busy_button(ui, busy, tr().wc_discard()).clicked()
             })
         });
-        let Some(answer) = answer else { return };
-        let Some(confirm) = self.confirm.take() else {
+        let Some(confirm) = confirmed(&mut self.confirm, answer) else {
             return;
         };
-        if answer == Answer::Cancel {
-            return;
-        }
         match confirm {
             Confirm::DiscardFiles { tracked, untracked } => {
                 self.submit(tr().wc_discard(), false, ctx, move |b, r| {
@@ -2219,8 +2177,7 @@ impl WorkingCopyView {
                 });
             }
             Confirm::DiscardPatch { patch, .. } => {
-                self.lines.clear();
-                self.anchor = None;
+                self.clear_lines();
                 self.submit(tr().wc_discard(), false, ctx, move |b, r| {
                     b.apply_patch(r, patch, PatchTarget::Discard)
                 });
@@ -2282,16 +2239,8 @@ impl WorkingCopyView {
         let busy = self.is_busy();
         let path = sel.path.clone();
         crate::layout::wrapped_header(ui, |ui| {
-            crate::layout::truncated_label(
-                ui,
-                RichText::new(path.display()).strong().color(theme.ui.text_strong),
-                90.0,
-            );
-            ui.label(
-                RichText::new(tr().conflict_in_conflict())
-                    .small()
-                    .color(theme.status.conflict),
-            );
+            crate::detail_view::path_title(ui, theme, &path, 90.0);
+            small_label(ui, tr().conflict_in_conflict(), theme.status.conflict);
         });
         crate::layout::wrapped_header(ui, |ui| {
             if busy_button(ui, busy, tr().conflict_all_ours())
@@ -2487,11 +2436,7 @@ impl WorkingCopyView {
     }
 
     fn full_path(&self, path: &GitPath) -> std::path::PathBuf {
-        self.repo
-            .work_dir
-            .clone()
-            .unwrap_or_default()
-            .join(path.display().as_ref())
+        path.in_dir(self.repo.work_dir.as_deref().unwrap_or(std::path::Path::new("")))
     }
 }
 
@@ -2505,8 +2450,7 @@ fn conflict_side(
     active: bool,
     color: Color32,
 ) {
-    ui.label(RichText::new(label).small().color(color))
-        .on_hover_text(help);
+    small_label(ui, label, color).on_hover_text(help);
     let fill = if active {
         theme.ui.selection_bg
     } else {

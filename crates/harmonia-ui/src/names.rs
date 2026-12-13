@@ -1,6 +1,6 @@
 //! Nomi di branch, tag e remote: regole di git e spiegazione sotto il campo quando un nome non va bene.
 
-use egui::RichText;
+use crate::widgets::small_label;
 use harmonia_i18n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub fn check(ui: &mut egui::Ui, name: &str, kind: NameKind, taken: Option<&str>)
     };
     if let Some(problem) = problem {
         let warning = harmonia_theme::current(ui.ctx()).ui.warning;
-        ui.label(RichText::new(problem).small().color(warning));
+        small_label(ui, problem, warning);
     }
     problem.is_none()
 }

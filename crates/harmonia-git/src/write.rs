@@ -138,7 +138,7 @@ pub(crate) fn working_patch(
 ) -> Result<FilePatch, GitError> {
     let dir = work_dir(repo)?;
     if untracked {
-        let full = dir.join(path.display().as_ref());
+        let full = path.in_dir(dir);
         if full.is_dir() {
             let whole = if full.join(".git").exists() {
                 Whole::NestedRepo
@@ -240,7 +240,7 @@ fn untracked_folder(dir: &Path, path: &GitPath) -> Result<Whole, GitError> {
             let repo = name.ends_with(b"/");
             let path = GitPath::new(name.strip_suffix(b"/").unwrap_or(name).to_vec());
             let size = (!repo)
-                .then(|| std::fs::metadata(dir.join(path.display().as_ref())).ok())
+                .then(|| std::fs::metadata(path.in_dir(dir)).ok())
                 .flatten()
                 .map(|m| m.len());
             FolderEntry { path, size, repo }

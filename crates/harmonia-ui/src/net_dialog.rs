@@ -11,7 +11,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::bulk::RepoOp;
 
 use crate::task::Task;
-use crate::widgets::{Answer, menu_item, modal, pull_mode_choice, submit_row, text_field};
+use crate::widgets::{Answer, menu_item, modal, pull_mode_choice, small_label, submit_row, text_field};
 
 const PICKER_HEIGHT: f32 = 300.0;
 const TABLE_HEIGHT: f32 = 260.0;
@@ -272,11 +272,7 @@ impl NetDialog {
                         pull_mode_choice(ui, mode, labels);
                     }
                     if others_selected {
-                        ui.label(
-                            RichText::new(tr().net_others_ff_only())
-                                .small()
-                                .color(theme.ui.text_muted),
-                        );
+                        small_label(ui, tr().net_others_ff_only(), theme.ui.text_muted);
                     }
                 }
                 Kind::Push { force } => {
@@ -372,11 +368,7 @@ impl NetDialog {
                                 let r = ui.horizontal(|ui| {
                                     ui.label(name);
                                     if row.is_current {
-                                        ui.label(
-                                            RichText::new(tr().net_current())
-                                                .small()
-                                                .color(theme.ui.text_muted),
-                                        );
+                                        small_label(ui, tr().net_current(), theme.ui.text_muted);
                                     }
                                 });
                                 if let Some(u) = &row.upstream {
@@ -514,7 +506,7 @@ fn status_ui(
     known: bool,
 ) {
     let muted = |ui: &mut egui::Ui, text: &str| {
-        ui.label(RichText::new(text).small().color(theme.ui.text_muted));
+        small_label(ui, text, theme.ui.text_muted);
     };
     if !known && !row.remote_branch.trim().is_empty() {
         muted(
@@ -546,7 +538,7 @@ fn status_ui(
         ui.label(count(Icon::Behind, d.behind, theme.status.behind))
             .on_hover_text(tr().commits_to_pull(d.behind as usize));
         if !row.is_current && d.ahead > 0 {
-            ui.label(RichText::new(tr().net_not_ff()).small().color(theme.ui.warning));
+            small_label(ui, tr().net_not_ff(), theme.ui.warning);
         }
     } else {
         ui.label(count(Icon::Ahead, d.ahead, theme.status.ahead))

@@ -22,7 +22,7 @@ use crate::history_view::{Column, CommitCells, header, place};
 use crate::list_nav;
 use crate::rows::RowArea;
 use crate::task::Task;
-use crate::widgets::text_field;
+use crate::widgets::{small_label, text_field};
 
 const MAX_HITS: usize = 1000;
 const MAX_BODY_HITS_PER_REPO: usize = 200;
@@ -73,6 +73,49 @@ struct Row {
     commit: CommitSummary,
 }
 
+/// Commit letti con git da più repo, dal più recente: ricerca nel corpo e timeline.
+#[derive(Debug, Default)]
+struct Found {
+    rows: Vec<Row>,
+    failures: Failures,
+    /// Repo con più commit del limite.
+    capped: usize,
+}
+
+impl Found {
+    /// Aggiunge gli esiti arrivati, al più `limit` commit per repo.
+    fn collect(&mut self, pending: &mut Pending<Vec<CommitSummary>>, limit: usize) {
+        let mut grew = false;
+        for (repo, outcome) in pending.drain() {
+            match outcome {
+                Outcome::Ok(commits) => {
+                    grew |= !commits.is_empty();
+                    self.capped += usize::from(commits.len() > limit);
+                    self.rows
+                        .extend(commits.into_iter().take(limit).map(|commit| Row {
+                            repo: repo.clone(),
+                            commit,
+                        }));
+                }
+                Outcome::Failed(e) => {
+                    self.failures.insert(repo.path.clone(), e);
+                }
+                Outcome::Skipped(_) => {}
+            }
+        }
+        // Solo quando arriva qualcosa: si passa di qui a ogni frame, anche a lettura finita.
+        if grew {
+            self.rows.sort_by_key(|r| std::cmp::Reverse(r.commit.time));
+        }
+    }
+
+    /// Repo letti solo in parte o per niente.
+    fn notes(&self, ui: &mut egui::Ui, theme: &Theme, limit: usize) {
+        capped_note(ui, theme, self.capped, limit);
+        failures_note(ui, theme, &self.failures);
+    }
+}
+
 #[derive(Debug)]
 pub struct SearchView {
     backend: Arc<dyn GitBackend>,
@@ -104,12 +147,9 @@ pub struct SearchView {
     /// Testo cambiato, da cercare nel corpo dopo [`BODY_DEBOUNCE`].
     body_edited: Option<Instant>,
     body: Option<(String, Pending<Vec<CommitSummary>>)>,
-    body_hits: Vec<Row>,
+    body_found: Found,
     /// L'ultimo clic è stato nei risultati del corpo: le frecce valgono per quella lista.
     body_active: bool,
-    body_failures: Failures,
-    /// Repo con più risultati di [`MAX_BODY_HITS_PER_REPO`].
-    body_capped: usize,
     /// Intervallo della timeline: giorni dal 1970 nell'ora locale, estremi inclusi.
     timeline_from: i64,
     timeline_to: i64,
@@ -117,10 +157,7 @@ pub struct SearchView {
     /// nuovo.
     timeline_today: i64,
     timeline: Option<Pending<Vec<CommitSummary>>>,
-    timeline_rows: Vec<Row>,
-    timeline_failures: Failures,
-    /// Repo con più commit di [`TIMELINE_PER_REPO`] nell'intervallo.
-    timeline_capped: usize,
+    timeline_found: Found,
     timeline_loaded: bool,
 }
 
@@ -151,17 +188,13 @@ impl SearchView {
             body_enabled: false,
             body_edited: None,
             body: None,
-            body_hits: Vec::new(),
+            body_found: Found::default(),
             body_active: false,
-            body_failures: Failures::new(),
-            body_capped: 0,
             timeline_from: today - TIMELINE_DEFAULT_DAYS,
             timeline_to: today,
             timeline_today: today,
             timeline: None,
-            timeline_rows: Vec::new(),
-            timeline_failures: Failures::new(),
-            timeline_capped: 0,
+            timeline_found: Found::default(),
             timeline_loaded: false,
         }
     }
@@ -172,8 +205,8 @@ impl SearchView {
         if !self.entries.iter().all(|e| kept(&e.path)) {
             // Repo tolti: i loro commit non devono restare tra i risultati.
             self.stale = true;
-            self.body_hits.retain(|r| kept(&r.repo.path));
-            self.body_failures.retain(|p, _| kept(p));
+            self.body_found.rows.retain(|r| kept(&r.repo.path));
+            self.body_found.failures.retain(|p, _| kept(p));
             self.index_failures.retain(|p, _| kept(p));
         }
         self.indices.retain(|p, _| kept(p));
@@ -320,57 +353,10 @@ impl SearchView {
             ctx.request_repaint_after(BODY_DEBOUNCE);
         }
         if let Some((_, pending)) = &mut self.body {
-            let mut grew = false;
-            for (repo, outcome) in pending.drain() {
-                match outcome {
-                    Outcome::Ok(commits) => {
-                        grew |= !commits.is_empty();
-                        self.body_capped += usize::from(commits.len() > MAX_BODY_HITS_PER_REPO);
-                        self.body_hits
-                            .extend(
-                                commits
-                                    .into_iter()
-                                    .take(MAX_BODY_HITS_PER_REPO)
-                                    .map(|commit| Row {
-                                        repo: repo.clone(),
-                                        commit,
-                                    }),
-                            );
-                    }
-                    Outcome::Failed(e) => {
-                        self.body_failures.insert(repo.path.clone(), e);
-                    }
-                    Outcome::Skipped(_) => {}
-                }
-            }
-            // Solo quando arriva qualcosa: la ricerca resta qui anche finita, e `poll` gira a ogni frame.
-            if grew {
-                self.body_hits.sort_by_key(|r| std::cmp::Reverse(r.commit.time));
-            }
+            self.body_found.collect(pending, MAX_BODY_HITS_PER_REPO);
         }
         if let Some(pending) = &mut self.timeline {
-            let mut grew = false;
-            for (repo, outcome) in pending.drain() {
-                match outcome {
-                    Outcome::Ok(commits) => {
-                        grew |= !commits.is_empty();
-                        self.timeline_capped += usize::from(commits.len() > TIMELINE_PER_REPO);
-                        self.timeline_rows
-                            .extend(commits.into_iter().take(TIMELINE_PER_REPO).map(|commit| Row {
-                                repo: repo.clone(),
-                                commit,
-                            }));
-                    }
-                    Outcome::Failed(e) => {
-                        self.timeline_failures.insert(repo.path.clone(), e);
-                    }
-                    Outcome::Skipped(_) => {}
-                }
-            }
-            if grew {
-                self.timeline_rows
-                    .sort_by_key(|r| std::cmp::Reverse(r.commit.time));
-            }
+            self.timeline_found.collect(pending, TIMELINE_PER_REPO);
             if pending.finished() {
                 self.timeline = None;
             }
@@ -382,9 +368,7 @@ impl SearchView {
         if let Some((_, pending)) = self.body.take() {
             pending.bulk.cancel();
         }
-        self.body_hits.clear();
-        self.body_failures.clear();
-        self.body_capped = 0;
+        self.body_found = Found::default();
     }
 
     /// Ricerca nel corpo dei messaggi con git, sui repo che passano `repo:`.
@@ -425,9 +409,7 @@ impl SearchView {
         }
         let since = harmonia_i18n::local_day_start(self.timeline_from);
         let until = harmonia_i18n::local_day_start(self.timeline_to + 1) - 1;
-        self.timeline_rows.clear();
-        self.timeline_failures.clear();
-        self.timeline_capped = 0;
+        self.timeline_found = Found::default();
         self.timeline_loaded = true;
         let ctx = ctx.clone();
         let op = search::timeline_op(Arc::clone(&self.backend), since, until, TIMELINE_PER_REPO + 1);
@@ -495,7 +477,7 @@ impl SearchView {
             if !self.indexing.is_empty() || self.search_task.is_some() {
                 ui.spinner();
             }
-            ui.label(RichText::new(status).small().color(muted));
+            small_label(ui, status, muted);
             failures_note(ui, theme, &self.index_failures);
         });
         if let Some(text) = &self.searched {
@@ -514,8 +496,9 @@ impl SearchView {
         }
         // Con la ricerca nel corpo le liste sono due: la prima non deve spingere l'altra fuori dalla finestra.
         let share = if self.body.is_some() { 0.5 } else { 1.0 };
-        let body_keys =
-            self.body.is_some() && !self.body_hits.is_empty() && (self.body_active || self.hits.is_empty());
+        let body_keys = self.body.is_some()
+            && !self.body_found.rows.is_empty()
+            && (self.body_active || self.hits.is_empty());
         let hits = results_table(ui, theme, "search-hits", &self.hits, share, !body_keys);
         if hits.clicked {
             self.body_active = false;
@@ -528,11 +511,10 @@ impl SearchView {
                 if running {
                     ui.spinner();
                 }
-                ui.label(RichText::new(tr().search_body_results(text, self.body_hits.len())).strong());
-                capped_note(ui, theme, self.body_capped, MAX_BODY_HITS_PER_REPO);
-                failures_note(ui, theme, &self.body_failures);
+                ui.label(RichText::new(tr().search_body_results(text, self.body_found.rows.len())).strong());
+                self.body_found.notes(ui, theme, MAX_BODY_HITS_PER_REPO);
             });
-            let hits = results_table(ui, theme, "body-hits", &self.body_hits, 1.0, body_keys);
+            let hits = results_table(ui, theme, "body-hits", &self.body_found.rows, 1.0, body_keys);
             if hits.clicked {
                 self.body_active = true;
             }
@@ -574,29 +556,24 @@ impl SearchView {
             if self.timeline.is_some() {
                 ui.spinner();
             }
-            ui.label(
-                RichText::new(tr().timeline_summary(self.timeline_rows.len()))
-                    .small()
-                    .color(theme.ui.text_muted),
+            small_label(
+                ui,
+                tr().timeline_summary(self.timeline_found.rows.len()),
+                theme.ui.text_muted,
             );
-            capped_note(ui, theme, self.timeline_capped, TIMELINE_PER_REPO);
-            failures_note(ui, theme, &self.timeline_failures);
+            self.timeline_found.notes(ui, theme, TIMELINE_PER_REPO);
         });
         if changed || !self.timeline_loaded {
             self.start_timeline(&ctx);
         }
-        results_table(ui, theme, "timeline", &self.timeline_rows, 1.0, true).open
+        results_table(ui, theme, "timeline", &self.timeline_found.rows, 1.0, true).open
     }
 }
 
 /// Di quanti repo si vedono solo i commit più recenti, per il limite `limit`.
 fn capped_note(ui: &mut egui::Ui, theme: &Theme, repos: usize, limit: usize) {
     if repos > 0 {
-        ui.label(
-            RichText::new(tr().search_capped(repos, limit))
-                .small()
-                .color(theme.ui.warning),
-        );
+        small_label(ui, tr().search_capped(repos, limit), theme.ui.warning);
     }
 }
 
@@ -605,12 +582,7 @@ fn failures_note(ui: &mut egui::Ui, theme: &Theme, failures: &Failures) {
     if failures.is_empty() {
         return;
     }
-    ui.label(
-        RichText::new(tr().search_unreadable(failures.len()))
-            .small()
-            .color(theme.ui.warning),
-    )
-    .on_hover_ui(|ui| {
+    small_label(ui, tr().search_unreadable(failures.len()), theme.ui.warning).on_hover_ui(|ui| {
         for (path, error) in failures {
             ui.label(RichText::new(path.display().to_string()).strong());
             ui.label(error);
@@ -668,10 +640,7 @@ fn results_table(
         let height = (ui.available_height() * share).max(row_h * 5.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         header(ui, theme, &Column::WORKSPACE, &columns);
-        let mut area = egui::ScrollArea::vertical();
-        if let Some(offset) = scroll_to {
-            area = area.vertical_scroll_offset(offset);
-        }
+        let area = list_nav::scroll_to(egui::ScrollArea::vertical(), scroll_to);
         let output = area
             .max_height((height - ui.min_rect().height()).max(row_h))
             .auto_shrink([false, true])

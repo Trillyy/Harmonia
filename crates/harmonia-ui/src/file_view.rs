@@ -12,7 +12,7 @@ use harmonia_theme::Theme;
 use crate::diff_pane::DiffPane;
 use crate::list_nav;
 use crate::task::Task;
-use crate::widgets::{Place, loaded};
+use crate::widgets::{Place, loaded, small_label};
 
 /// Commit mostrati al massimo nella history di un file.
 const HISTORY_LIMIT: usize = 5000;
@@ -210,11 +210,7 @@ impl FileView {
             if self.tab == FileTab::Blame
                 && let Some(at) = &self.at
             {
-                ui.label(
-                    RichText::new(tr().file_blame_at(&at.short(8)))
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
+                small_label(ui, tr().file_blame_at(&at.short(8)), theme.ui.text_muted);
             }
         });
         self.ensure_loaded(&ctx);
@@ -238,7 +234,7 @@ impl FileView {
             } else {
                 tr().n_commits(history.len())
             };
-            ui.label(RichText::new(count).small().color(muted));
+            small_label(ui, count, muted);
             let (pad_x, pad_y, gap) = (8.0, 5.0, 2.0);
             let body_h = ui.text_style_height(&egui::TextStyle::Body);
             let small_h = ui.text_style_height(&egui::TextStyle::Small);
@@ -251,9 +247,7 @@ impl FileView {
                     && Some(i) != current
                 {
                     clicked = Some(history[i].commit.id);
-                    if let Some(offset) = self.view.offset_to_show(i, pitch) {
-                        area = area.vertical_scroll_offset(offset);
-                    }
+                    area = list_nav::scroll_to(area, self.view.offset_to_show(i, pitch));
                 }
             }
             let output = area

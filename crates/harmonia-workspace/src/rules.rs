@@ -31,6 +31,10 @@ impl<T> From<Skip> for Outcome<T> {
     }
 }
 
+fn skip<T, E: From<Skip>>(why: &str) -> Result<T, E> {
+    Err(Skip::from(why).into())
+}
+
 /// Cosa fare nei repo dove il branch richiesto non esiste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MissingBranch {
@@ -55,19 +59,19 @@ pub fn folder(entry: &RepoEntry, present: bool) -> Result<(), Skip> {
     if present {
         Ok(())
     } else if entry.url.is_some() {
-        Err(tr().out_missing_to_clone().into())
+        skip(tr().out_missing_to_clone())
     } else {
-        Err(tr().out_missing_folder().into())
+        skip(tr().out_missing_folder())
     }
 }
 
 /// Niente operazioni in corso, conflitti o (con `skip_dirty`) modifiche locali.
 fn ready(st: &RepoStatus, skip_dirty: bool) -> Result<(), Skip> {
     if st.in_progress.is_some() || st.conflicts() > 0 {
-        return Err(tr().out_operation_or_conflicts().into());
+        return skip(tr().out_operation_or_conflicts());
     }
     if skip_dirty && st.is_dirty() {
-        return Err(tr().out_local_changes().into());
+        return skip(tr().out_local_changes());
     }
     Ok(())
 }
@@ -83,10 +87,10 @@ fn has_remote(names: &BranchNames, remote: &str) -> Result<(), Skip> {
 /// `from_head`: il branch parte dal commit corrente, che quindi deve esistere.
 pub fn create_branch(names: &BranchNames, head: &Head, name: &str, from_head: bool) -> Result<(), Skip> {
     if names.has_local(name) {
-        return Err(tr().out_branch_exists().into());
+        return skip(tr().out_branch_exists());
     }
     if from_head && matches!(head, Head::Unborn { .. }) {
-        return Err(tr().out_no_commits_repo().into());
+        return skip(tr().out_no_commits_repo());
     }
     Ok(())
 }
@@ -99,7 +103,7 @@ pub fn checkout<N: Borrow<BranchNames>, E: From<Skip>>(
     skip_dirty: bool,
 ) -> Result<CheckoutFrom, E> {
     if st.head.branch_name() == Some(name) {
-        return Err(Skip::from(tr().out_already_active()).into());
+        return skip(tr().out_already_active());
     }
     ready(st, skip_dirty)?;
     let names = names()?;
@@ -111,7 +115,7 @@ pub fn checkout<N: Borrow<BranchNames>, E: From<Skip>>(
     } else if missing == MissingBranch::CreateFromHead {
         Ok(CheckoutFrom::Head)
     } else {
-        Err(Skip::from(tr().out_branch_missing()).into())
+        skip(tr().out_branch_missing())
     }
 }
 
@@ -122,10 +126,10 @@ pub fn delete_branch<N: Borrow<BranchNames>, E: From<Skip>>(
     name: &str,
 ) -> Result<(), E> {
     if head.branch_name() == Some(name) {
-        return Err(Skip::from(tr().out_current_branch()).into());
+        return skip(tr().out_current_branch());
     }
     if !names()?.borrow().has_local(name) {
-        return Err(Skip::from(tr().out_branch_missing()).into());
+        return skip(tr().out_branch_missing());
     }
     Ok(())
 }
@@ -156,14 +160,14 @@ pub fn merge<N: Borrow<BranchNames>, E: From<Skip>>(
     skip_dirty: bool,
 ) -> Result<String, E> {
     match &st.head {
-        Head::Detached(_) => return Err(Skip::from(tr().out_detached_head()).into()),
-        Head::Unborn { .. } => return Err(Skip::from(tr().out_no_commits_repo()).into()),
+        Head::Detached(_) => return skip(tr().out_detached_head()),
+        Head::Unborn { .. } => return skip(tr().out_no_commits_repo()),
         Head::Branch { .. } => {}
     }
     let source =
         merge_source(names()?.borrow(), name).ok_or_else(|| Skip::from(tr().out_branch_missing()))?;
     if st.head.branch_name() == Some(source.as_str()) {
-        return Err(Skip::from(tr().out_current_branch()).into());
+        return skip(tr().out_current_branch());
     }
     ready(st, skip_dirty)?;
     Ok(source)
@@ -185,7 +189,7 @@ pub fn pull<N: Borrow<BranchNames>, E: From<Skip>>(
             has_remote(names()?.borrow(), r)?;
             Some(RemoteTarget::new(r, branch))
         }
-        None if st.upstream.is_none() => return Err(Skip::from(tr().out_no_upstream()).into()),
+        None if st.upstream.is_none() => return skip(tr().out_no_upstream()),
         None => None,
     };
     ready(st, skip_dirty)?;
@@ -210,8 +214,8 @@ pub fn push<N: Borrow<BranchNames>, E: From<Skip>>(
     set_upstream: bool,
 ) -> Result<PushTo, E> {
     let branch = match &st.head {
-        Head::Detached(_) => return Err(Skip::from(tr().out_detached_head()).into()),
-        Head::Unborn { .. } => return Err(Skip::from(tr().out_no_commit()).into()),
+        Head::Detached(_) => return skip(tr().out_detached_head()),
+        Head::Unborn { .. } => return skip(tr().out_no_commit()),
         Head::Branch { name, .. } => name.as_str(),
     };
     if let Some(r) = remote {
@@ -222,7 +226,7 @@ pub fn push<N: Borrow<BranchNames>, E: From<Skip>>(
         return Ok(PushTo::Upstream(Upstream::target(upstream)));
     }
     if !set_upstream {
-        return Err(Skip::from(tr().out_no_upstream()).into());
+        return skip(tr().out_no_upstream());
     }
     let names = names()?;
     let r = names
@@ -237,7 +241,7 @@ pub fn push<N: Borrow<BranchNames>, E: From<Skip>>(
 pub fn stage_all(st: &RepoStatus) -> Result<usize, Skip> {
     ready(st, false)?;
     match st.files.iter().filter(|f| f.unstaged.is_some()).count() {
-        0 => Err(tr().out_nothing_to_stage().into()),
+        0 => skip(tr().out_nothing_to_stage()),
         n => Ok(n),
     }
 }
@@ -245,10 +249,10 @@ pub fn stage_all(st: &RepoStatus) -> Result<usize, Skip> {
 /// Quanti file in stage finiscono nel commit.
 pub fn commit(st: &RepoStatus) -> Result<usize, Skip> {
     if st.conflicts() > 0 {
-        return Err(tr().out_conflicts_to_resolve().into());
+        return skip(tr().out_conflicts_to_resolve());
     }
     match st.files.iter().filter(|f| f.staged.is_some()).count() {
-        0 => Err(tr().out_nothing_staged().into()),
+        0 => skip(tr().out_nothing_staged()),
         n => Ok(n),
     }
 }
@@ -256,10 +260,10 @@ pub fn commit(st: &RepoStatus) -> Result<usize, Skip> {
 /// Il tag va sul commit corrente, che quindi deve esistere.
 pub fn tag(names: &BranchNames, head: &Head, name: &str) -> Result<(), Skip> {
     if names.has_tag(name) {
-        return Err(tr().out_tag_exists().into());
+        return skip(tr().out_tag_exists());
     }
     if matches!(head, Head::Unborn { .. }) {
-        return Err(tr().out_no_commits_repo().into());
+        return skip(tr().out_no_commits_repo());
     }
     Ok(())
 }
@@ -268,13 +272,13 @@ pub fn delete_tag(names: &BranchNames, name: &str) -> Result<(), Skip> {
     if names.has_tag(name) {
         Ok(())
     } else {
-        Err(tr().out_tag_missing().into())
+        skip(tr().out_tag_missing())
     }
 }
 
 pub fn add_remote(names: &BranchNames, name: &str) -> Result<(), Skip> {
     if names.remotes.iter().any(|r| r == name) {
-        Err(tr().out_remote_exists().into())
+        skip(tr().out_remote_exists())
     } else {
         Ok(())
     }
@@ -289,6 +293,6 @@ pub fn clone_url(entry: &RepoEntry, free: impl FnOnce() -> bool) -> Result<&str,
     if free() {
         Ok(url)
     } else {
-        Err(tr().out_folder_exists().into())
+        skip(tr().out_folder_exists())
     }
 }

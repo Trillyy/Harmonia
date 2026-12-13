@@ -419,6 +419,20 @@ fn parse_oid(hex: &str) -> Option<Oid> {
     Oid::from_bytes(&bytes?)
 }
 
+/// Formato delle righe di `git log` lette da [`log_commit`].
+const LOG_FORMAT: &str = "%H%x00%an%x00%ct%x00%s";
+
+fn log_commit(line: &str) -> Option<CommitSummary> {
+    let mut f = line.split('\0');
+    let (sha, author, time, summary) = (f.next()?, f.next()?, f.next()?, f.next()?);
+    Some(CommitSummary {
+        id: parse_oid(sha)?,
+        summary: summary.to_owned(),
+        author: author.to_owned(),
+        time: time.parse().unwrap_or_default(),
+    })
+}
+
 /// Commit di tutti i ref che hanno modificato `path` (vedi [`crate::GitBackend::commits_touching`]).
 pub(crate) fn commits_touching(repo: &RepoHandle, path: &str, cancel: &Cancel) -> Result<Vec<Oid>, GitError> {
     let dir = repo_dir(repo);
@@ -437,6 +451,7 @@ pub(crate) fn file_history(
     limit: usize,
 ) -> Result<Vec<FileCommit>, GitError> {
     let max = format!("--max-count={limit}");
+    let format = format!("--format=%x01{LOG_FORMAT}");
     let spec = path.display().into_owned();
     let rev = at.map(ToString::to_string);
     let mut args = vec![
@@ -446,7 +461,7 @@ pub(crate) fn file_history(
         "--follow",
         &max,
         "--name-only",
-        "--format=%x01%H%x00%an%x00%ct%x00%s",
+        &format,
         "HEAD",
     ];
     args.extend(rev.as_deref());
@@ -455,22 +470,12 @@ pub(crate) fn file_history(
     let mut result = Vec::new();
     for record in text.split('\u{1}').filter(|r| !r.trim().is_empty()) {
         let mut lines = record.lines();
-        let header = lines.next().unwrap_or_default();
-        let mut fields = header.split('\0');
-        let (Some(sha), Some(author), Some(time), Some(summary)) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
+        let Some(commit) = lines.next().and_then(log_commit) else {
             continue;
         };
-        let Some(id) = parse_oid(sha) else { continue };
         let file = lines.map(str::trim).find(|l| !l.is_empty()).unwrap_or(&spec);
         result.push(FileCommit {
-            commit: CommitSummary {
-                id,
-                summary: summary.to_owned(),
-                author: author.to_owned(),
-                time: time.parse().unwrap_or_default(),
-            },
+            commit,
             path: GitPath::new(file.as_bytes().to_vec()),
         });
     }
@@ -548,19 +553,8 @@ pub(crate) fn grep_log(
     let dir = repo_dir(repo);
     let mut args = vec!["log", "--all", "-i", "-F", "--all-match"];
     args.extend(patterns.iter().map(String::as_str));
-    args.extend([max.as_str(), "--format=%H%x00%an%x00%ct%x00%s"]);
+    let format = format!("--format={LOG_FORMAT}");
+    args.extend([max.as_str(), format.as_str()]);
     let out = run(&dir, &args, &mut Net::new(GREP_TIMEOUT, cancel, &mut |_| {}))?;
-    Ok(out
-        .lines()
-        .filter_map(|line| {
-            let mut f = line.split('\0');
-            let (sha, author, time, summary) = (f.next()?, f.next()?, f.next()?, f.next()?);
-            Some(CommitSummary {
-                id: parse_oid(sha)?,
-                summary: summary.to_owned(),
-                author: author.to_owned(),
-                time: time.parse().unwrap_or_default(),
-            })
-        })
-        .collect())
+    Ok(out.lines().filter_map(log_commit).collect())
 }

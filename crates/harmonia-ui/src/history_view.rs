@@ -20,7 +20,7 @@ use harmonia_workspace::RepoEntry;
 use crate::history_filter::HistoryFilter;
 use crate::list_nav;
 use crate::rows::{HeaderArea, Resize, RowArea, column_separator};
-use crate::widgets::{menu_item, while_writing};
+use crate::widgets::{menu_item, small_label, while_writing};
 
 /// Ricaricamento in corso: la lista mostrata resta quella di prima finché questo non ha letto abbastanza righe da
 /// prenderne il posto senza spostare la vista.
@@ -370,10 +370,7 @@ impl HistoryView {
             ui.spacing_mut().item_spacing.y = 0.0;
             header(ui, theme, &Column::HISTORY, &columns);
             let output = {
-                let mut area = egui::ScrollArea::vertical();
-                if let Some(offset) = scroll_to {
-                    area = area.vertical_scroll_offset(offset);
-                }
+                let mut area = list_nav::scroll_to(egui::ScrollArea::vertical(), scroll_to);
                 if let Some(offset) = self.bench_offset {
                     #[allow(clippy::cast_precision_loss)]
                     let content = (len.max(1) as f32 * row_h - 800.0).max(1.0);
@@ -935,7 +932,7 @@ pub(crate) fn header(ui: &mut egui::Ui, theme: &Theme, set: &[Column], columns: 
         }
     }
     response.context_menu(|ui| {
-        ui.label(RichText::new(tr().hist_col_columns()).small().color(muted));
+        small_label(ui, tr().hist_col_columns(), muted);
         for &column in set {
             let mut shown = !crate::layout::hidden(&ctx, column.key());
             if ui.checkbox(&mut shown, column.title()).changed() {

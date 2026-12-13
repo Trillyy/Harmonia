@@ -13,7 +13,7 @@ use harmonia_theme::Theme;
 
 use crate::list_nav;
 use crate::task::Task;
-use crate::widgets::{Place, loaded, menu_item, while_writing};
+use crate::widgets::{Place, loaded, menu_item, small_label, while_writing};
 
 /// Voci lette: le più vecchie servono di rado e la lettura resta istantanea.
 const LIMIT: usize = 500;
@@ -107,7 +107,7 @@ impl ReflogView {
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme, busy: bool) -> Option<ReflogAction> {
         let muted = theme.ui.text_muted;
-        ui.label(RichText::new(tr().reflog_intro()).small().color(muted));
+        small_label(ui, tr().reflog_intro(), muted);
         ui.add_space(4.0);
         let entries = loaded(ui, theme, &self.entries, tr().reflog_loading(), Place::Panel)?;
         if entries.is_empty() {
@@ -150,7 +150,7 @@ impl ReflogView {
                     tr().reflog_message(),
                 ] {
                     header.col(|ui| {
-                        ui.label(RichText::new(title).small().color(muted));
+                        small_label(ui, title, muted);
                     });
                 }
             })

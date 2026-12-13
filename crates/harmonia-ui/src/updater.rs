@@ -18,6 +18,7 @@ use harmonia_update::{Available, Downloaded, InstallKind};
 use crate::icons::Icon;
 use crate::task::Task;
 use crate::toast::{self, Toasts};
+use crate::widgets::small_label;
 
 const AUTO_DELAY: Duration = Duration::from_secs(5);
 const AUTO_INTERVAL: i64 = 24 * 60 * 60;
@@ -287,7 +288,7 @@ impl Updater {
                         ui.add_space(8.0);
                         let kind = harmonia_update::install_kind();
                         if kind == InstallKind::Manual {
-                            ui.label(RichText::new(tr().update_manual_note()).small().color(muted));
+                            small_label(ui, tr().update_manual_note(), muted);
                             ui.add_space(4.0);
                         }
                         ui.horizontal(|ui| {
@@ -394,7 +395,7 @@ fn open_page_button(ui: &mut egui::Ui) {
 /// Cosa non è riuscito, con il dettaglio dell'errore sotto.
 fn error_label(ui: &mut egui::Ui, theme: &Theme, title: &str, detail: &str) {
     ui.label(RichText::new(title).color(theme.ui.error));
-    ui.label(RichText::new(detail).small().color(theme.ui.text_muted));
+    small_label(ui, detail, theme.ui.text_muted);
     ui.add_space(8.0);
 }
 
@@ -402,7 +403,7 @@ fn error_label(ui: &mut egui::Ui, theme: &Theme, title: &str, detail: &str) {
 fn release_info(ui: &mut egui::Ui, a: &Available, current: &str, muted: egui::Color32) {
     ui.label(RichText::new(tr().update_available(&a.version, current)).strong());
     if let Some(date) = &a.date {
-        ui.label(RichText::new(tr().update_published(date)).small().color(muted));
+        small_label(ui, tr().update_published(date), muted);
     }
     if let Some(notes) = &a.notes {
         ui.add_space(6.0);

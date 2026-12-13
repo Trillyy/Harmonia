@@ -13,7 +13,7 @@ use harmonia_theme::Theme;
 
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
-use crate::widgets::modal;
+use crate::widgets::{modal, small_label};
 
 /// File di regole modificato.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,13 +197,13 @@ impl GitignoreEditor {
                     }
                 }
             });
-            ui.label(
-                RichText::new(match self.file {
+            small_label(
+                ui,
+                match self.file {
                     IgnoreFile::Shared => tr().gitignore_shared_help(),
                     IgnoreFile::Local => tr().gitignore_local_help(),
-                })
-                .small()
-                .color(muted),
+                },
+                muted,
             );
             ui.add_space(4.0);
             if self.loading.is_some() {
@@ -223,7 +223,7 @@ impl GitignoreEditor {
                         .text_menu();
                     });
             }
-            ui.label(RichText::new(tr().gitignore_syntax()).small().color(muted));
+            small_label(ui, tr().gitignore_syntax(), muted);
             if let Some(e) = &self.error {
                 ui.label(RichText::new(e).color(theme.ui.error));
             }

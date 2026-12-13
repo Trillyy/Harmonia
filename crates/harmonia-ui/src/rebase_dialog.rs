@@ -15,7 +15,7 @@ use harmonia_theme::Theme;
 
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
-use crate::widgets::{Answer, answer_row, modal};
+use crate::widgets::{Answer, answer_row, modal, small_label};
 
 /// Oltre questo numero di commit il rebase interattivo da UI non è pratico.
 const LIMIT: usize = 300;
@@ -276,7 +276,7 @@ impl RebaseDialog {
                 Some(Ok(rows)) => Some(rows),
             };
             if let Some(rows) = rows {
-                ui.label(RichText::new(tr().rebase_i_intro()).small().color(muted));
+                small_label(ui, tr().rebase_i_intro(), muted);
                 ui.add_space(4.0);
                 let roles = Self::roles(rows);
                 for (row, role) in rows.iter_mut().zip(&roles) {
@@ -383,11 +383,7 @@ fn row_ui(
         ui.add(egui::Label::new(summary).truncate());
     });
     if row.kind.joins() && !role.can_join {
-        ui.label(
-            RichText::new(tr().err_rebase_squash_first())
-                .small()
-                .color(theme.ui.warning),
-        );
+        small_label(ui, tr().err_rebase_squash_first(), theme.ui.warning);
     }
     if role.default_message.is_some() && !row.kind.joins() && row.kind != Kind::Drop {
         ui.indent(("rebase-message", row.commit.summary.id), |ui| {
@@ -402,11 +398,7 @@ fn row_ui(
                 row.edited = true;
             }
             if row.message.trim().is_empty() {
-                ui.label(
-                    RichText::new(tr().err_rebase_empty_message())
-                        .small()
-                        .color(theme.ui.warning),
-                );
+                small_label(ui, tr().err_rebase_empty_message(), theme.ui.warning);
             }
         });
     }

@@ -443,7 +443,7 @@ impl GitBackend for GixBackend {
             let Some(dir) = &handle.work_dir else {
                 return Ok(None);
             };
-            let full = dir.join(path.display().as_ref());
+            let full = path.in_dir(dir);
             // Senza seguire i collegamenti simbolici: di quelli git confronta la destinazione, non il contenuto.
             let meta = std::fs::symlink_metadata(&full).map_err(GitError::status)?;
             if !meta.is_file() || meta.len() > max_bytes {

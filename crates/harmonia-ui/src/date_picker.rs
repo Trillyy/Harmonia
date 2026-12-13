@@ -3,6 +3,7 @@
 //! Le date sono giorni contati dal 1° gennaio 1970, nell'ora locale come le date dei commit mostrate nell'app.
 //! Niente dipendenze esterne: i calcoli di calendario sono in `harmonia_i18n`.
 
+use crate::widgets::small_label;
 use egui::RichText;
 use harmonia_i18n::{civil_from_days, days_from_civil, tr};
 use harmonia_theme::Theme;
@@ -71,7 +72,7 @@ pub fn date_picker(ui: &mut egui::Ui, theme: &Theme, id_salt: &str, day: &mut i6
                 .spacing([2.0, 2.0])
                 .show(ui, |ui| {
                     for name in tr().weekdays_short() {
-                        ui.label(RichText::new(name).small().color(theme.ui.text_muted));
+                        small_label(ui, name, theme.ui.text_muted);
                     }
                     ui.end_row();
                     for _ in 0..lead {

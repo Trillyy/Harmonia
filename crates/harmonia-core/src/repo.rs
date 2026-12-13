@@ -49,6 +49,11 @@ impl GitPath {
         String::from_utf8_lossy(&self.0)
     }
 
+    /// Percorso sul disco, con `dir` radice del repo.
+    pub fn in_dir(&self, dir: &std::path::Path) -> PathBuf {
+        dir.join(self.display().as_ref())
+    }
+
     /// Ultimo componente del path.
     pub fn file_name(&self) -> std::borrow::Cow<'_, str> {
         let start = self.0.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);

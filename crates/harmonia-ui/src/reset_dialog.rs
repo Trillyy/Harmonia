@@ -10,7 +10,7 @@ use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
 use crate::task::Task;
-use crate::widgets::{Answer, answer_row, ask, busy_button};
+use crate::widgets::{Answer, answer_row, ask, busy_button, small_label};
 
 pub enum Response {
     None,
@@ -92,7 +92,7 @@ impl ResetDialog {
                     self.mode_chosen = true;
                 }
                 ui.indent(label, |ui| {
-                    ui.label(RichText::new(help).small().color(muted));
+                    small_label(ui, help, muted);
                 });
             }
             ui.add_space(6.0);
@@ -114,7 +114,7 @@ impl ResetDialog {
                     }
                 }
                 None if self.task.is_some() => {
-                    ui.label(RichText::new(tr().net_counting()).small().color(muted));
+                    small_label(ui, tr().net_counting(), muted);
                 }
                 None => {}
             }
@@ -125,7 +125,7 @@ impl ResetDialog {
                         .color(theme.ui.warning),
                 );
             }
-            ui.label(RichText::new(tr().reset_reflog_note()).small().color(muted));
+            small_label(ui, tr().reset_reflog_note(), muted);
             ui.add_space(8.0);
             answer_row(ui, tr().cancel(), |ui| busy_button(ui, busy, "Reset").clicked())
         });

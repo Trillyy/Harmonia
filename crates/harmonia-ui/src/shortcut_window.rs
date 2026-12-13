@@ -6,6 +6,7 @@ use harmonia_store::ShortcutSettings;
 use harmonia_theme::Theme;
 
 use crate::shortcuts::{Action, Keymap, Preset, display, format};
+use crate::widgets::small_label;
 
 #[derive(Debug, Default)]
 pub struct ShortcutWindow {
@@ -137,19 +138,15 @@ impl ShortcutWindow {
             ui.add_space(6.0);
             for (k, actions) in &conflicts {
                 let names: Vec<&str> = actions.iter().map(|a| a.label()).collect();
-                ui.label(
-                    RichText::new(tr().shortcuts_conflict(&display(&ctx, k), &names.join(", ")))
-                        .small()
-                        .color(theme.ui.warning),
+                small_label(
+                    ui,
+                    tr().shortcuts_conflict(&display(&ctx, k), &names.join(", ")),
+                    theme.ui.warning,
                 );
             }
         }
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(tr().shortcuts_footer())
-                .small()
-                .color(theme.ui.text_muted),
-        );
+        small_label(ui, tr().shortcuts_footer(), theme.ui.text_muted);
     }
 
     /// Prende il primo tasto premuto (non un modificatore da solo) e lo assegna; Esc annulla.

@@ -30,8 +30,8 @@ use crate::reset_dialog::ResetDialog;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
 use crate::widgets::{
-    Answer, answer_row, append_text, ask, busy_button, busy_small_button, closes, first_field, menu_item,
-    modal, row_label, submit_row, text_field, while_writing,
+    Answer, answer_row, append_text, ask, busy_button, busy_small_button, close_button, closes, confirmed,
+    first_field, menu_item, modal, row_label, submit_row, text_field, while_writing,
 };
 use crate::working_copy_view::WorkingCopyView;
 
@@ -100,6 +100,25 @@ enum BranchDialog {
 }
 
 impl BranchDialog {
+    /// Nuovo branch da `start` (`None`: HEAD), con il nome da scrivere.
+    fn new_branch(start: Option<String>) -> Self {
+        Self::New {
+            name: String::new(),
+            start,
+            checkout: true,
+        }
+    }
+
+    /// Nuovo tag su `target` (`None`: HEAD).
+    fn new_tag(target: Option<String>) -> Self {
+        Self::Tag {
+            name: String::new(),
+            message: String::new(),
+            push: true,
+            target,
+        }
+    }
+
     /// C'è del testo scritto dall'utente (i nomi proposti non contano).
     fn dirty(&self) -> bool {
         // Nome proposto per un branch remoto: `origin/x` → `x`.
@@ -369,6 +388,21 @@ impl RepoView {
         }
     }
 
+    /// Il repository, se l'apertura è finita.
+    fn opened(&self) -> Option<&OpenRepo> {
+        match &self.state {
+            State::Open(open) => Some(open),
+            _ => None,
+        }
+    }
+
+    fn opened_mut(&mut self) -> Option<&mut OpenRepo> {
+        match &mut self.state {
+            State::Open(open) => Some(open),
+            _ => None,
+        }
+    }
+
     /// Testo scritto e non ancora usato (messaggio di commit, `.gitignore`) o scelte fatte su un conflitto.
     pub fn has_unsaved(&self) -> bool {
         self.working().is_some_and(WorkingCopyView::has_draft)
@@ -576,7 +610,7 @@ impl RepoView {
 
     /// Rilegge status e riferimenti (la history resta quella caricata).
     pub fn refresh(&mut self, ctx: &egui::Context) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             open.refresh_again = true;
             ctx.request_repaint();
         }
@@ -584,16 +618,14 @@ impl RepoView {
 
     /// Ricarica la history e le altre schede che dipendono dai riferimenti (nuovi commit o branch).
     pub fn reload_history(&mut self, ctx: &egui::Context) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             open.reload_refs(ctx);
         }
     }
 
     /// Branch corrente, upstream e remote per la finestra di pull/push.
     pub fn net_info(&self) -> Option<crate::net_dialog::NetInfo> {
-        let State::Open(open) = &self.state else {
-            return None;
-        };
+        let open = self.opened()?;
         let info = open.info.as_ref()?;
         let mut remote_branches = std::collections::BTreeMap::<String, Vec<String>>::new();
         for b in &info.refs.remote {
@@ -633,10 +665,10 @@ impl RepoView {
     }
 
     pub fn remote_names(&self) -> Vec<String> {
-        match &self.state {
-            State::Open(open) => open.info.as_ref().map(RepoInfo::remote_names).unwrap_or_default(),
-            _ => Vec::new(),
-        }
+        self.opened()
+            .and_then(|open| open.info.as_ref())
+            .map(RepoInfo::remote_names)
+            .unwrap_or_default()
     }
 
     /// L'apertura è fallita: per riprovare va creata una vista nuova.
@@ -650,10 +682,7 @@ impl RepoView {
     }
 
     pub fn history_mut(&mut self) -> Option<&mut HistoryView> {
-        match &mut self.state {
-            State::Open(open) => Some(&mut open.history),
-            _ => None,
-        }
+        self.opened_mut().map(|open| &mut open.history)
     }
 
     /// Dettaglio del commit o dello stash scelto, a filo dei bordi dell'area centrale: va mostrato prima del
@@ -725,9 +754,6 @@ impl RepoView {
                 }
                 open.in_progress_banner(ui, theme);
                 let changes = open.info.as_ref().map_or(0, |i| i.status.files.len());
-                let mut close_file = false;
-                let mut close_compare = false;
-                let mut close_reflog = false;
                 crate::layout::wrapped(ui, |ui| {
                     ui.selectable_value(
                         &mut open.mode,
@@ -739,55 +765,34 @@ impl RepoView {
                         Mode::WorkingCopy,
                         crate::icons::label(crate::icons::Icon::Changes, format!("Working copy  {changes}")),
                     );
-                    if let Some(file) = &open.file {
-                        ui.selectable_value(&mut open.mode, Mode::File, tr().repo_file_tab(file.title()));
-                        if ui
-                            .small_button(crate::icons::Icon::Close.rich())
-                            .on_hover_text(tr().repo_close_file_tab())
-                            .clicked()
-                        {
-                            close_file = true;
-                        }
+                    if let Some(file) = &open.file
+                        && closable_tab(
+                            ui,
+                            &mut open.mode,
+                            Mode::File,
+                            tr().repo_file_tab(file.title()),
+                            tr().repo_close_file_tab(),
+                        )
+                    {
+                        open.file = None;
                     }
-                    if open.reflog.is_some() {
-                        ui.selectable_value(&mut open.mode, Mode::Reflog, "Reflog");
-                        if ui
-                            .small_button(crate::icons::Icon::Close.rich())
-                            .on_hover_text(tr().reflog_close())
-                            .clicked()
-                        {
-                            close_reflog = true;
-                        }
+                    if open.reflog.is_some()
+                        && closable_tab(ui, &mut open.mode, Mode::Reflog, "Reflog", tr().reflog_close())
+                    {
+                        open.reflog = None;
                     }
-                    if let Some(compare) = &open.compare {
-                        ui.selectable_value(&mut open.mode, Mode::Compare, compare.title());
-                        if ui
-                            .small_button(crate::icons::Icon::Close.rich())
-                            .on_hover_text(tr().compare_close_tab())
-                            .clicked()
-                        {
-                            close_compare = true;
-                        }
+                    if let Some(compare) = &open.compare
+                        && closable_tab(
+                            ui,
+                            &mut open.mode,
+                            Mode::Compare,
+                            compare.title(),
+                            tr().compare_close_tab(),
+                        )
+                    {
+                        open.compare = None;
                     }
                 });
-                if close_file {
-                    open.file = None;
-                    if open.mode == Mode::File {
-                        open.mode = Mode::History;
-                    }
-                }
-                if close_reflog {
-                    open.reflog = None;
-                    if open.mode == Mode::Reflog {
-                        open.mode = Mode::History;
-                    }
-                }
-                if close_compare {
-                    open.compare = None;
-                    if open.mode == Mode::Compare {
-                        open.mode = Mode::History;
-                    }
-                }
                 ui.add_space(4.0);
                 if open.mode == Mode::Compare
                     && let Some(compare) = &mut open.compare
@@ -814,11 +819,7 @@ impl RepoView {
                     let busy = open.working.is_busy();
                     match reflog.show(ui, theme, busy) {
                         Some(ReflogAction::NewBranch(id)) => {
-                            open.branch_dialog = Some(BranchDialog::New {
-                                name: String::new(),
-                                start: Some(id.to_string()),
-                                checkout: true,
-                            });
+                            open.branch_dialog = Some(BranchDialog::new_branch(Some(id.to_string())));
                         }
                         Some(ReflogAction::Reset(id)) => open.reset_request = Some(id),
                         None => {}
@@ -961,11 +962,7 @@ impl RepoView {
                         ))
                         .clicked()
                     {
-                        dialog = Some(BranchDialog::New {
-                            name: String::new(),
-                            start: None,
-                            checkout: true,
-                        });
+                        dialog = Some(BranchDialog::new_branch(None));
                     }
                 })
                 .body(|ui| {
@@ -1213,12 +1210,7 @@ impl RepoView {
                         .on_disabled_hover_text(why_disabled(busy, tr().tag_needs_commit()))
                         .clicked()
                     {
-                        dialog = Some(BranchDialog::Tag {
-                            name: String::new(),
-                            message: String::new(),
-                            push: true,
-                            target: None,
-                        });
+                        dialog = Some(BranchDialog::new_tag(None));
                     }
                 })
                 .body(|ui| {
@@ -1393,15 +1385,9 @@ impl RepoView {
                 }
                 TagAction::Push(name) => {
                     if let Some(remote) = preferred_remote(open.info.as_ref()) {
-                        let timeout = harmonia_workspace::ops::network_timeout();
                         open.working
                             .submit_msg(tr().tag_push_label(&name), true, &ctx, move |b, r| {
-                                b.push_tag(
-                                    r,
-                                    &remote,
-                                    &name,
-                                    &mut Net::new(timeout, &Default::default(), &mut |_| {}),
-                                )?;
+                                with_net(|net| b.push_tag(r, &remote, &name, net))?;
                                 Ok(format!("{} → {remote}", tr().out_published()))
                             });
                     }
@@ -1415,6 +1401,13 @@ impl RepoView {
             open.stash_action(index, id, action, &ui.ctx().clone());
         }
     }
+}
+
+/// Operazione di rete di una scrittura sul repo: senza avanzamento né annullamento, con il tempo massimo scelto nelle
+/// impostazioni.
+fn with_net<T>(run: impl FnOnce(&mut Net<'_>) -> T) -> T {
+    let timeout = harmonia_workspace::ops::network_timeout();
+    run(&mut Net::new(timeout, &Default::default(), &mut |_| {}))
 }
 
 /// Azioni sui remote raccolte durante il disegno della barra laterale.
@@ -1486,15 +1479,13 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
     match action {
         RemoteDialog::Add { name, url, fetch } => {
             let (name, url) = (name.trim().to_owned(), url.trim().to_owned());
-            let timeout = harmonia_workspace::ops::network_timeout();
             open.working
                 .submit_msg(tr().remote_add_label(&name), true, ctx, move |b, r| {
                     b.add_remote(r, &name, &url)?;
                     if !fetch {
                         return Ok(tr().wc_done().to_owned());
                     }
-                    let summary =
-                        b.fetch_remote(r, &name, &mut Net::new(timeout, &Default::default(), &mut |_| {}))?;
+                    let summary = with_net(|net| b.fetch_remote(r, &name, net))?;
                     Ok(tr().remote_added_fetched(harmonia_workspace::ops::describe_fetch(&summary)))
                 });
         }
@@ -1546,13 +1537,28 @@ impl OpenRepo {
 
     /// Fetch di un solo remote, come scrittura esclusiva sul repo (l'esito compare nella barra di stato).
     fn fetch_remote(&mut self, name: String, ctx: &egui::Context) {
-        let timeout = harmonia_workspace::ops::network_timeout();
         self.working
             .submit_msg(tr().remote_fetch_label(&name), true, ctx, move |b, r| {
-                b.fetch_remote(r, &name, &mut Net::new(timeout, &Default::default(), &mut |_| {}))
+                with_net(|net| b.fetch_remote(r, &name, net))
                     .map(|s| harmonia_workspace::ops::describe_fetch(&s))
             });
     }
+}
+
+/// Scheda `tab` con la sua ×. `true` se va chiusa: se era quella in vista si torna alla history.
+fn closable_tab<'a>(
+    ui: &mut egui::Ui,
+    mode: &mut Mode,
+    tab: Mode,
+    title: impl egui::IntoAtoms<'a>,
+    close_help: &str,
+) -> bool {
+    ui.selectable_value(mode, tab, title);
+    let closed = close_button(ui, close_help);
+    if closed && *mode == tab {
+        *mode = Mode::History;
+    }
+    closed
 }
 
 /// Vista iniziale: History, oppure Working copy con `HARMONIA_START_VIEW=working-copy` (sviluppo e verifiche).
@@ -1744,18 +1750,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
         }
         BranchDialog::TrackRemote { remote_branch, name } => {
             let name = name.trim().to_owned();
-            let slot = Arc::clone(&open.checkout_slot);
-            open.working
-                .submit(tr().repo_checkout_of(&remote_branch), true, ctx, move |b, r| {
-                    b.checkout_remote_branch(r, &remote_branch, &name)
-                        .inspect_err(|e| {
-                            *sync::lock(&slot) = Some(CheckoutFailure {
-                                branch: remote_branch.clone(),
-                                kind: CheckoutKind::Track(name.clone()),
-                                error: e.to_string(),
-                            });
-                        })
-                });
+            let kind = CheckoutKind::Track(name);
+            submit_checkout(&mut open.working, &open.checkout_slot, remote_branch, kind, ctx);
         }
         BranchDialog::Rename { old, new } => {
             let new = new.trim().to_owned();
@@ -1772,19 +1768,12 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
         }
         BranchDialog::DeleteTag { name, remote } => {
             let remote = remote_name.filter(|_| remote);
-            let timeout = harmonia_workspace::ops::network_timeout();
             open.working
                 .submit_msg(tr().tag_delete_title(&name), true, ctx, move |b, r| {
                     b.delete_tag(r, &name)?;
                     match remote {
                         Some(remote) => {
-                            b.delete_remote_tag(
-                                r,
-                                &remote,
-                                &name,
-                                &mut Net::new(timeout, &Default::default(), &mut |_| {}),
-                            )
-                            .map_err(|e| {
+                            with_net(|net| b.delete_remote_tag(r, &remote, &name, net)).map_err(|e| {
                                 harmonia_git::GitError::Command(tr().out_tag_remote_delete_failed(e))
                             })?;
                             Ok(tr().out_tag_deleted_remote(&remote))
@@ -1802,18 +1791,12 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             let name = name.trim().to_owned();
             let message = (!message.trim().is_empty()).then(|| message.trim().to_owned());
             let remote = remote_name.filter(|_| push);
-            let timeout = harmonia_workspace::ops::network_timeout();
             open.working
                 .submit_msg(tr().tag_label(&name), true, ctx, move |b, r| {
                     b.create_tag(r, &name, message.as_deref(), target.as_deref())?;
                     match remote {
                         Some(remote) => {
-                            b.push_tag(
-                                r,
-                                &remote,
-                                &name,
-                                &mut Net::new(timeout, &Default::default(), &mut |_| {}),
-                            )?;
+                            with_net(|net| b.push_tag(r, &remote, &name, net))?;
                             Ok(tr().out_tag_pushed(&remote))
                         }
                         None => Ok(tr().out_created().to_owned()),
@@ -1957,10 +1940,7 @@ fn submodule_section(
                     let note = RichText::new(format!("  {note}")).small().color(color);
                     append_text(&mut job, ui.style(), note);
                 }
-                let dir = handle
-                    .work_dir
-                    .as_ref()
-                    .map(|w| w.join(s.path.display().as_ref()));
+                let dir = handle.work_dir.as_ref().map(|w| s.path.in_dir(w));
                 let can_open = state != SubmoduleState::NotInitialized && dir.is_some();
                 let response = row_label(ui, job).on_hover_text(format!(
                     "{}\n{}",
@@ -2055,7 +2035,7 @@ fn divergence_parts(
     ahead.into_iter().chain(behind)
 }
 
-fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: bool) {
+pub(crate) fn divergence_labels(ui: &mut egui::Ui, theme: &Theme, d: Divergence, small: bool) {
     for (icon, text, color) in divergence_parts(d, theme) {
         let t = RichText::new(text)
             .family(egui::FontFamily::Monospace)
@@ -2153,10 +2133,7 @@ fn patch_file_name(id: &harmonia_core::Oid, summary: &str) -> String {
     }
 }
 
-/// Salva il passo del bisect per il banner e lo descrive per il messaggio di esito.
-fn bisect_text(b: &dyn GitBackend, r: &RepoHandle, slot: &BisectSlot, step: BisectStep) -> String {
-    let head = b.head(r).ok();
-    *sync::lock(slot) = Some((step, head));
+fn bisect_step_text(step: BisectStep) -> String {
     match step {
         BisectStep::Testing {
             commit,
@@ -2165,6 +2142,13 @@ fn bisect_text(b: &dyn GitBackend, r: &RepoHandle, slot: &BisectSlot, step: Bise
         } => tr().bisect_testing(&commit.short(8), remaining, steps),
         BisectStep::Found(id) => tr().bisect_found(&id.short(8)),
     }
+}
+
+/// Salva il passo del bisect per il banner e lo descrive per il messaggio di esito.
+fn bisect_text(b: &dyn GitBackend, r: &RepoHandle, slot: &BisectSlot, step: BisectStep) -> String {
+    let head = b.head(r).ok();
+    *sync::lock(slot) = Some((step, head));
+    bisect_step_text(step)
 }
 
 fn integration_text(result: Integration) -> String {
@@ -2197,19 +2181,10 @@ impl OpenRepo {
             HistoryAction::Reset(id) => self.reset_request = Some(id),
             HistoryAction::InteractiveRebase(id) => self.rebase_request = Some(id),
             HistoryAction::NewBranch(start) => {
-                self.branch_dialog = Some(BranchDialog::New {
-                    name: String::new(),
-                    start: Some(start),
-                    checkout: true,
-                });
+                self.branch_dialog = Some(BranchDialog::new_branch(Some(start)));
             }
             HistoryAction::NewTag(target) => {
-                self.branch_dialog = Some(BranchDialog::Tag {
-                    name: String::new(),
-                    message: String::new(),
-                    push: true,
-                    target: Some(target),
-                });
+                self.branch_dialog = Some(BranchDialog::new_tag(Some(target)));
             }
             HistoryAction::DeleteTag(name) => {
                 self.branch_dialog = Some(BranchDialog::DeleteTag { name, remote: false });
@@ -2358,13 +2333,9 @@ impl OpenRepo {
                 has_changes && busy_button(ui, busy, tr().checkout_stash_and_switch()).clicked()
             })
         });
-        let Some(answer) = answer else { return };
-        let Some(failure) = self.checkout_failed.take() else {
+        let Some(failure) = confirmed(&mut self.checkout_failed, answer) else {
             return;
         };
-        if answer == Answer::Cancel {
-            return;
-        }
         let (branch, kind) = (failure.branch, failure.kind);
         let label = tr().repo_checkout_of(&branch);
         let message = tr().checkout_stash_message(&branch);
@@ -2433,13 +2404,9 @@ impl OpenRepo {
                 go.is_some_and(|go| busy_button(ui, busy, go).clicked())
             })
         });
-        let Some(answer) = answer else { return };
-        let Some(confirm) = self.confirm.take() else {
+        let Some(confirm) = confirmed(&mut self.confirm, answer) else {
             return;
         };
-        if answer == Answer::Cancel {
-            return;
-        }
         if matches!(confirm, RepoConfirm::Abort(InProgress::Bisect)) {
             *sync::lock(&self.bisect) = None;
         }
@@ -2586,15 +2553,7 @@ impl OpenRepo {
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 crate::layout::wrapped(ui, |ui| {
-                    let text = match step {
-                        Some(BisectStep::Testing {
-                            commit,
-                            remaining,
-                            steps,
-                        }) => tr().bisect_testing(&commit.short(8), remaining, steps),
-                        Some(BisectStep::Found(id)) => tr().bisect_found(&id.short(8)),
-                        None => tr().bisect_in_progress().to_owned(),
-                    };
+                    let text = step.map_or_else(|| tr().bisect_in_progress().to_owned(), bisect_step_text);
                     ui.label(crate::icons::text(
                         ui.style(),
                         crate::icons::Icon::Search,
@@ -2635,18 +2594,30 @@ impl OpenRepo {
             .map(|d| d.ahead)
     }
 
-    fn open_reset(&mut self, id: harmonia_core::Oid, backend: &Arc<dyn GitBackend>, ctx: &egui::Context) {
-        let Some(info) = &self.info else {
-            self.confirm = Some(RepoConfirm::Notice(tr().repo_reading_status().to_owned()));
-            return;
-        };
-        if let Some(op) = info.status.in_progress {
-            self.confirm = Some(RepoConfirm::Notice(
-                tr().blocked_in_progress(in_progress_label(op)),
-            ));
-            return;
+    /// Stato del repository per un'operazione sulla history; `Err`: perché adesso non si può (lo stato è ancora da
+    /// leggere, o un'altra operazione è in corso).
+    fn ready_info(&self) -> Result<&RepoInfo, String> {
+        let info = self
+            .info
+            .as_ref()
+            .ok_or_else(|| tr().repo_reading_status().to_owned())?;
+        match info.status.in_progress {
+            Some(op) => Err(tr().blocked_in_progress(in_progress_label(op))),
+            None => Ok(info),
         }
-        let branch = info.status.head.branch_name().map(str::to_owned);
+    }
+
+    fn open_reset(&mut self, id: harmonia_core::Oid, backend: &Arc<dyn GitBackend>, ctx: &egui::Context) {
+        let branch = self
+            .ready_info()
+            .map(|info| info.status.head.branch_name().map(str::to_owned));
+        let branch = match branch {
+            Ok(branch) => branch,
+            Err(reason) => {
+                self.confirm = Some(RepoConfirm::Notice(reason));
+                return;
+            }
+        };
         self.reset_dialog = Some(ResetDialog::new(
             id,
             branch,
@@ -2658,20 +2629,16 @@ impl OpenRepo {
     }
 
     fn open_rebase(&mut self, id: harmonia_core::Oid, backend: &Arc<dyn GitBackend>, ctx: &egui::Context) {
-        let Some(info) = &self.info else {
-            self.confirm = Some(RepoConfirm::Notice(tr().repo_reading_status().to_owned()));
-            return;
-        };
-        let blocked = if let Some(op) = info.status.in_progress {
-            Some(tr().blocked_in_progress(in_progress_label(op)))
-        } else if info.status.head.branch_name().is_none() {
-            Some(tr().rebase_i_detached().to_owned())
-        } else if info.status.is_dirty() {
-            Some(tr().rebase_i_dirty().to_owned())
-        } else {
-            None
-        };
-        if let Some(reason) = blocked {
+        let ready = self.ready_info().and_then(|info| {
+            if info.status.head.branch_name().is_none() {
+                Err(tr().rebase_i_detached().to_owned())
+            } else if info.status.is_dirty() {
+                Err(tr().rebase_i_dirty().to_owned())
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(reason) = ready {
             self.confirm = Some(RepoConfirm::Notice(reason));
             return;
         }
@@ -2735,13 +2702,7 @@ impl OpenRepo {
 
     /// Piano di "Annulla ultima operazione", o il motivo per cui non si può.
     fn undo_plan(&self, backend: &dyn GitBackend) -> Result<UndoPlan, String> {
-        let info = self
-            .info
-            .as_ref()
-            .ok_or_else(|| tr().repo_reading_status().to_owned())?;
-        if let Some(op) = info.status.in_progress {
-            return Err(tr().blocked_in_progress(in_progress_label(op)));
-        }
+        let info = self.ready_info()?;
         let branch = info
             .status
             .head
@@ -2982,11 +2943,7 @@ impl OpenRepo {
                         }
                     },
                     |ui| {
-                        if ui
-                            .small_button(crate::icons::Icon::Close.rich())
-                            .on_hover_text(tr().stash_close())
-                            .clicked()
-                        {
+                        if close_button(ui, tr().stash_close()) {
                             self.stash_shown = None;
                         }
                         if busy_button(ui, busy, tr().repo_delete()).clicked() {
@@ -3026,7 +2983,7 @@ impl RepoView {
     /// Commit da scorciatoia o palette. Fuori dalla working copy la apre soltanto: il commit parte con messaggio e
     /// file in vista, mai alla cieca.
     pub fn request_commit(&mut self) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             if open.mode == Mode::WorkingCopy {
                 open.working.request_commit();
             } else {
@@ -3048,7 +3005,7 @@ impl RepoView {
 
     /// Apre la finestra "Stash" (toolbar).
     pub fn open_stash_dialog(&mut self) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             open.open_stash_dialog();
         }
     }
@@ -3060,10 +3017,7 @@ impl RepoView {
 
     /// Perché non si può creare uno stash; `None` se si può o se lo stato non è ancora letto.
     pub fn stash_blocked(&self) -> Option<&'static str> {
-        match &self.state {
-            State::Open(open) => open.info.as_ref().and_then(|i| stash_blocked(&i.status)),
-            _ => None,
-        }
+        stash_blocked(&self.opened()?.info.as_ref()?.status)
     }
 
     /// Si può creare un tag: HEAD punta a un commit (non in un repo ancora senza commit).
@@ -3074,25 +3028,22 @@ impl RepoView {
 
     /// Il repository è aperto: i comandi che non hanno bisogno dello stato possono agire.
     pub fn is_open(&self) -> bool {
-        matches!(self.state, State::Open(_))
+        self.opened().is_some()
     }
 
     /// Status già letto (prima, `can_stash` e simili non dicono ancora niente).
     pub fn has_status(&self) -> bool {
-        matches!(&self.state, State::Open(open) if open.info.is_some())
+        self.opened().is_some_and(|open| open.info.is_some())
     }
 
     /// Repository aperto (per la configurazione git del repo nelle Impostazioni).
     pub fn handle(&self) -> Option<RepoHandle> {
-        match &self.state {
-            State::Open(open) => Some(open.handle.clone()),
-            _ => None,
-        }
+        self.opened().map(|open| open.handle.clone())
     }
 
     /// Un checkout rifiutato da git ha già la sua finestra, con l'errore e la proposta di stash.
     pub fn shows_refused_checkout(&self) -> bool {
-        matches!(&self.state, State::Open(open) if open.checkout_failed.is_some())
+        self.opened().is_some_and(|open| open.checkout_failed.is_some())
     }
 
     /// Un'operazione di scrittura è in corso.
@@ -3102,30 +3053,21 @@ impl RepoView {
 
     /// Finestra "Nuovo branch" da HEAD (menu Repository).
     pub fn open_new_branch(&mut self) {
-        if let State::Open(open) = &mut self.state {
-            open.branch_dialog = Some(BranchDialog::New {
-                name: String::new(),
-                start: None,
-                checkout: true,
-            });
+        if let Some(open) = self.opened_mut() {
+            open.branch_dialog = Some(BranchDialog::new_branch(None));
         }
     }
 
     /// Finestra "Nuovo tag" su HEAD (menu Repository).
     pub fn open_new_tag(&mut self) {
-        if let State::Open(open) = &mut self.state {
-            open.branch_dialog = Some(BranchDialog::Tag {
-                name: String::new(),
-                message: String::new(),
-                push: true,
-                target: None,
-            });
+        if let Some(open) = self.opened_mut() {
+            open.branch_dialog = Some(BranchDialog::new_tag(None));
         }
     }
 
     /// Finestra "Aggiungi remote" (menu Repository).
     pub fn open_add_remote(&mut self) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             let first = open.info.as_ref().is_some_and(|i| i.refs.remotes.is_empty());
             open.remote_dialog = Some(RemoteDialog::Add {
                 name: if first { "origin".into() } else { String::new() },
@@ -3138,7 +3080,7 @@ impl RepoView {
     /// Scheda di confronto (menu Repository): se è già aperta ci si torna, altrimenti parte dal branch corrente
     /// con l'altro lato da scegliere.
     pub fn open_compare(&mut self) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             if open.compare.is_some() {
                 open.mode = Mode::Compare;
             } else {
@@ -3187,21 +3129,18 @@ impl RepoView {
 
     /// Co-autore da salvare o dimenticare, chiesto dal riquadro di commit.
     pub fn take_co_author_change(&mut self) -> Option<crate::working_copy_view::CoAuthorChange> {
-        match &mut self.state {
-            State::Open(open) => open.working.co_author_change.take(),
-            _ => None,
-        }
+        self.opened_mut()?.working.co_author_change.take()
     }
 
     pub fn apply_patch(&mut self, ctx: &egui::Context) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             open.apply_patch(ctx);
         }
     }
 
     /// Editor del `.gitignore` (menu Repository).
     pub fn open_gitignore(&mut self) {
-        if let State::Open(open) = &mut self.state {
+        if let Some(open) = self.opened_mut() {
             open.working.ignore_request = Some(Vec::new());
         }
     }

@@ -60,16 +60,25 @@ fn item<'a>(
     }
 }
 
+/// Voci per il fetch da un remote; restituisce quello scelto.
+pub(crate) fn remote_items(ui: &mut egui::Ui, remotes: &[String]) -> Option<String> {
+    if remotes.is_empty() {
+        ui.label(RichText::new(tr().push_no_remote()).small());
+    }
+    let mut chosen = None;
+    for remote in remotes {
+        if menu_item(ui, remote, None, None) {
+            chosen = Some(remote.clone());
+        }
+    }
+    chosen
+}
+
 fn fetch_from_menu(ui: &mut egui::Ui, chosen: &mut Option<C>, enabled: bool, remotes: &[String]) {
     ui.add_enabled_ui(enabled, |ui| {
         ui.menu_button(tr().fetch_from_menu(), |ui| {
-            if remotes.is_empty() {
-                ui.label(RichText::new(tr().push_no_remote()).small());
-            }
-            for remote in remotes {
-                if menu_item(ui, remote, None, None) {
-                    *chosen = Some(C::FetchRemote(remote.clone()));
-                }
+            if let Some(remote) = remote_items(ui, remotes) {
+                *chosen = Some(C::FetchRemote(remote));
             }
         });
     });

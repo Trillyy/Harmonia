@@ -20,7 +20,7 @@ use harmonia_theme::Theme;
 use crate::diff_pane::{DiffPane, Highlights};
 use crate::list_nav;
 use crate::task::Task;
-use crate::widgets::{Place, loaded};
+use crate::widgets::{Place, loaded, small_label};
 
 /// Caratteri massimi disegnati per riga del diff (righe minificate).
 const MAX_LINE_CHARS: usize = 2000;
@@ -451,14 +451,9 @@ fn compare_meta(ui: &mut egui::Ui, theme: &Theme, c: &Comparison, names: (&str, 
         (true, Some(m)) => tr().compare_from_merge_base(&m.short(8)),
         (false, Some(m)) => tr().compare_direct(&m.short(8)),
     };
-    ui.label(RichText::new(origin).small().color(muted))
-        .on_hover_text(tr().help_compare_merge_base());
+    small_label(ui, origin, muted).on_hover_text(tr().help_compare_merge_base());
     if c.truncated {
-        ui.label(
-            RichText::new(tr().compare_truncated(COMPARE_COMMITS))
-                .small()
-                .color(theme.ui.warning),
-        );
+        small_label(ui, tr().compare_truncated(COMPARE_COMMITS), theme.ui.warning);
     }
     let mut reveal = None;
     // Due liste e sotto i file: nel pannello ci devono stare tutte.
@@ -528,11 +523,7 @@ fn file_list(
             .color(theme.ui.text_muted),
     );
     if files.is_empty() {
-        ui.label(
-            RichText::new(tr().compare_no_files())
-                .small()
-                .color(theme.ui.text_muted),
-        );
+        small_label(ui, tr().compare_no_files(), theme.ui.text_muted);
     }
     let row_h = crate::layout::button_row_height(ui);
     let pitch = row_h + ui.spacing().item_spacing.y;
@@ -551,9 +542,7 @@ fn file_list(
     };
     if let Some(i) = step.and_then(|s| s.target(selected, *view, pitch, files.len())) {
         clicked = Some(i);
-        if let Some(offset) = view.offset_to_show(i, pitch) {
-            area = area.vertical_scroll_offset(offset);
-        }
+        area = list_nav::scroll_to(area, view.offset_to_show(i, pitch));
     }
     let output = area
         .auto_shrink(false)
@@ -793,6 +782,17 @@ pub(crate) fn number_digits(rows: &[DiffRow], additions: u32, deletions: u32) ->
         .len()
 }
 
+/// Percorso del file in testa a un diff, accorciato lasciando `reserve` punti a ciò che segue.
+pub(crate) fn path_title(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    path: &harmonia_core::repo::GitPath,
+    reserve: f32,
+) {
+    let text = RichText::new(path.display()).strong().color(theme.ui.text_strong);
+    crate::layout::truncated_label(ui, text, reserve);
+}
+
 /// Disegna il diff; `true` se l'utente chiede di calcolarlo comunque per un file troppo grande. `source`: da dove viene
 /// (il commit, il confronto). Ogni file di ogni `source` ha la sua posizione di scorrimento: con una sola per tutti, un
 /// file si aprirebbe a metà perché il precedente era stato scorso.
@@ -808,13 +808,7 @@ pub(crate) fn diff_view(
     if !matches!(diff.content, DiffContent::Text { .. }) {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            crate::layout::truncated_label(
-                ui,
-                RichText::new(diff.path.display())
-                    .strong()
-                    .color(theme.ui.text_strong),
-                8.0,
-            );
+            path_title(ui, theme, &diff.path, 8.0);
         });
     }
     let (rows, digits) = match &diff.content {
@@ -827,13 +821,7 @@ pub(crate) fn diff_view(
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 // Un percorso lungo si accorcia: i contatori devono restare in vista.
-                crate::layout::truncated_label(
-                    ui,
-                    RichText::new(diff.path.display())
-                        .strong()
-                        .color(theme.ui.text_strong),
-                    if *truncated { 420.0 } else { 120.0 },
-                );
+                path_title(ui, theme, &diff.path, if *truncated { 420.0 } else { 120.0 });
                 ui.label(
                     RichText::new(format!("+{additions}"))
                         .monospace()

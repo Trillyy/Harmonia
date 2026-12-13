@@ -14,7 +14,7 @@ use harmonia_theme::{Theme, ThemeKind, ThemeSet};
 use crate::browse::{self, Pick};
 use crate::shortcut_window::ShortcutWindow;
 use crate::task::Task;
-use crate::widgets::{confirm_discard, pull_mode_choice, text_field};
+use crate::widgets::{confirm_discard, pull_mode_choice, small_label, text_field};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Section {
@@ -283,7 +283,7 @@ impl SettingsWindow {
         ui.heading(self.section.label());
         ui.add_space(6.0);
         let note = |ui: &mut egui::Ui, text: &str| {
-            ui.label(RichText::new(text).small().color(theme.ui.text_muted));
+            small_label(ui, text, theme.ui.text_muted);
         };
         match self.section {
             Section::General => {
@@ -420,11 +420,7 @@ impl SettingsWindow {
     ) {
         let a = &mut settings.appearance;
         if env.theme_covered {
-            ui.label(
-                RichText::new(tr().set_theme_covered())
-                    .small()
-                    .color(theme.ui.warning),
-            );
+            small_label(ui, tr().set_theme_covered(), theme.ui.warning);
             ui.add_space(4.0);
         }
         ui.label(RichText::new(tr().mode()).strong());
@@ -465,7 +461,7 @@ impl SettingsWindow {
         font_combo(ui, tr().font_text(), &dir, fonts, &mut a.ui_font);
         font_combo(ui, tr().font_code(), &dir, fonts, &mut a.mono_font);
         for p in env.font_problems {
-            ui.label(RichText::new(p).small().color(theme.ui.warning));
+            small_label(ui, p, theme.ui.warning);
         }
         ui.horizontal(|ui| {
             if ui
@@ -527,11 +523,7 @@ impl SettingsWindow {
             self.start_git_read(ui.ctx(), env);
         }
         ui.label(RichText::new(tr().set_identity()).strong());
-        ui.label(
-            RichText::new(tr().set_identity_help())
-                .small()
-                .color(theme.ui.text_muted),
-        );
+        small_label(ui, tr().set_identity_help(), theme.ui.text_muted);
         if self.git.loaded.is_none() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -567,11 +559,7 @@ impl SettingsWindow {
                     tr().set_identity_repo_hint(),
                 );
             } else {
-                ui.label(
-                    RichText::new(tr().set_identity_no_repo())
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
+                small_label(ui, tr().set_identity_no_repo(), theme.ui.text_muted);
             }
             ui.add_space(4.0);
             ui.label(tr().set_merge_tool());
@@ -589,7 +577,7 @@ impl SettingsWindow {
                 }
                 if let Some((text, error)) = &self.git.message {
                     let color = if *error { theme.ui.error } else { theme.status.ok };
-                    ui.label(RichText::new(text).small().color(color));
+                    small_label(ui, text, color);
                 }
             });
         }

@@ -19,7 +19,7 @@ use harmonia_theme::{
 
 use crate::text_menu::TextMenuExt;
 use crate::theme_preview;
-use crate::widgets::{confirm_discard, text_field};
+use crate::widgets::{confirm_discard, small_label, text_field};
 
 /// Larghezza della colonna di anteprima.
 const PREVIEW_W: f32 = 300.0;
@@ -196,7 +196,7 @@ impl ThemeEditor {
                 .max_height(140.0)
                 .show(ui, |ui| {
                     for d in &self.diagnostics {
-                        ui.label(RichText::new(&d.message).small().color(theme.ui.warning));
+                        small_label(ui, &d.message, theme.ui.warning);
                     }
                 });
         }
@@ -311,7 +311,7 @@ impl ThemeEditor {
 
         if self.show_import {
             ui.group(|ui| {
-                ui.label(RichText::new(tr().te_paste_here()).small().color(muted));
+                small_label(ui, tr().te_paste_here(), muted);
                 ui.add(
                     egui::TextEdit::multiline(&mut self.import_text)
                         .code_editor()
@@ -353,7 +353,7 @@ impl ThemeEditor {
                 if text_field(ui, &mut name, "", 220.0).changed() {
                     draft.set_name(&name);
                 }
-                ui.label(RichText::new(tr().te_file(&draft.id)).small().color(muted));
+                small_label(ui, tr().te_file(&draft.id), muted);
             }
         });
 
@@ -472,7 +472,7 @@ impl ThemeEditor {
             }
             if let Some((ok, text)) = &self.message {
                 let color = if *ok { muted } else { theme.ui.error };
-                ui.label(RichText::new(text).small().color(color));
+                small_label(ui, text, color);
             }
         });
 
@@ -500,11 +500,7 @@ impl ThemeEditor {
                     .as_ref()
                     .map(|s| s.palette(&self.selected))
                     .unwrap_or_default();
-                ui.label(
-                    RichText::new(tr().te_palette_help())
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
+                small_label(ui, tr().te_palette_help(), theme.ui.text_muted);
                 for e in entries {
                     self.token_row(ui, theme, "palette", &e.name, e.color);
                 }
@@ -628,11 +624,7 @@ impl ThemeEditor {
                 self.buffers.remove(&key);
             }
         } else if !defined_in.is_empty() {
-            ui.label(
-                RichText::new(tr().te_from(defined_in))
-                    .small()
-                    .color(theme.ui.text_muted),
-            );
+            small_label(ui, tr().te_from(defined_in), theme.ui.text_muted);
         }
     }
 
@@ -700,11 +692,7 @@ impl ThemeEditor {
                         }
                     });
             });
-            ui.label(
-                RichText::new(tr().te_syntax_help())
-                    .small()
-                    .color(theme.ui.text_muted),
-            );
+            small_label(ui, tr().te_syntax_help(), theme.ui.text_muted);
         });
     }
 
@@ -828,19 +816,11 @@ impl ThemeEditor {
         });
         if self.fonts_overridden {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(tr().te_fonts_note())
-                    .small()
-                    .color(theme.ui.warning),
-            );
+            small_label(ui, tr().te_fonts_note(), theme.ui.warning);
         }
         if self.density_overridden {
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(tr().te_density_note())
-                    .small()
-                    .color(theme.ui.warning),
-            );
+            small_label(ui, tr().te_density_note(), theme.ui.warning);
         }
     }
 
@@ -878,14 +858,14 @@ impl ThemeEditor {
                             .monospace()
                             .color(color),
                     );
-                    ui.label(
-                        RichText::new(if c.passes() {
+                    small_label(
+                        ui,
+                        if c.passes() {
                             "ok".to_owned()
                         } else {
                             format!("min {}:1", c.min)
-                        })
-                        .small()
-                        .color(theme.ui.text_muted),
+                        },
+                        theme.ui.text_muted,
                     );
                     ui.end_row();
                 }

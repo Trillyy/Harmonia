@@ -61,6 +61,18 @@ pub fn pull_mode_choice(ui: &mut Ui, mode: &mut PullMode, labels: [&str; 3]) {
     }
 }
 
+/// Testo piccolo colorato: note, avvisi, esiti.
+pub fn small_label(ui: &mut Ui, text: impl Into<String>, color: egui::Color32) -> Response {
+    ui.label(RichText::new(text).small().color(color))
+}
+
+/// Pulsantino × che chiude una scheda o un riquadro.
+pub fn close_button(ui: &mut Ui, help: &str) -> bool {
+    ui.small_button(crate::icons::Icon::Close.rich())
+        .on_hover_text(help)
+        .clicked()
+}
+
 /// Campo di testo a riga singola, con il menu contestuale.
 pub fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Response {
     ui.add(TextEdit::singleline(value).hint_text(hint).desired_width(width))
@@ -166,6 +178,13 @@ pub fn ask(
     modal
         .inner
         .or_else(|| modal.should_close().then_some(Answer::Cancel))
+}
+
+/// Cosa eseguire dopo una finestra di conferma su `pending`: con una risposta `pending` si svuota, e il suo contenuto
+/// torna solo se confermata.
+pub fn confirmed<T>(pending: &mut Option<T>, answer: Option<Answer>) -> Option<T> {
+    let value = pending.take_if(|_| answer.is_some())?;
+    (answer == Some(Answer::Confirm)).then_some(value)
 }
 
 /// La finestra va chiusa: si è premuto un suo pulsante, oppure Esc o un clic fuori e non c'è niente da perdere

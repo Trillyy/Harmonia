@@ -23,7 +23,7 @@ use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry, Workspa
 use crate::repo_watch::RepoWatch;
 use crate::rows::{HeaderArea, Resize, RowArea, column_separator};
 use crate::task::Task;
-use crate::widgets::text_field;
+use crate::widgets::{small_label, text_field};
 
 /// Repo letti insieme per la dashboard. Misurato in M6 (60 repo × 3.000 file, Windows, 16 core): 4 → 0,90 s,
 /// 8 → 1,08 s, 16 → 1,27 s. Lo status di ogni repo è dominato dalle chiamate al filesystem, che oltre poche letture
@@ -629,8 +629,7 @@ impl DashboardView {
             } else {
                 (tr().n_selected_repos(n), tr().dash_selection_help().to_owned())
             };
-            ui.label(RichText::new(text).small().color(muted))
-                .on_hover_text(help);
+            small_label(ui, text, muted).on_hover_text(help);
             if ui
                 .small_button(tr().dash_select_all())
                 .on_hover_text(tr().dash_select_all_hint())
@@ -725,10 +724,7 @@ impl DashboardView {
             ui.spacing_mut().item_spacing.y = 0.0;
             list_header(ui, theme, &cols, &mut self.sort);
             let height = ui.available_height().max(200.0);
-            let mut area = egui::ScrollArea::vertical();
-            if let Some(offset) = scroll_to {
-                area = area.vertical_scroll_offset(offset);
-            }
+            let area = crate::list_nav::scroll_to(egui::ScrollArea::vertical(), scroll_to);
             let output = area.max_height(height).auto_shrink([false, true]).show_rows(
                 ui,
                 row_h,
@@ -1026,7 +1022,7 @@ fn cell(ui: &mut egui::Ui, theme: &Theme, col: Col, row: &Row, snap: Option<&Rep
             ui.label(RichText::new(row.entry.name()).color(theme.ui.text_strong))
                 .on_hover_text(row.entry.path.display().to_string());
             for tag in &row.entry.tags {
-                ui.label(RichText::new(tag).small().color(muted));
+                small_label(ui, tag, muted);
             }
         }
         Col::Branch => {
@@ -1076,11 +1072,6 @@ fn divergence(s: &RepoSnapshot) -> Option<harmonia_core::repo::Divergence> {
 
 fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
     let Some(s) = snap else { return };
-    let mono = |text: String, color| {
-        RichText::new(text)
-            .family(egui::FontFamily::Monospace)
-            .color(color)
-    };
     match s.status.upstream.as_ref() {
         None => {
             ui.label(RichText::new("—").color(theme.ui.text_muted))
@@ -1099,24 +1090,7 @@ fn sync_cell(ui: &mut egui::Ui, theme: &Theme, snap: Option<&RepoSnapshot>) {
                 ui.label(RichText::new("=").color(theme.status.ok))
                     .on_hover_text(tr().dash_in_sync_with(&u.name));
             }
-            Some(d) => {
-                if d.ahead > 0 {
-                    ui.label(crate::icons::text(
-                        ui.style(),
-                        crate::icons::Icon::Ahead,
-                        mono(crate::repo_view::count_text(d.ahead), theme.status.ahead),
-                    ))
-                    .on_hover_text(tr().help_divergence());
-                }
-                if d.behind > 0 {
-                    ui.label(crate::icons::text(
-                        ui.style(),
-                        crate::icons::Icon::Behind,
-                        mono(crate::repo_view::count_text(d.behind), theme.status.behind),
-                    ))
-                    .on_hover_text(tr().help_divergence());
-                }
-            }
+            Some(d) => crate::repo_view::divergence_labels(ui, theme, d, false),
         },
     }
 }
@@ -1167,8 +1141,11 @@ fn ago(seconds: i64, unix: i64) -> String {
 }
 
 pub(crate) fn now_unix() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    unix_secs(SystemTime::now())
+}
+
+fn unix_secs(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
@@ -1177,8 +1154,5 @@ pub(crate) fn ago_unix(time: i64) -> String {
 }
 
 fn ago_system(t: SystemTime) -> String {
-    let unix = t
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    ago_unix(unix)
+    ago_unix(unix_secs(t))
 }

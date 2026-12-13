@@ -85,6 +85,14 @@ fn take_arrow(ui: &egui::Ui) -> Option<Step> {
     })
 }
 
+/// Porta la lista allo scorrimento richiesto, se c'è ([`View::offset_to_show`]).
+pub(crate) fn scroll_to(area: egui::ScrollArea, offset: Option<f32>) -> egui::ScrollArea {
+    match offset {
+        Some(offset) => area.vertical_scroll_offset(offset),
+        None => area,
+    }
+}
+
 /// Parte di lista in vista nell'ultimo frame.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct View {

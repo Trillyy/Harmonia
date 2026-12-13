@@ -397,6 +397,13 @@ impl BulkDialog {
         }
     }
 
+    /// Nome di branch, tag o remote, con l'avviso se non è valido. `true` se si è premuto Invio.
+    fn name_field(&mut self, ui: &mut egui::Ui, hint: &str) -> bool {
+        let enter = first_field(ui, &mut self.name, hint, 400.0);
+        names::check(ui, &self.name, self.name_kind(), None);
+        enter
+    }
+
     /// Parametri dell'operazione. `true` se in un campo si è premuto Invio per confermare: non vale per eliminare né
     /// per eseguire un comando in tutti i repo, che chiedono un clic.
     fn params(&mut self, ui: &mut egui::Ui, theme: &Theme) -> bool {
@@ -406,14 +413,12 @@ impl BulkDialog {
         };
         match self.kind {
             BulkKind::CreateBranch => {
-                enter = first_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
-                names::check(ui, &self.name, self.name_kind(), None);
+                enter = self.name_field(ui, "feature/JIRA-123");
                 ui.checkbox(&mut self.checkout, tr().bulk_checkout_new());
                 ui.label(RichText::new(tr().bulk_branch_from_current()).small());
             }
             BulkKind::Checkout => {
-                enter = first_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
-                names::check(ui, &self.name, self.name_kind(), None);
+                enter = self.name_field(ui, "feature/JIRA-123");
                 ui.label(tr().bulk_missing_branch());
                 ui.radio_value(&mut self.missing, MissingBranch::Skip, tr().bulk_missing_skip());
                 ui.radio_value(
@@ -424,8 +429,7 @@ impl BulkDialog {
                 ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
             }
             BulkKind::DeleteBranch => {
-                first_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
-                names::check(ui, &self.name, self.name_kind(), None);
+                self.name_field(ui, "feature/JIRA-123");
                 ui.label(RichText::new(tr().bulk_delete_note()).small());
                 ui.checkbox(&mut self.force, tr().bulk_force_delete())
                     .on_hover_text(tr().help_force_delete());
@@ -434,8 +438,7 @@ impl BulkDialog {
                 }
             }
             BulkKind::Merge => {
-                enter = first_field(ui, &mut self.name, "develop", 400.0);
-                names::check(ui, &self.name, self.name_kind(), None);
+                enter = self.name_field(ui, "develop");
                 ui.label(RichText::new(tr().bulk_merge_note()).small());
                 ui.checkbox(&mut self.no_ff, tr().bulk_merge_no_ff())
                     .on_hover_text(tr().help_merge());
@@ -481,8 +484,7 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_commit_note()).small());
             }
             BulkKind::Tag => {
-                enter = first_field(ui, &mut self.name, "v1.4.0", 400.0);
-                names::check(ui, &self.name, self.name_kind(), None);
+                enter = self.name_field(ui, "v1.4.0");
                 ui.add(
                     egui::TextEdit::multiline(&mut self.message)
                         .hint_text(tr().bulk_tag_message_hint())
@@ -494,8 +496,7 @@ impl BulkDialog {
                 ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
             BulkKind::DeleteTag => {
-                first_field(ui, &mut self.name, "v1.4.0", 400.0);
-                names::check(ui, &self.name, self.name_kind(), None);
+                self.name_field(ui, "v1.4.0");
                 ui.label(RichText::new(tr().bulk_delete_tag_note()).small());
                 ui.checkbox(&mut self.delete_remote, tr().bulk_delete_tag_remote());
                 if self.delete_remote {
@@ -506,8 +507,7 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_clone_note()).small());
             }
             BulkKind::AddRemote => {
-                enter = first_field(ui, &mut self.name, "upstream", 400.0);
-                names::check(ui, &self.name, self.name_kind(), None);
+                enter = self.name_field(ui, "upstream");
                 let url = ui
                     .add(
                         egui::TextEdit::singleline(&mut self.url_template)

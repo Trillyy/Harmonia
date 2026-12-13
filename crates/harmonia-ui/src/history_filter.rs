@@ -20,7 +20,7 @@ use harmonia_theme::Theme;
 
 use crate::icons::Icon;
 use crate::task::Task;
-use crate::widgets::text_field;
+use crate::widgets::{small_label, text_field};
 
 /// Tempo massimo per frame dedicato al confronto delle righe.
 const FRAME_BUDGET: Duration = Duration::from_millis(4);
@@ -351,11 +351,7 @@ impl HistoryFilter {
                 out.path_submitted = path_was_set;
             }
             if self.filters_rows() {
-                ui.label(
-                    egui::RichText::new(tr().hist_filter_no_graph())
-                        .small()
-                        .color(theme.ui.text_muted),
-                );
+                small_label(ui, tr().hist_filter_no_graph(), theme.ui.text_muted);
             }
         });
         out

@@ -16,7 +16,7 @@ use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manif
 use crate::browse::Pick;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
-use crate::widgets::{Answer, answer_row, closes, first_field, menu_item, modal, submit_row};
+use crate::widgets::{Answer, answer_row, closes, first_field, menu_item, modal, small_label, submit_row};
 
 /// Esito dell'ultima ricerca o rimozione. Sparisce da solo: più tardi non dice più niente di attuale.
 #[derive(Debug)]
@@ -165,7 +165,7 @@ pub(crate) fn identity_menu(ui: &mut egui::Ui, current: Option<&Identity>) -> Op
     ui.menu_button(tr().ws_identity(), |ui| {
         let text = current.map_or_else(|| tr().ws_identity_none().to_owned(), ToString::to_string);
         let muted = harmonia_theme::current(ui.ctx()).ui.text_muted;
-        ui.label(RichText::new(text).small().color(muted));
+        small_label(ui, text, muted);
         ui.separator();
         if menu_item(ui, tr().ws_identity_apply(), None, None) {
             chosen = Some(IdentityChoice::Apply);
@@ -729,10 +729,10 @@ impl WorkspacePanel {
                     }
                     ui.label(RichText::new(tr().ws_to_clone_into(entries.len(), folder.trim())).small());
                     if !skipped.is_empty() {
-                        ui.label(
-                            RichText::new(tr().ws_urls_skipped(skipped.len()))
-                                .small()
-                                .color(harmonia_theme::current(ui.ctx()).ui.warning),
+                        small_label(
+                            ui,
+                            tr().ws_urls_skipped(skipped.len()),
+                            harmonia_theme::current(ui.ctx()).ui.warning,
                         )
                         .on_hover_text(skipped.join("\n"));
                     }

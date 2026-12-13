@@ -448,11 +448,9 @@ impl HarmoniaApp {
     /// Un tema (o la modalità) scelto per tutta l'app non si vede se il workspace attivo ne ha uno suo: lo si dice.
     fn warn_theme_covered(&mut self) {
         if self.theme_editor.as_ref().is_some_and(|e| e.preview().is_some()) {
-            self.toasts
-                .push(toast::Kind::Warning, tr().appearance(), tr().te_covers_theme());
+            self.warn(tr().appearance(), tr().te_covers_theme());
         } else if self.workspace_theme().is_some() {
-            self.toasts
-                .push(toast::Kind::Warning, tr().ws_theme(), tr().set_theme_covered());
+            self.warn(tr().ws_theme(), tr().set_theme_covered());
         }
     }
 
@@ -548,8 +546,7 @@ impl HarmoniaApp {
                 }
                 PanelAction::Clone(id, entries) => {
                     if self.fetch.as_ref().is_some_and(BulkRun::is_running) {
-                        self.toasts
-                            .push(toast::Kind::Warning, tr().network_busy(), tr().clone_postponed());
+                        self.warn(tr().network_busy(), tr().clone_postponed());
                     } else {
                         let identity = self.workspaces.get(&id).and_then(|w| w.identity.clone());
                         let op =
@@ -616,13 +613,14 @@ impl HarmoniaApp {
         self.fetch.as_ref().is_some_and(BulkRun::is_running)
     }
 
+    /// Avviso a comparsa: `detail` dice perché `title` non è partito.
+    fn warn(&mut self, title: &str, detail: &str) {
+        self.toasts.push(toast::Kind::Warning, title, detail);
+    }
+
     /// Avviso per un'operazione non avviata perché un'altra è in corso (la finestra resta aperta).
     fn warn_net_busy(&mut self) {
-        self.toasts.push(
-            toast::Kind::Warning,
-            tr().network_busy(),
-            tr().network_busy_retry(),
-        );
+        self.warn(tr().network_busy(), tr().network_busy_retry());
     }
 
     fn net_dialog(&mut self, ctx: &egui::Context, theme: &harmonia_theme::Theme) {
@@ -656,9 +654,7 @@ impl HarmoniaApp {
     fn warn_not_ready(&mut self, title: &str) {
         match self.repo.as_ref().and_then(repo_view::RepoView::not_ready) {
             Some(repo_view::NotReady::Failed(error)) => self.toasts.push(toast::Kind::Error, title, error),
-            _ => self
-                .toasts
-                .push(toast::Kind::Warning, title, tr().repo_reading_status()),
+            _ => self.warn(title, tr().repo_reading_status()),
         }
     }
 
@@ -680,7 +676,7 @@ impl HarmoniaApp {
         let (targets, scope) = if kind == bulk_dialog::BulkKind::Clone {
             (d.missing_entries(), tr().clone_missing_scope().to_owned())
         } else if let Some(reason) = d.no_targets() {
-            self.toasts.push(toast::Kind::Warning, kind.title(), reason);
+            self.warn(kind.title(), reason);
             return;
         } else {
             d.targets()
@@ -816,11 +812,7 @@ impl HarmoniaApp {
         let Some((scope, repos)) = self.fetch_targets() else {
             // Nessun repo visibile con il filtro attuale.
             let reason = self.dashboard.as_ref().and_then(DashboardView::no_targets);
-            self.toasts.push(
-                toast::Kind::Warning,
-                tr().fetch_from_menu(),
-                reason.unwrap_or(tr().need_repo()),
-            );
+            self.warn(tr().fetch_from_menu(), reason.unwrap_or(tr().need_repo()));
             return;
         };
         let label = tr().fetch_remote_of(&remote, &scope);
@@ -1186,6 +1178,20 @@ impl HarmoniaApp {
             };
             let run =
                 |r: &egui::Response, a: shortcuts::Action| r.clicked() || (r.enabled() && fired == Some(a));
+            // Pulsante con icona: `true` se va eseguito. `why_not`: perché è disabilitato.
+            let button = |ui: &mut egui::Ui,
+                          enabled: bool,
+                          icon: icons::Icon,
+                          label: &str,
+                          hint: &str,
+                          why_not: &str,
+                          action: shortcuts::Action| {
+                let r = ui
+                    .add_enabled(enabled, egui::Button::new(icons::label(icon, label)))
+                    .on_hover_text(tip(hint, action))
+                    .on_disabled_hover_text(why_not);
+                run(&r, action)
+            };
             let fetch_label = if self.center == Center::Dashboard {
                 "Fetch All"
             } else {
@@ -1226,14 +1232,9 @@ impl HarmoniaApp {
                                     fetch_remote = Some(String::new());
                                 }
                                 ui.separator();
-                                let remotes = self.fetch_remote_choices();
-                                if remotes.is_empty() {
-                                    ui.label(RichText::new(tr().push_no_remote()).small());
-                                }
-                                for remote in remotes {
-                                    if menu_item(ui, &remote, None, None) {
-                                        fetch_remote = Some(remote);
-                                    }
+                                if let Some(remote) = menu_bar::remote_items(ui, &self.fetch_remote_choices())
+                                {
+                                    fetch_remote = Some(remote);
                                 }
                             })
                             .0
@@ -1253,62 +1254,67 @@ impl HarmoniaApp {
             }
             // In dashboard Pull e Push sono operazioni di massa con anteprima; nel repo agiscono su quello aperto.
             if state.in_dashboard {
-                let r = ui
-                    .add_enabled(
-                        state.can_bulk,
-                        egui::Button::new(icons::label(icons::Icon::Pull, "Pull All")),
-                    )
-                    .on_hover_text(tip(tr().pull_all_hint(), shortcuts::Action::Pull))
-                    .on_disabled_hover_text(blocked(no_targets.unwrap_or(tr().pull_all_hint())));
-                if run(&r, shortcuts::Action::Pull) {
+                if button(
+                    ui,
+                    state.can_bulk,
+                    icons::Icon::Pull,
+                    "Pull All",
+                    tr().pull_all_hint(),
+                    blocked(no_targets.unwrap_or(tr().pull_all_hint())),
+                    shortcuts::Action::Pull,
+                ) {
                     self.open_bulk(bulk_dialog::BulkKind::PullAll);
                 }
-                let r = ui
-                    .add_enabled(
-                        state.can_bulk,
-                        egui::Button::new(icons::label(icons::Icon::Push, "Push All")),
-                    )
-                    .on_hover_text(tip(tr().push_all_hint(), shortcuts::Action::Push))
-                    .on_disabled_hover_text(blocked(no_targets.unwrap_or(tr().push_all_hint())));
-                if run(&r, shortcuts::Action::Push) {
+                if button(
+                    ui,
+                    state.can_bulk,
+                    icons::Icon::Push,
+                    "Push All",
+                    tr().push_all_hint(),
+                    blocked(no_targets.unwrap_or(tr().push_all_hint())),
+                    shortcuts::Action::Push,
+                ) {
                     self.open_bulk(bulk_dialog::BulkKind::PushAll);
                 }
             } else {
-                let r = ui
-                    .add_enabled(
-                        state.can_net,
-                        egui::Button::new(icons::label(icons::Icon::Pull, "Pull")),
-                    )
-                    .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull))
-                    .on_disabled_hover_text(blocked(tr().pull_hint()));
-                if run(&r, shortcuts::Action::Pull) {
+                if button(
+                    ui,
+                    state.can_net,
+                    icons::Icon::Pull,
+                    "Pull",
+                    tr().pull_hint(),
+                    blocked(tr().pull_hint()),
+                    shortcuts::Action::Pull,
+                ) {
                     self.open_net_dialog(net_dialog::Kind::Pull(prefs::get().pull_mode));
                 }
-                let r = ui
-                    .add_enabled(
-                        state.can_net,
-                        egui::Button::new(icons::label(icons::Icon::Push, "Push")),
-                    )
-                    .on_hover_text(tip(tr().push_hint(), shortcuts::Action::Push))
-                    .on_disabled_hover_text(blocked(tr().push_hint()));
-                if run(&r, shortcuts::Action::Push) {
+                if button(
+                    ui,
+                    state.can_net,
+                    icons::Icon::Push,
+                    "Push",
+                    tr().push_hint(),
+                    blocked(tr().push_hint()),
+                    shortcuts::Action::Push,
+                ) {
                     self.open_net_dialog(net_dialog::Kind::Push { force: false });
                 }
             }
             // Come la voce del menu: niente stash mentre gira un'altra scrittura sul repo.
-            let r = ui
-                .add_enabled(
-                    state.can_stash,
-                    egui::Button::new(icons::label(icons::Icon::Stash, "Stash")),
-                )
-                .on_hover_text(tip(tr().stash_hint(), shortcuts::Action::Stash))
-                .on_disabled_hover_text(match &self.repo {
-                    Some(repo) if state.in_repo && repo.is_busy() => tr().wc_busy(),
-                    Some(repo) if state.in_repo => repo.stash_blocked().unwrap_or(tr().stash_hint()),
-                    _ => tr().stash_hint(),
-                });
-            if run(&r, shortcuts::Action::Stash)
-                && let Some(repo) = &mut self.repo
+            let no_stash = match &self.repo {
+                Some(repo) if state.in_repo && repo.is_busy() => tr().wc_busy(),
+                Some(repo) if state.in_repo => repo.stash_blocked().unwrap_or(tr().stash_hint()),
+                _ => tr().stash_hint(),
+            };
+            if button(
+                ui,
+                state.can_stash,
+                icons::Icon::Stash,
+                "Stash",
+                tr().stash_hint(),
+                no_stash,
+                shortcuts::Action::Stash,
+            ) && let Some(repo) = &mut self.repo
             {
                 repo.open_stash_dialog();
             }
@@ -1329,15 +1335,15 @@ impl HarmoniaApp {
             });
             ui.separator();
             let can_refresh = self.center != Center::Welcome;
-            let r = ui
-                .add_enabled(
-                    can_refresh,
-                    egui::Button::new(icons::label(icons::Icon::Refresh, tr().refresh())),
-                )
-                .on_hover_text(tip(tr().refresh_hint(), shortcuts::Action::Refresh))
-                .on_disabled_hover_text(tr().refresh_hint());
-            let refresh = run(&r, shortcuts::Action::Refresh);
-            if refresh {
+            if button(
+                ui,
+                can_refresh,
+                icons::Icon::Refresh,
+                tr().refresh(),
+                tr().refresh_hint(),
+                tr().refresh_hint(),
+                shortcuts::Action::Refresh,
+            ) {
                 match self.center {
                     Center::Repo => {
                         // Se l'apertura era fallita si riprova.
@@ -1393,21 +1399,18 @@ impl HarmoniaApp {
                     && self.dashboard.as_ref().is_some_and(|d| d.no_targets().is_some()) =>
             {
                 if let Some(reason) = self.dashboard.as_ref().and_then(DashboardView::no_targets) {
-                    self.toasts.push(toast::Kind::Warning, action.label(), reason);
+                    self.warn(action.label(), reason);
                 }
             }
             // Senza il repository o il workspace su cui agire: lo si dice, invece di non fare niente.
             A::Fetch | A::Pull | A::Push | A::Refresh if self.center == Center::Welcome => {
-                self.toasts
-                    .push(toast::Kind::Warning, action.label(), tr().need_repo());
+                self.warn(action.label(), tr().need_repo());
             }
             A::Commit | A::Stash if self.center != Center::Repo || self.repo.is_none() => {
-                self.toasts
-                    .push(toast::Kind::Warning, action.label(), tr().need_repo());
+                self.warn(action.label(), tr().need_repo());
             }
             A::History | A::WorkingCopy | A::Undo | A::Reflog if self.repo.is_none() => {
-                self.toasts
-                    .push(toast::Kind::Warning, action.label(), tr().need_repo());
+                self.warn(action.label(), tr().need_repo());
             }
             // Repo ancora in apertura, o non apribile: i pulsanti sono disabilitati.
             A::Fetch | A::Pull | A::Push
@@ -1422,19 +1425,17 @@ impl HarmoniaApp {
                 self.warn_not_ready(action.label());
             }
             A::Dashboard | A::Search | A::Timeline if self.active_ws.is_none() => {
-                self.toasts
-                    .push(toast::Kind::Warning, action.label(), tr().need_workspace());
+                self.warn(action.label(), tr().need_workspace());
             }
             // Un'altra scrittura sul repo è in corso: come per le voci del menu, che sono disabilitate.
             A::Undo if self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy) => {
-                self.toasts
-                    .push(toast::Kind::Warning, tr().action_undo(), tr().wc_busy());
+                self.warn(tr().action_undo(), tr().wc_busy());
             }
             A::Stash
                 if self.center == Center::Repo
                     && self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy) =>
             {
-                self.toasts.push(toast::Kind::Warning, "Stash", tr().wc_busy());
+                self.warn("Stash", tr().wc_busy());
             }
             // Il pulsante è disabilitato senza modifiche: senza avviso la scorciatoia non farebbe niente.
             A::Stash
@@ -1445,11 +1446,7 @@ impl HarmoniaApp {
                         .is_some_and(|r| r.has_status() && !r.can_stash()) =>
             {
                 let reason = self.repo.as_ref().and_then(repo_view::RepoView::stash_blocked);
-                self.toasts.push(
-                    toast::Kind::Warning,
-                    "Stash",
-                    reason.unwrap_or(tr().stash_nothing()),
-                );
+                self.warn("Stash", reason.unwrap_or(tr().stash_nothing()));
             }
             // Azioni della toolbar: le esegue il pulsante, che conosce le condizioni per abilitarle.
             A::Refresh | A::Fetch | A::Pull | A::Push | A::Stash => self.fired = Some(action),
