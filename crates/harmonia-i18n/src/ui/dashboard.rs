@@ -262,6 +262,14 @@ impl Tr {
         )
     }
 
+    pub fn ws_urls_skipped(self, n: usize) -> String {
+        choose!(
+            self,
+            format!("{n} URL ignorati: cartella non riconosciuta o già usata da un altro URL"),
+            format!("{n} URLs ignored: folder not recognized or already used by another URL")
+        )
+    }
+
     pub fn ws_delete_confirm(self, name: &str) -> String {
         choose!(
             self,

@@ -31,6 +31,8 @@ strings! {
     te_save_and_use => "Salva e usa", "Save and use";
     te_discard_changes => "Annulla modifiche", "Discard changes";
     te_unsaved => "Il tema ha modifiche non salvate: chiudendo l'editor si perdono.", "The theme has unsaved changes: closing the editor loses them.";
+    te_invalid_color => "Colore non valido: la modifica non viene applicata", "Invalid color: the change is not applied";
+    te_covers_theme => "L'editor dei temi è aperto e mostra la sua anteprima: la scelta si vedrà quando lo chiudi.", "The theme editor is open and shows its preview: your choice will be visible once you close it.";
     te_close_without_saving => "Chiudi senza salvare", "Close without saving";
     te_confirm_delete => "Conferma eliminazione", "Confirm deletion";
     te_delete => "Elimina…", "Delete…";

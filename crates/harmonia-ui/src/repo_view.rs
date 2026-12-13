@@ -261,6 +261,19 @@ pub struct RepoView {
     state: State,
     /// Repository da aprire chiesto dalla vista (un submodule), da ritirare con [`RepoView::take_open_request`].
     open_request: Option<PathBuf>,
+    /// Working copy lasciata l'ultima volta che si era in questo repo ([`RepoView::into_kept`]): torna in uso appena il
+    /// repo è aperto.
+    kept: Option<Box<WorkingCopyView>>,
+    /// Scheda chiesta mentre il repo si stava aprendo (working copy o history).
+    pending_mode: Option<Mode>,
+}
+
+/// Perché un comando sul repo non può ancora partire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotReady {
+    /// Apertura o prima lettura dello stato in corso: basta riprovare tra poco.
+    Reading,
+    Failed(String),
 }
 
 /// Oltre questa durata la lettura di status e riferimenti finisce nel log anche a livello info.
@@ -304,6 +317,7 @@ impl RepoView {
         path: &Path,
         backend: Arc<dyn GitBackend>,
         runner: Arc<JobRunner>,
+        kept: Option<Box<WorkingCopyView>>,
         ctx: &egui::Context,
     ) -> Self {
         let task = {
@@ -322,7 +336,37 @@ impl RepoView {
             runner,
             state: State::Opening(task),
             open_request: None,
+            kept,
+            pending_mode: None,
         }
+    }
+
+    /// Chiude la vista. Restituisce la working copy se contiene qualcosa da non perdere (un messaggio di commit, una
+    /// scrittura in corso): va ridata a [`Self::open`] quando si torna in questo repo.
+    pub fn into_kept(self) -> Option<Box<WorkingCopyView>> {
+        let mut working = match self.state {
+            State::Open(open) => Box::new(open.working),
+            State::Opening(_) | State::Failed(_) => self.kept?,
+        };
+        working.worth_keeping().then(|| {
+            working.park();
+            working
+        })
+    }
+
+    /// Working copy di questo repo, anche se è ancora da riaprire.
+    fn working(&self) -> Option<&WorkingCopyView> {
+        match &self.state {
+            State::Open(open) => Some(&open.working),
+            _ => self.kept.as_deref(),
+        }
+    }
+
+    /// Testo scritto e non ancora usato (messaggio di commit, `.gitignore`) o scelte fatte su un conflitto.
+    pub fn has_unsaved(&self) -> bool {
+        self.working().is_some_and(WorkingCopyView::has_draft)
+            || matches!(&self.state, State::Open(open)
+                if open.gitignore.as_ref().is_some_and(GitignoreEditor::dirty))
     }
 
     /// Ritira i risultati dei lavori in background. Da chiamare a ogni frame (costa un lock non conteso).
@@ -335,17 +379,23 @@ impl RepoView {
                         history.reveal(id);
                     }
                     let detail = DetailView::new(Arc::clone(&self.backend), handle.clone());
-                    let working = WorkingCopyView::new(
-                        Arc::clone(&self.backend),
-                        Arc::clone(&self.runner),
-                        handle.clone(),
-                    );
+                    let working = match self.kept.take() {
+                        Some(mut kept) => {
+                            kept.resume(handle.clone());
+                            *kept
+                        }
+                        None => WorkingCopyView::new(
+                            Arc::clone(&self.backend),
+                            Arc::clone(&self.runner),
+                            handle.clone(),
+                        ),
+                    };
                     let mut open = OpenRepo {
                         handle,
                         history,
                         detail,
                         working,
-                        mode: start_mode(),
+                        mode: self.pending_mode.take().unwrap_or_else(start_mode),
                         branch_dialog: None,
                         remote_dialog: None,
                         confirm: None,
@@ -380,6 +430,7 @@ impl RepoView {
                 Some(Err(e)) => self.state = State::Failed(e),
                 None => {}
             },
+            State::Failed(_) => {}
             State::Open(open) => {
                 if let Some(watch) = open.watch_starting.as_ref().and_then(Task::take) {
                     open.watch_starting = None;
@@ -465,12 +516,11 @@ impl RepoView {
                     .take()
                     .or_else(|| open.detail.file_request.take())
                     .or_else(|| open.compare.as_mut().and_then(CompareView::take_file_request));
-                if let Some((path, tab)) = request {
+                if let Some(request) = request {
                     open.file = Some(crate::file_view::FileView::new(
                         Arc::clone(&self.backend),
                         open.handle.clone(),
-                        path,
-                        tab,
+                        request,
                     ));
                     open.mode = Mode::File;
                 }
@@ -520,7 +570,10 @@ impl RepoView {
                     open.refreshing = Some(spawn_info(&self.backend, &open.handle, ctx));
                 }
             }
-            State::Failed(_) => {}
+        }
+        // Repo ancora da aprire: la scrittura lasciata in corso può finire intanto.
+        if let Some(kept) = &mut self.kept {
+            kept.poll();
         }
     }
 
@@ -568,12 +621,17 @@ impl RepoView {
         })
     }
 
-    /// Perché [`Self::net_info`] non ha dati, se l'apertura o la lettura dello stato è fallita.
-    pub fn read_error(&self) -> Option<String> {
+    /// Perché i comandi che usano lo stato del repo non possono partire adesso; `None` se possono.
+    pub fn not_ready(&self) -> Option<NotReady> {
         match &self.state {
-            State::Failed(e) => Some(e.clone()),
-            State::Open(open) if open.info.is_none() => open.info_error.clone(),
-            _ => None,
+            State::Opening(_) => Some(NotReady::Reading),
+            State::Failed(e) => Some(NotReady::Failed(e.clone())),
+            State::Open(open) if open.info.is_none() => Some(
+                open.info_error
+                    .clone()
+                    .map_or(NotReady::Reading, NotReady::Failed),
+            ),
+            State::Open(_) => None,
         }
     }
 
@@ -3347,8 +3405,10 @@ impl OpenRepo {
 impl RepoView {
     /// Mostra la history (`false`) o la working copy (`true`).
     pub fn show_working_copy(&mut self, working: bool) {
-        if let State::Open(open) = &mut self.state {
-            open.mode = if working { Mode::WorkingCopy } else { Mode::History };
+        let mode = if working { Mode::WorkingCopy } else { Mode::History };
+        match &mut self.state {
+            State::Open(open) => open.mode = mode,
+            _ => self.pending_mode = Some(mode),
         }
     }
 
@@ -3370,6 +3430,7 @@ impl RepoView {
             open.mode = Mode::History;
             open.history.reveal(id);
         } else {
+            self.pending_mode = Some(Mode::History);
             self.pending_reveal = Some(id);
         }
     }
@@ -3392,6 +3453,11 @@ impl RepoView {
             if open.info.as_ref().is_some_and(|i| !matches!(i.status.head, Head::Unborn { .. })))
     }
 
+    /// Il repository è aperto: i comandi che non hanno bisogno dello stato possono agire.
+    pub fn is_open(&self) -> bool {
+        matches!(self.state, State::Open(_))
+    }
+
     /// Status già letto (prima, `can_stash` e simili non dicono ancora niente).
     pub fn has_status(&self) -> bool {
         matches!(&self.state, State::Open(open) if open.info.is_some())
@@ -3412,7 +3478,7 @@ impl RepoView {
 
     /// Un'operazione di scrittura è in corso.
     pub fn is_busy(&self) -> bool {
-        matches!(&self.state, State::Open(open) if open.working.is_busy())
+        self.working().is_some_and(WorkingCopyView::is_busy)
     }
 
     /// Finestra "Nuovo branch" da HEAD (menu Repository).
@@ -3496,7 +3562,7 @@ impl RepoView {
     pub fn take_failed_write(&mut self) -> Option<crate::working_copy_view::FailedWrite> {
         match &mut self.state {
             State::Open(open) => open.working.take_failed(),
-            _ => None,
+            _ => self.kept.as_mut()?.take_failed(),
         }
     }
 

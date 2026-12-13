@@ -58,6 +58,14 @@ strings! {
     refresh => "Aggiorna", "Refresh";
     refresh_hint => "Rileggi lo stato", "Reload the status";
     need_repo => "Apri prima un repository.", "Open a repository first.";
+    quit_title => "Uscire da Harmonia?", "Quit Harmonia?";
+    quit_lost => "Uscendo ora si perde o si interrompe:", "Quitting now loses or interrupts:";
+    quit_anyway => "Esci comunque", "Quit anyway";
+    quit_theme => "un tema modificato e non salvato", "a theme with unsaved changes";
+    quit_git_settings => "identità o merge tool non salvati nelle impostazioni", "unsaved identity or merge tool in the settings";
+    clone_open_hint => "Clicca per aprirlo.", "Click to open it.";
+    settings_not_saved => "Impostazioni non salvate", "Settings not saved";
+    workspaces_not_saved => "Workspace non salvati", "Workspaces not saved";
     need_workspace => "Apri prima un workspace.", "Open a workspace first.";
 
     // Menu Aspetto
@@ -147,6 +155,22 @@ impl Tr {
             format!(
                 "Differs from the upstream ({upstream}): the upstream stays unchanged unless you tick the box below."
             )
+        )
+    }
+
+    pub fn quit_unsaved(self, repo: &str) -> String {
+        choose!(
+            self,
+            format!("{repo}: testo o scelte non salvati (messaggio di commit, conflitti, .gitignore)"),
+            format!("{repo}: unsaved text or choices (commit message, conflicts, .gitignore)")
+        )
+    }
+
+    pub fn quit_writing(self, repo: &str) -> String {
+        choose!(
+            self,
+            format!("{repo}: un'operazione in corso"),
+            format!("{repo}: an operation in progress")
         )
     }
 

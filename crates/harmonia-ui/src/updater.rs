@@ -179,6 +179,11 @@ impl Updater {
         changed
     }
 
+    /// Installazione rimandata dall'utente: l'aggiornamento scaricato resta pronto.
+    pub fn postpone(&mut self, downloaded: Downloaded) {
+        self.state = State::Ready(Some(downloaded));
+    }
+
     /// Installazione fallita (l'app non si è chiusa).
     pub fn install_failed(&mut self, error: String) {
         tracing::error!(%error, "installazione dell'aggiornamento fallita");

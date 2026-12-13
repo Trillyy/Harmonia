@@ -77,6 +77,14 @@ pub const MIN_WINDOW_SIZE: [f32; 2] = [720.0, 480.0];
 /// Zoom ammesso, uguale da Impostazioni, menu e tastiera (egui da solo arriverebbe da 0,2 a 5).
 pub(crate) const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.5..=2.5;
 
+/// Uscita in attesa di conferma, perché qualcosa andrebbe perso.
+#[derive(Debug)]
+enum ExitRequest {
+    Quit,
+    /// Aggiornamento da installare: l'app si chiude per farlo.
+    Install(Box<harmonia_update::Downloaded>),
+}
+
 /// Opzioni di avvio passate dal binario.
 #[derive(Debug, Clone)]
 pub struct LaunchOptions {
@@ -134,6 +142,15 @@ pub struct HarmoniaApp {
     active_ws: Option<WorkspaceId>,
     dashboard: Option<DashboardView>,
     repo: Option<repo_view::RepoView>,
+    /// Working copy dei repo lasciati con un messaggio di commit scritto o una scrittura in corso: tornano al loro
+    /// posto riaprendo il repo. Nessun watcher né lettura: solo il testo e l'esito da ritirare.
+    parked: Vec<(PathBuf, Box<working_copy_view::WorkingCopyView>)>,
+    exit_request: Option<ExitRequest>,
+    /// L'utente ha confermato l'uscita: la prossima richiesta di chiusura non si ferma più.
+    exit_confirmed: bool,
+    /// Ultimo salvataggio fallito: l'avviso compare una volta, non a ogni tentativo.
+    settings_failed: bool,
+    workspaces_failed: bool,
     center: Center,
     /// Ultima operazione di rete o di massa (fetch, pull, push): una alla volta.
     fetch: Option<BulkRun>,
@@ -231,6 +248,11 @@ impl HarmoniaApp {
             palette_recent: Vec::new(),
             palette_preview: None,
             repo: None,
+            parked: Vec::new(),
+            exit_request: None,
+            exit_confirmed: false,
+            settings_failed: false,
+            workspaces_failed: false,
             backend: Arc::new(GixBackend::new()),
             runner: Arc::new(JobRunner::new(settings_workers(&settings))),
             workspaces: WorkspaceList::load_or_default(&dirs_workspaces),
@@ -320,11 +342,21 @@ impl HarmoniaApp {
         // selezione e l'esito di una scrittura in corso. Se l'apertura era fallita si riprova.
         match &mut self.repo {
             Some(repo) if same_path(repo.path(), path) && !repo.is_failed() => repo.refresh(ctx),
-            repo => {
-                *repo = Some(repo_view::RepoView::open(
+            _ => {
+                if let Some(old) = self.repo.take() {
+                    let old_path = old.path().to_path_buf();
+                    self.parked.extend(old.into_kept().map(|w| (old_path, w)));
+                }
+                let kept = self
+                    .parked
+                    .iter()
+                    .position(|(p, _)| same_path(p, path))
+                    .map(|i| self.parked.swap_remove(i).1);
+                self.repo = Some(repo_view::RepoView::open(
                     path,
                     Arc::clone(&self.backend),
                     Arc::clone(&self.runner),
+                    kept,
                     ctx,
                 ));
             }
@@ -396,7 +428,10 @@ impl HarmoniaApp {
 
     /// Un tema (o la modalità) scelto per tutta l'app non si vede se il workspace attivo ne ha uno suo: lo si dice.
     fn warn_theme_covered(&mut self) {
-        if self.workspace_theme().is_some() {
+        if self.theme_editor.as_ref().is_some_and(|e| e.preview().is_some()) {
+            self.toasts
+                .push(toast::Kind::Warning, tr().appearance(), tr().te_covers_theme());
+        } else if self.workspace_theme().is_some() {
             self.toasts
                 .push(toast::Kind::Warning, tr().ws_theme(), tr().set_theme_covered());
         }
@@ -463,10 +498,15 @@ impl HarmoniaApp {
         }
     }
 
-    fn save_workspaces(&self) {
-        if let Err(error) = self.workspaces.save(&self.dirs.workspaces_file()) {
-            tracing::error!(%error, "salvataggio dei workspace fallito");
+    fn save_workspaces(&mut self) {
+        let saved = self.workspaces.save(&self.dirs.workspaces_file());
+        if let Err(error) = &saved
+            && !self.workspaces_failed
+        {
+            self.toasts
+                .push(toast::Kind::Error, tr().workspaces_not_saved(), error.to_string());
         }
+        self.workspaces_failed = saved.is_err();
     }
 
     fn handle_panel(&mut self, actions: Vec<PanelAction>, ctx: &egui::Context) {
@@ -593,6 +633,16 @@ impl HarmoniaApp {
         }
     }
 
+    /// Il repo si sta ancora aprendo, o non si è aperto: lo si dice, invece di non fare niente.
+    fn warn_not_ready(&mut self, title: &str) {
+        match self.repo.as_ref().and_then(repo_view::RepoView::not_ready) {
+            Some(repo_view::NotReady::Failed(error)) => self.toasts.push(toast::Kind::Error, title, error),
+            _ => self
+                .toasts
+                .push(toast::Kind::Warning, title, tr().repo_reading_status()),
+        }
+    }
+
     fn open_net_dialog(&mut self, kind: net_dialog::Kind) {
         let Some(info) = self.repo.as_ref().and_then(repo_view::RepoView::net_info) else {
             // Repo appena aperto: senza branch e remote la finestra direbbe, sbagliando, che non ce ne sono.
@@ -600,12 +650,7 @@ impl HarmoniaApp {
                 net_dialog::Kind::Pull(_) => "Pull",
                 net_dialog::Kind::Push { .. } => "Push",
             };
-            match self.repo.as_ref().and_then(repo_view::RepoView::read_error) {
-                Some(error) => self.toasts.push(toast::Kind::Error, title, error),
-                None => self
-                    .toasts
-                    .push(toast::Kind::Warning, title, tr().repo_reading_status()),
-            }
+            self.warn_not_ready(title);
             return;
         };
         self.net_dialog = Some(net_dialog::NetDialog::new(kind, info));
@@ -746,6 +791,13 @@ impl HarmoniaApp {
             return;
         }
         let Some((scope, repos)) = self.fetch_targets() else {
+            // Nessun repo visibile con il filtro attuale.
+            let reason = self.dashboard.as_ref().and_then(DashboardView::no_targets);
+            self.toasts.push(
+                toast::Kind::Warning,
+                tr().fetch_from_menu(),
+                reason.unwrap_or(tr().need_repo()),
+            );
             return;
         };
         let label = tr().fetch_remote_of(&remote, &scope);
@@ -958,7 +1010,10 @@ impl HarmoniaApp {
             harmonia_update::relaunch().map_err(|e| tr().update_relaunch_failed(&e.to_string()))
         });
         match installed {
-            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Ok(()) => {
+                self.exit_confirmed = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Err(error) => self.updater.install_failed(error),
         }
     }
@@ -970,13 +1025,132 @@ impl HarmoniaApp {
             self.save_settings();
         }
         if let Some(updater::Event::Install(downloaded)) = event {
-            self.install_update(downloaded, ctx);
+            if self.unsaved().is_empty() {
+                self.install_update(downloaded, ctx);
+            } else {
+                self.exit_request = Some(ExitRequest::Install(Box::new(downloaded)));
+            }
         }
     }
 
-    fn save_settings(&self) {
-        if let Err(error) = self.settings.save(&self.dirs.settings_file()) {
-            tracing::error!(%error, "salvataggio impostazioni fallito");
+    fn save_settings(&mut self) {
+        let saved = self.settings.save(&self.dirs.settings_file());
+        if let Err(error) = &saved
+            && !self.settings_failed
+        {
+            self.toasts
+                .push(toast::Kind::Error, tr().settings_not_saved(), error.to_string());
+        }
+        self.settings_failed = saved.is_err();
+    }
+
+    /// Cosa si perde o si interrompe uscendo adesso, una riga per voce.
+    fn unsaved(&self) -> Vec<String> {
+        let name = |p: &std::path::Path| RepoEntry::new(p.to_path_buf()).name();
+        let mut lines = Vec::new();
+        let open = self.repo.iter().map(|r| (r.path(), r.has_unsaved(), r.is_busy()));
+        let parked = self
+            .parked
+            .iter()
+            .map(|(p, w)| (p.as_path(), w.has_draft(), w.is_busy()));
+        for (path, text, busy) in open.chain(parked) {
+            if text {
+                lines.push(tr().quit_unsaved(&name(path)));
+            }
+            if busy {
+                lines.push(tr().quit_writing(&name(path)));
+            }
+        }
+        if self
+            .theme_editor
+            .as_ref()
+            .is_some_and(theme_editor::ThemeEditor::dirty)
+        {
+            lines.push(tr().quit_theme().to_owned());
+        }
+        if self
+            .settings_window
+            .as_ref()
+            .is_some_and(settings_window::SettingsWindow::git_unsaved)
+        {
+            lines.push(tr().quit_git_settings().to_owned());
+        }
+        lines
+    }
+
+    /// Chiusura della finestra chiesta (menu, scorciatoia, pulsante di sistema): se c'è qualcosa da perdere si ferma e
+    /// si chiede conferma.
+    fn guard_close(&mut self, ctx: &egui::Context) {
+        if self.exit_confirmed || !ctx.input(|i| i.viewport().close_requested()) || self.unsaved().is_empty()
+        {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // Chiusa dalla barra delle applicazioni mentre era ridotta a icona: la domanda va vista.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.exit_request.get_or_insert(ExitRequest::Quit);
+    }
+
+    fn show_exit_dialog(&mut self, ctx: &egui::Context) {
+        if self.exit_request.is_none() {
+            return;
+        }
+        let lines = self.unsaved();
+        let (mut quit, mut back) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("exit-confirm")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.heading(tr().quit_title());
+            ui.label(tr().quit_lost());
+            for line in &lines {
+                ui.label(format!("• {line}"));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                quit = ui.button(tr().quit_anyway()).clicked();
+                back = ui.button(tr().back()).clicked();
+            });
+        });
+        // Scritture finite intanto e niente altro in sospeso: non c'è più niente da chiedere.
+        if quit || lines.is_empty() {
+            match self.exit_request.take() {
+                Some(ExitRequest::Install(downloaded)) => self.install_update(*downloaded, ctx),
+                _ => {
+                    self.exit_confirmed = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        } else if (back || modal.should_close())
+            && let Some(ExitRequest::Install(downloaded)) = self.exit_request.take()
+        {
+            self.updater.postpone(*downloaded);
+        }
+    }
+
+    /// Scrittura fallita su un repo: va nel report delle operazioni, o in un avviso se ce n'è già uno in attesa.
+    fn report_failed_write(&mut self, path: &std::path::Path, f: working_copy_view::FailedWrite) {
+        if self.pending_report.is_some() {
+            // C'è già un report in attesa: questo errore non lo sostituisce (andrebbe perso), resta in un avviso.
+            self.toasts.push(toast::Kind::Error, f.label, f.error);
+        } else {
+            let entry = RepoEntry::new(path.to_path_buf());
+            self.pending_report = Some(BulkRun::failed(f.label, entry, f.error, f.failures, f.elapsed));
+        }
+    }
+
+    /// Scritture lasciate in corso nei repo messi da parte: se ne ritira l'esito.
+    fn poll_parked(&mut self) {
+        if self.parked.is_empty() {
+            return;
+        }
+        let mut failed = Vec::new();
+        self.parked.retain_mut(|(path, working)| {
+            working.poll();
+            failed.extend(working.take_failed().map(|f| (path.clone(), f)));
+            working.worth_keeping()
+        });
+        for (path, f) in failed {
+            self.report_failed_write(&path, f);
         }
     }
 
@@ -1126,7 +1300,7 @@ impl HarmoniaApp {
                 repo.open_stash_dialog();
             }
             ui.separator();
-            ui.add_enabled_ui(in_dashboard && !busy, |ui| {
+            ui.add_enabled_ui(in_dashboard && can_bulk, |ui| {
                 ui.menu_button(icons::label(icons::Icon::Bulk, tr().bulk_ops()), |ui| {
                     for kind in bulk_dialog::BulkKind::MENU {
                         if ui.button(kind.title()).clicked() {
@@ -1136,7 +1310,10 @@ impl HarmoniaApp {
                     }
                 })
                 .response
-                .on_disabled_hover_text(blocked(tr().bulk_ops_hint()));
+                .on_disabled_hover_text(blocked(match no_targets {
+                    Some(reason) if in_dashboard => reason,
+                    _ => tr().bulk_ops_hint(),
+                }));
             });
             ui.separator();
             let can_refresh = self.center != Center::Welcome;
@@ -1151,8 +1328,9 @@ impl HarmoniaApp {
             if refresh {
                 match self.center {
                     Center::Repo => {
-                        if let Some(repo) = &mut self.repo {
-                            repo.refresh(ui.ctx());
+                        // Se l'apertura era fallita si riprova.
+                        if let Some(path) = self.repo.as_ref().map(|r| r.path().to_path_buf()) {
+                            self.open_repo(&path, ui.ctx());
                         }
                     }
                     Center::Dashboard => {
@@ -1207,7 +1385,7 @@ impl HarmoniaApp {
                 }
             }
             // Senza il repository o il workspace su cui agire: lo si dice, invece di non fare niente.
-            A::Fetch | A::Pull | A::Push if self.center == Center::Welcome => {
+            A::Fetch | A::Pull | A::Push | A::Refresh if self.center == Center::Welcome => {
                 self.toasts
                     .push(toast::Kind::Warning, action.label(), tr().need_repo());
             }
@@ -1218,6 +1396,12 @@ impl HarmoniaApp {
             A::History | A::WorkingCopy | A::Undo | A::Reflog if self.repo.is_none() => {
                 self.toasts
                     .push(toast::Kind::Warning, action.label(), tr().need_repo());
+            }
+            A::Commit | A::Stash if self.repo.as_ref().is_some_and(|r| r.not_ready().is_some()) => {
+                self.warn_not_ready(action.label());
+            }
+            A::Undo | A::Reflog if self.repo.as_ref().is_some_and(|r| !r.is_open()) => {
+                self.warn_not_ready(action.label());
             }
             A::Dashboard | A::Search | A::Timeline if self.active_ws.is_none() => {
                 self.toasts
@@ -1281,7 +1465,7 @@ impl HarmoniaApp {
                     self.open_palette(ctx);
                 }
             }
-            A::Settings => self.open_settings(settings_window::Section::General, ctx),
+            A::Settings => self.open_settings(ctx),
             A::OpenRepo => self.open_repo_dialog(),
             A::Undo | A::Reflog => {
                 self.show_repo(ctx);
@@ -1317,18 +1501,21 @@ impl HarmoniaApp {
         let in_repo = self.center == Center::Repo && self.repo.is_some();
         // Stesse condizioni delle voci del menu.
         let repo_busy = self.repo.as_ref().is_some_and(repo_view::RepoView::is_busy);
-        let can_write = in_repo && !repo_busy;
+        let repo_open = self.repo.as_ref().is_some_and(repo_view::RepoView::is_open);
+        let can_write = in_repo && repo_open && !repo_busy;
+        let can_bulk = in_dashboard && self.can_fetch();
         let mut items = Vec::new();
         for action in A::ALL {
             let available = match action {
                 A::Refresh => self.center != Center::Welcome,
                 A::Fetch => self.can_fetch(),
-                A::Pull | A::Push => in_dashboard || in_repo,
+                A::Pull | A::Push => can_bulk || in_repo,
                 A::Stash => in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy()),
                 A::Commit => in_repo,
                 A::Dashboard => self.active_ws.is_some(),
-                A::History | A::WorkingCopy | A::Reflog => self.repo.is_some(),
-                A::Undo => self.repo.is_some() && !repo_busy,
+                A::History | A::WorkingCopy => self.repo.is_some(),
+                A::Reflog => repo_open,
+                A::Undo => repo_open && !repo_busy,
                 A::Search | A::Timeline => self.active_ws.is_some(),
                 A::Palette => false,
                 A::Settings | A::OpenRepo | A::Quit => true,
@@ -1347,7 +1534,7 @@ impl HarmoniaApp {
                 items.push(Item::new(C::Action(action), label, self.keymap.hint(ctx, action)));
             }
         }
-        if in_dashboard {
+        if can_bulk {
             for kind in bulk_dialog::BulkKind::MENU {
                 items.push(Item::new(C::Bulk(kind), tr().palette_bulk_item(kind.title()), ""));
             }
@@ -1414,13 +1601,13 @@ impl HarmoniaApp {
             }
             items.push(Item::new(C::AddRemote, tr().remote_add(), ""));
         }
-        if in_repo || self.center == Center::Dashboard {
+        if self.can_fetch() {
             for remote in self.fetch_remote_choices() {
                 let label = format!("{}: {remote}", tr().fetch_from_menu());
                 items.push(Item::new(C::FetchRemote(remote), label, ""));
             }
         }
-        if in_repo {
+        if in_repo && repo_open {
             items.push(Item::new(C::Compare, tr().menu_compare(), ""));
             items.push(Item::new(C::EditGitignore, tr().menu_edit_gitignore(), ""));
             if can_write {
@@ -1560,7 +1747,7 @@ impl HarmoniaApp {
             C::ThemeEditor => self.open_theme_editor(ctx),
             C::ThemesFolder => open_in_file_manager(&self.dirs.themes()),
             C::FontsFolder => open_in_file_manager(&self.dirs.fonts()),
-            C::Settings => self.open_settings(settings_window::Section::General, ctx),
+            C::Settings => self.open_settings(ctx),
             C::OpenRepoDialog => self.open_repo_dialog(),
             C::CloneDialog => {
                 self.app_dialog = Some(menu_bar::AppDialog::Clone {
@@ -1656,11 +1843,13 @@ impl HarmoniaApp {
         self.save_settings();
     }
 
-    fn open_settings(&mut self, section: settings_window::Section, ctx: &egui::Context) {
+    fn open_settings(&mut self, ctx: &egui::Context) {
         if self.settings_window.is_some() {
             settings_window::SettingsWindow::bring_to_front(ctx);
         } else {
-            self.settings_window = Some(settings_window::SettingsWindow::new(section));
+            self.settings_window = Some(settings_window::SettingsWindow::new(
+                settings_window::Section::default(),
+            ));
         }
     }
 
@@ -1846,6 +2035,7 @@ impl HarmoniaApp {
 impl eframe::App for HarmoniaApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         text_menu::deliver(ctx);
+        self.guard_close(ctx);
         self.sync_layout(ctx);
         let capturing = self
             .shortcut_window
@@ -1879,16 +2069,11 @@ impl eframe::App for HarmoniaApp {
             // Un checkout rifiutato si vede già nella sua finestra, che però compare solo nella vista del repo.
             let already_shown = self.center == Center::Repo && repo.shows_refused_checkout();
             if let Some(f) = failed.filter(|_| !already_shown) {
-                if self.pending_report.is_some() {
-                    // C'è già un report in attesa: questo errore non lo sostituisce (andrebbe perso), resta in un avviso.
-                    self.toasts.push(toast::Kind::Error, f.label, f.error);
-                } else {
-                    let entry = harmonia_workspace::RepoEntry::new(repo.path().to_owned());
-                    self.pending_report =
-                        Some(BulkRun::failed(f.label, entry, f.error, f.failures, f.elapsed));
-                }
+                let path = repo.path().to_path_buf();
+                self.report_failed_write(&path, f);
             }
         }
+        self.poll_parked();
         if self.pending_report.is_some() && !self.fetch.as_ref().is_some_and(BulkRun::is_running) {
             self.fetch = self.pending_report.take();
         }
@@ -1907,23 +2092,32 @@ impl eframe::App for HarmoniaApp {
             .as_mut()
             .map(BulkRun::take_completed)
             .unwrap_or_default();
-        if let Some((kind, title, detail)) = self.fetch.as_mut().and_then(BulkRun::take_notice) {
-            self.toasts.push(kind, title, detail);
+        // Repo clonato da File → Clona: si apre da solo, ma senza togliere l'utente da un altro repo o da una finestra.
+        // In quel caso lo propone la notifica.
+        let cloned = self
+            .open_after_clone
+            .take_if(|p| fetched.iter().any(|f| same_path(p, f)))
+            .filter(|p| workspace_panel::is_repo(p));
+        let stay = self.center == Center::Repo || modal_open;
+        let notice = self.fetch.as_mut().and_then(BulkRun::take_notice);
+        match (cloned, notice) {
+            (Some(path), notice) if stay => {
+                let title = notice.map_or_else(|| tr().clone_label().to_owned(), |(_, title, _)| title);
+                self.toasts.push_open(title, tr().clone_open_hint(), path);
+            }
+            (cloned, notice) => {
+                if let Some((kind, title, detail)) = notice {
+                    self.toasts.push(kind, title, detail);
+                }
+                if let Some(path) = cloned {
+                    self.open_recent(&path, ctx);
+                }
+            }
         }
         self.sync_system_theme(ctx);
         self.sync_zoom(ctx);
         self.sync_min_size(ctx);
         for path in fetched {
-            if self
-                .open_after_clone
-                .as_ref()
-                .is_some_and(|p| same_path(p, &path))
-            {
-                self.open_after_clone = None;
-                if workspace_panel::is_repo(&path) {
-                    self.open_recent(&path, ctx);
-                }
-            }
             if let Some(d) = &mut self.dashboard {
                 d.refresh_repo(&path, ctx);
             }
@@ -1948,6 +2142,7 @@ impl eframe::App for HarmoniaApp {
         self.show_settings_window(&ui.ctx().clone());
         self.show_app_dialog(&ui.ctx().clone());
         self.show_updater(&ui.ctx().clone());
+        self.show_exit_dialog(&ui.ctx().clone());
         let theme = harmonia_theme::current(ui.ctx());
         let tokens = &theme.ui;
         let panel_frame = Frame::new()
@@ -2162,12 +2357,15 @@ impl eframe::App for HarmoniaApp {
                         &self.workspaces,
                         self.active_ws.as_ref(),
                         &open_hint,
+                        self.net_busy(),
                     ) {
                         self.handle_welcome(action, ui.ctx());
                     }
                 });
             });
-        self.toasts.show(ui.ctx(), &theme, central.response.rect);
+        if let Some(path) = self.toasts.show(ui.ctx(), &theme, central.response.rect) {
+            self.open_recent(&path, ui.ctx());
+        }
 
         self.fired = None;
         self.frames += 1;

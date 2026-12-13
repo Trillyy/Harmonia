@@ -138,7 +138,7 @@ impl ThemeEditor {
         ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
     }
 
-    fn dirty(&self) -> bool {
+    pub fn dirty(&self) -> bool {
         self.draft != self.saved
     }
 
@@ -608,14 +608,22 @@ impl ThemeEditor {
                 self.buffers.remove(&buf_key);
             }
             let buf = self.buffers.entry(buf_key.clone()).or_insert_with(|| raw.clone());
+            // Finché non è un colore valido la modifica non entra nel tema: lo si vede mentre si scrive.
+            let invalid = editable && !valid_color_text(buf);
             let edit = ui
                 .add_enabled(
                     editable,
                     egui::TextEdit::singleline(buf)
                         .desired_width(150.0)
-                        .font(egui::TextStyle::Monospace),
+                        .font(egui::TextStyle::Monospace)
+                        .text_color_opt(invalid.then_some(theme.ui.error)),
                 )
                 .text_menu();
+            let edit = if invalid {
+                edit.on_hover_text(tr().te_invalid_color())
+            } else {
+                edit
+            };
             if edit.changed()
                 && valid_color_text(buf)
                 && let Some(d) = &mut self.draft

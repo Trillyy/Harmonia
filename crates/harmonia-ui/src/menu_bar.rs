@@ -73,6 +73,11 @@ impl HarmoniaApp {
         let keys = self.keymap.clone();
         let hint = |a: Action| keys.hint(&ctx, a);
         let in_repo = self.center == Center::Repo && self.repo.is_some();
+        // Finché il repo non è aperto (o se l'apertura è fallita) questi comandi non avrebbero su cosa agire.
+        let repo_open = self
+            .repo
+            .as_ref()
+            .is_some_and(crate::repo_view::RepoView::is_open);
         let repo_busy = self
             .repo
             .as_ref()
@@ -83,6 +88,8 @@ impl HarmoniaApp {
             .is_some_and(crate::bulk_view::BulkRun::is_running);
         let ws = self.active_ws.clone();
         let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
+        // Come i pulsanti della toolbar: serve almeno un repo su cui agire.
+        let can_bulk = in_dashboard && !net_busy && self.can_fetch();
         let mut chosen: Option<C> = None;
         let remote_choices = if egui::Popup::is_any_open(&ctx) {
             self.fetch_remote_choices()
@@ -257,7 +264,7 @@ impl HarmoniaApp {
             });
             ui.menu_button(tr().menu_repository(), |ui| {
                 let c = &mut chosen;
-                let ok = in_repo && !repo_busy;
+                let ok = in_repo && repo_open && !repo_busy;
                 item(
                     ui,
                     c,
@@ -309,7 +316,7 @@ impl HarmoniaApp {
                     c,
                     tr().menu_undo(),
                     &hint(Action::Undo),
-                    self.repo.is_some() && !repo_busy,
+                    repo_open && !repo_busy,
                     C::Action(Action::Undo),
                 );
                 item(
@@ -317,12 +324,19 @@ impl HarmoniaApp {
                     c,
                     "Reflog",
                     &hint(Action::Reflog),
-                    self.repo.is_some(),
+                    repo_open,
                     C::Action(Action::Reflog),
                 );
                 ui.separator();
-                item(ui, c, tr().menu_compare(), "", in_repo, C::Compare);
-                item(ui, c, tr().menu_edit_gitignore(), "", in_repo, C::EditGitignore);
+                item(ui, c, tr().menu_compare(), "", in_repo && repo_open, C::Compare);
+                item(
+                    ui,
+                    c,
+                    tr().menu_edit_gitignore(),
+                    "",
+                    in_repo && repo_open,
+                    C::EditGitignore,
+                );
                 item(ui, c, tr().menu_apply_patch(), "", ok, C::ApplyPatch);
                 ui.separator();
                 item(
@@ -345,16 +359,16 @@ impl HarmoniaApp {
                     c,
                     "Fetch All",
                     &hint(Action::Fetch),
-                    in_dashboard && !net_busy,
+                    can_bulk,
                     C::Action(Action::Fetch),
                 );
-                fetch_from_menu(ui, c, in_dashboard && !net_busy, &remote_choices);
+                fetch_from_menu(ui, c, can_bulk, &remote_choices);
                 item(
                     ui,
                     c,
                     "Pull All…",
                     &hint(Action::Pull),
-                    in_dashboard && !net_busy,
+                    can_bulk,
                     C::Action(Action::Pull),
                 );
                 item(
@@ -362,10 +376,10 @@ impl HarmoniaApp {
                     c,
                     "Push All…",
                     &hint(Action::Push),
-                    in_dashboard && !net_busy,
+                    can_bulk,
                     C::Action(Action::Push),
                 );
-                ui.add_enabled_ui(in_dashboard && !net_busy, |ui| {
+                ui.add_enabled_ui(can_bulk, |ui| {
                     ui.menu_button(tr().menu_bulk(), |ui| {
                         for kind in crate::bulk_dialog::BulkKind::MENU {
                             if ui.button(kind.title()).clicked() {

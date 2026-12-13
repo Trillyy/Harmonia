@@ -733,18 +733,30 @@ impl WorkspacePanel {
                         // La destinazione di solito è già proposta: si comincia dagli URL.
                         crate::text_menu::focus_on_open(&list_edit);
                         let destination = typed_path(folder);
-                        let entries: Vec<RepoEntry> = urls
-                            .lines()
-                            .map(str::trim)
-                            .filter(|u| !u.is_empty())
-                            .filter_map(|url| {
-                                let name = manifest::dir_from_url(url)?;
-                                let mut e = RepoEntry::new(destination.join(name));
-                                e.url = Some(url.to_owned());
-                                Some(e)
-                            })
-                            .collect();
+                        let mut entries: Vec<RepoEntry> = Vec::new();
+                        // URL da cui non si ricava una cartella, o che finirebbero in una già presa da un altro.
+                        let mut skipped: Vec<&str> = Vec::new();
+                        for url in urls.lines().map(str::trim).filter(|u| !u.is_empty()) {
+                            let entry = manifest::dir_from_url(url)
+                                .map(|name| RepoEntry::new(destination.join(name)))
+                                .filter(|e| !entries.iter().any(|o| same_path(&o.path, &e.path)));
+                            match entry {
+                                Some(mut e) => {
+                                    e.url = Some(url.to_owned());
+                                    entries.push(e);
+                                }
+                                None => skipped.push(url),
+                            }
+                        }
                         ui.label(RichText::new(tr().ws_to_clone_into(entries.len(), folder.trim())).small());
+                        if !skipped.is_empty() {
+                            ui.label(
+                                RichText::new(tr().ws_urls_skipped(skipped.len()))
+                                    .small()
+                                    .color(harmonia_theme::current(ui.ctx()).ui.warning),
+                            )
+                            .on_hover_text(skipped.join("\n"));
+                        }
                         ui.horizontal(|ui| {
                             let ok = !entries.is_empty() && !folder.trim().is_empty();
                             if (ui

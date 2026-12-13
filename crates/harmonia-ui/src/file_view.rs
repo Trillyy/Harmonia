@@ -23,6 +23,14 @@ pub enum FileTab {
     Blame,
 }
 
+/// Richiesta di aprire un file: percorso, commit in cui guardarlo (`None` = HEAD) e scheda.
+#[derive(Debug, Clone)]
+pub struct FileRequest {
+    pub path: GitPath,
+    pub at: Option<Oid>,
+    pub tab: FileTab,
+}
+
 type DiffResult = Result<FileDiff, String>;
 type HistoryResult = Result<Arc<Vec<FileCommit>>, String>;
 
@@ -54,6 +62,9 @@ pub struct FileView {
     backend: Arc<dyn GitBackend>,
     repo: RepoHandle,
     pub path: GitPath,
+    /// Commit da cui si è aperto il file (`None` = HEAD): il blame è di quella versione, e la history comprende i
+    /// suoi antenati anche se non sono raggiungibili da HEAD.
+    at: Option<Oid>,
     pub tab: FileTab,
     history: Option<HistoryResult>,
     history_task: Option<Task<HistoryResult>>,
@@ -87,11 +98,13 @@ impl Drop for FileView {
 }
 
 impl FileView {
-    pub fn new(backend: Arc<dyn GitBackend>, repo: RepoHandle, path: GitPath, tab: FileTab) -> Self {
+    pub fn new(backend: Arc<dyn GitBackend>, repo: RepoHandle, request: FileRequest) -> Self {
+        let FileRequest { path, at, tab } = request;
         Self {
             backend,
             repo,
             path,
+            at,
             tab,
             history: None,
             history_task: None,
@@ -120,12 +133,14 @@ impl FileView {
     /// I riferimenti sono cambiati (commit, checkout, fetch…): history e blame vanno riletti.
     pub fn reload(&mut self) {
         self.history_stale = true;
-        self.blame_stale = true;
+        // La versione di un commit non cambia più.
+        self.blame_stale = self.at.is_none();
     }
 
     /// Avvia la lettura della scheda in vista, se manca o è vecchia.
     fn ensure_loaded(&mut self, ctx: &egui::Context) {
         let (backend, repo, path) = (Arc::clone(&self.backend), self.repo.clone(), self.path.clone());
+        let at = self.at;
         match self.tab {
             FileTab::History
                 if (self.history.is_none() || self.history_stale) && self.history_task.is_none() =>
@@ -133,7 +148,7 @@ impl FileView {
                 self.history_stale = false;
                 self.history_task = Some(Task::spawn("file-history", ctx, move || {
                     backend
-                        .file_history(&repo, &path, HISTORY_LIMIT)
+                        .file_history(&repo, &path, at.as_ref(), HISTORY_LIMIT)
                         .map(Arc::new)
                         .map_err(|e| e.to_string())
                 }));
@@ -143,7 +158,7 @@ impl FileView {
                 let cancel = self.cancel.clone();
                 self.blame_task = Some(Task::spawn("blame", ctx, move || {
                     backend
-                        .blame(&repo, &path, None, &cancel)
+                        .blame(&repo, &path, at.as_ref(), &cancel)
                         .map(Blame::new)
                         .map_err(|e| e.to_string())
                 }));
@@ -262,6 +277,15 @@ impl FileView {
             );
             ui.selectable_value(&mut self.tab, FileTab::History, "History");
             ui.selectable_value(&mut self.tab, FileTab::Blame, "Blame");
+            if self.tab == FileTab::Blame
+                && let Some(at) = &self.at
+            {
+                ui.label(
+                    RichText::new(tr().file_blame_at(&at.short(8)))
+                        .small()
+                        .color(theme.ui.text_muted),
+                );
+            }
         });
         self.ensure_loaded(&ctx);
         ui.add_space(4.0);
@@ -297,7 +321,12 @@ impl FileView {
                     .inner_margin(egui::Margin::same(6)),
             )
             .show(ui, |ui| {
-                ui.label(RichText::new(tr().n_commits(history.len())).small().color(muted));
+                let count = if history.len() >= HISTORY_LIMIT {
+                    tr().file_history_capped(history.len())
+                } else {
+                    tr().n_commits(history.len())
+                };
+                ui.label(RichText::new(count).small().color(muted));
                 let (pad_x, pad_y, gap) = (8.0, 5.0, 2.0);
                 let body_h = ui.text_style_height(&egui::TextStyle::Body);
                 let small_h = ui.text_style_height(&egui::TextStyle::Small);

@@ -22,12 +22,13 @@ use harmonia_theme::Theme;
 use crate::list_nav;
 use crate::task::Task;
 
-/// Risultati di highlighting tenuti in memoria (blob × tema di sintassi).
+/// Risultati di highlighting tenuti in memoria (blob × nome del file × tema di sintassi).
 const HIGHLIGHT_CACHE: usize = 32;
 /// Caratteri massimi disegnati per riga del diff (righe minificate).
 const MAX_LINE_CHARS: usize = 2000;
 
-type HighlightKey = (Oid, String);
+/// Blob, nome del file (decide il linguaggio: lo stesso contenuto può avere nomi diversi) e tema di sintassi.
+type HighlightKey = (Oid, String, String);
 pub(crate) type Highlights = (Option<Arc<Highlighted>>, Option<Arc<Highlighted>>);
 /// Esito di un lavoro di highlighting: un risultato per lato (vecchio/nuovo) mancante in cache.
 type HighlightResults = Vec<(HighlightKey, Option<Highlighted>)>;
@@ -97,7 +98,7 @@ pub struct DetailView {
     highlight_task: Option<Pending<HighlightResults>>,
     cache: VecDeque<(HighlightKey, Option<Arc<Highlighted>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
-    pub file_request: Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
+    pub file_request: Option<crate::file_view::FileRequest>,
     diff_options: harmonia_core::diff::DiffOptions,
     /// File (generazione, indice) di cui l'utente ha chiesto il diff nonostante la dimensione.
     show_large: Option<(u64, usize)>,
@@ -269,6 +270,7 @@ impl DetailView {
     ) {
         syntax_theme.clone_into(&mut self.highlights_theme);
         let path = diff.path.display().into_owned();
+        let name = diff.path.file_name().into_owned();
         let sides = [
             (change.old, diff.old_text.clone()),
             (change.new, diff.new_text.clone()),
@@ -279,7 +281,7 @@ impl DetailView {
             let (Some(blob), Some(text)) = (blob, text) else {
                 continue;
             };
-            let key = (blob, syntax_theme.to_owned());
+            let key = (blob, name.clone(), syntax_theme.to_owned());
             match self.cached(&key) {
                 Some(hit) => results[i] = hit,
                 None => todo.push((i, key, text)),
@@ -294,7 +296,7 @@ impl DetailView {
         let task = Task::spawn("highlight", ctx, move || {
             todo.into_iter()
                 .map(|(_, key, text)| {
-                    let h = harmonia_syntax::highlight(&text, &path, &key.1);
+                    let h = harmonia_syntax::highlight(&text, &path, &key.2);
                     (key, h)
                 })
                 .collect()
@@ -423,8 +425,8 @@ impl DetailView {
                     self.repo.work_dir.as_deref(),
                 );
                 clicked_file = clicked;
-                if request.is_some() {
-                    self.file_request = request;
+                if let Some((index, tab)) = request {
+                    self.file_request = file_request(&loaded, &self.subject, index, tab);
                 }
             });
         crate::layout::remember_width(ui.ctx(), "detail_meta", &detail_meta_panel);
@@ -464,6 +466,41 @@ impl DetailView {
             self.select_file(key.1, ui.ctx());
         }
     }
+}
+
+/// Versione del file da guardare per la history e il blame del file `index`: quella mostrata nel diff. Un file
+/// eliminato esiste solo prima della modifica; quelli di uno stash si guardano nel commit su cui è stato fatto.
+fn file_request(
+    loaded: &Loaded,
+    subject: &Option<Subject>,
+    index: usize,
+    tab: crate::file_view::FileTab,
+) -> Option<crate::file_view::FileRequest> {
+    let file = loaded.files().get(index)?;
+    let (before, after) = match loaded {
+        Loaded::Commit(c) => {
+            let parent = c.parents.first().copied();
+            match subject {
+                Some(Subject::Stash(_)) => (parent, None),
+                _ => (parent, Some(c.id)),
+            }
+        }
+        Loaded::Compare(c) => {
+            let base = c.merge_base.filter(|_| c.from_merge_base).unwrap_or(c.base);
+            (Some(base), Some(c.target))
+        }
+    };
+    let (at, path) = match (&file.change, after) {
+        (Change::Deleted, _) => (before, &file.path),
+        (_, Some(after)) => (Some(after), &file.path),
+        (Change::Renamed { from } | Change::Copied { from }, None) => (before, from),
+        (_, None) => (before, &file.path),
+    };
+    Some(crate::file_view::FileRequest {
+        path: path.clone(),
+        at,
+        tab,
+    })
 }
 
 /// I file non tracciati salvati con `stash -u` stanno nel terzo genitore, un commit senza genitori: tutti i suoi file
@@ -677,10 +714,7 @@ fn file_list(
     selected: Option<usize>,
     view: &mut list_nav::View,
     work_dir: Option<&std::path::Path>,
-) -> (
-    Option<usize>,
-    Option<(harmonia_core::repo::GitPath, crate::file_view::FileTab)>,
-) {
+) -> (Option<usize>, Option<(usize, crate::file_view::FileTab)>) {
     ui.label(
         RichText::new(tr().detail_files_header(files.len()))
             .small()
@@ -750,24 +784,30 @@ fn file_list(
                     }
                 }
                 response.context_menu(|ui| {
-                    if ui
-                        .button(crate::icons::label(
-                            crate::icons::Icon::History,
-                            tr().detail_file_history(),
-                        ))
-                        .clicked()
+                    // Un file aggiunto che sta solo nello stash non è mai stato in un commit del branch.
+                    let committed = !matches!(subject, Some(Subject::Stash(_))) || f.change != Change::Added;
+                    if committed
+                        && ui
+                            .button(crate::icons::label(
+                                crate::icons::Icon::History,
+                                tr().detail_file_history(),
+                            ))
+                            .clicked()
                     {
-                        request = Some((f.path.clone(), crate::file_view::FileTab::History));
+                        request = Some((i, crate::file_view::FileTab::History));
                         ui.close();
                     }
-                    if ui
-                        .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
-                        .clicked()
+                    if committed
+                        && ui
+                            .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
+                            .clicked()
                     {
-                        request = Some((f.path.clone(), crate::file_view::FileTab::Blame));
+                        request = Some((i, crate::file_view::FileTab::Blame));
                         ui.close();
                     }
-                    ui.separator();
+                    if committed {
+                        ui.separator();
+                    }
                     crate::file_menu::items(ui, work_dir, &f.path);
                 });
             }
@@ -923,6 +963,19 @@ pub(crate) fn diff_view(
     highlights: &Highlights,
 ) -> bool {
     let muted = theme.ui.text_muted;
+    // Senza righe da mostrare (binario, troppo grande, submodule) il file va comunque nominato.
+    if !matches!(diff.content, DiffContent::Text { .. }) {
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            crate::layout::truncated_label(
+                ui,
+                RichText::new(diff.path.display())
+                    .strong()
+                    .color(theme.ui.text_strong),
+                8.0,
+            );
+        });
+    }
     let (rows, digits) = match &diff.content {
         DiffContent::Text {
             rows,

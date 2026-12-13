@@ -227,7 +227,7 @@ fn file_history_follows_renames_and_blame_attributes_lines() {
     fx.commit_all("r", "non tocca il file");
     let (b, h) = fx.open("r");
 
-    let history = b.file_history(&h, &gp("new.txt"), 100).unwrap();
+    let history = b.file_history(&h, &gp("new.txt"), None, 100).unwrap();
     let summaries: Vec<&str> = history.iter().map(|c| c.commit.summary.as_str()).collect();
     assert_eq!(summaries, ["modifica", "rinomina", "crea"]);
     assert_eq!(

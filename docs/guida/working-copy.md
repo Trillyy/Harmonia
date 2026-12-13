@@ -83,6 +83,10 @@ disabilitato, come fa git.
 repository vengono eseguiti e, se nella configurazione di git è attiva la firma (GPG o SSH), il commit viene
 firmato. Se un hook fallisce, Harmonia ne mostra l'output.
 
+Puoi passare a un altro repository con un messaggio scritto a metà o un commit in corso: il messaggio si ritrova
+tornando, e un eventuale errore compare comunque. Harmonia chiede conferma prima di uscire se c'è un messaggio
+non ancora usato.
+
 Il commit non è possibile finché ci sono conflitti da risolvere.
 
 ## Scartare le modifiche

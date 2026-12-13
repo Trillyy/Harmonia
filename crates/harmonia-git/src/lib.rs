@@ -379,11 +379,13 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
 
     // --- File ---
 
-    /// Commit che hanno toccato il file (seguendo i rename), al massimo `limit`.
+    /// Commit che hanno toccato il file (seguendo i rename), al massimo `limit`: quelli raggiungibili da HEAD e, se
+    /// indicato, anche da `at` (un file visto in un commit può stare su un altro branch).
     fn file_history(
         &self,
         repo: &RepoHandle,
         path: &GitPath,
+        at: Option<&Oid>,
         limit: usize,
     ) -> Result<Vec<FileCommit>, GitError>;
     /// Blame del file in HEAD (o in `at`).

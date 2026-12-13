@@ -437,7 +437,14 @@ impl HistoryView {
                         .unwrap_or_default();
                     // HEAD è su questo commit: merge e rebase su sé stesso non hanno senso.
                     let head_here = h.refs.get(&row.id).is_some_and(|l| l.iter().any(|l| l.is_head));
-                    (row.id, branch, row.summary.to_string(), tags, head_here)
+                    (
+                        row.id,
+                        branch,
+                        row.summary.to_string(),
+                        tags,
+                        head_here,
+                        row.merge,
+                    )
                 });
                 let selected_id = self.selected.and_then(|i| h.rows.get(i)).map(|r| r.id);
                 let (bisecting, busy) = (self.bisecting, self.busy);
@@ -445,7 +452,7 @@ impl HistoryView {
                 // Clic destro fuori dalle righe: nessun menu (sarebbe vuoto).
                 if menu_target.is_some() {
                     response.context_menu(|ui| {
-                        let Some((id, branch, summary, tags, head_here)) = &menu_target else {
+                        let Some((id, branch, summary, tags, head_here, merge)) = &menu_target else {
                             return;
                         };
                         let short: String = summary.chars().take(48).collect();
@@ -462,14 +469,21 @@ impl HistoryView {
                                 !matches!(action, HistoryAction::CopySha(_) | HistoryAction::Compare { .. });
                             let self_target = *head_here
                                 && matches!(action, HistoryAction::Merge(_) | HistoryAction::Rebase(_));
-                            let button =
-                                ui.add_enabled(!(writes && busy) && !self_target, egui::Button::new(text));
+                            // Git rifiuta: bisognerebbe dire rispetto a quale genitore.
+                            let merge_target = *merge
+                                && matches!(action, HistoryAction::CherryPick(_) | HistoryAction::Revert(_));
+                            let button = ui.add_enabled(
+                                !(writes && busy) && !self_target && !merge_target,
+                                egui::Button::new(text),
+                            );
                             let button = match help {
                                 Some(h) => button.on_hover_text(h),
                                 None => button,
                             }
                             .on_disabled_hover_text(if self_target {
                                 tr().hist_already_here()
+                            } else if merge_target {
+                                tr().hist_is_merge()
                             } else {
                                 tr().wc_busy()
                             });

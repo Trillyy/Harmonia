@@ -86,6 +86,7 @@ strings! {
     help_commit_date => "Quando il commit è stato creato nella forma attuale: rebase, amend e cherry-pick la aggiornano, la data dell'autore no. È la data mostrata nelle liste.", "When the commit was created in its current form: rebase, amend and cherry-pick update it, the author's date stays. It is the date shown in the lists.";
     detail_parents => "Genitori", "Parents";
     detail_merge_note => "Merge: i file sono confrontati con il primo genitore", "Merge: files are compared with the first parent";
+    hist_is_merge => "Non si può con un commit di merge: ha più genitori e git chiede rispetto a quale agire.", "Not available for a merge commit: it has several parents and git needs to know which one to use.";
     detail_file_history => "History del file", "File history";
     detail_show_large => "Mostra comunque", "Show anyway";
     detail_show_large_help => "Calcola il diff di questo file anche se è grande: può richiedere tempo e memoria", "Compute this file's diff even though it is large: it may take time and memory";
@@ -247,6 +248,22 @@ impl Tr {
             self,
             format!("{} per «{text}»{more}", self.n_results(n)),
             format!("{} for «{text}»{more}", self.n_results(n))
+        )
+    }
+
+    pub fn file_history_capped(self, limit: usize) -> String {
+        choose!(
+            self,
+            format!("{} (solo i più recenti)", self.n_commits(limit)),
+            format!("{} (most recent only)", self.n_commits(limit))
+        )
+    }
+
+    pub fn file_blame_at(self, commit: &str) -> String {
+        choose!(
+            self,
+            format!("versione di {commit}"),
+            format!("version at {commit}")
         )
     }
 

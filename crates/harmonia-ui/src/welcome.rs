@@ -71,6 +71,7 @@ impl Welcome {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -79,6 +80,7 @@ impl Welcome {
         workspaces: &WorkspaceList,
         active_ws: Option<&WorkspaceId>,
         open_hint: &str,
+        net_busy: bool,
     ) -> Option<WelcomeAction> {
         self.refresh(ui.ctx(), recent);
         let mut action = None;
@@ -90,7 +92,16 @@ impl Welcome {
                 ui.vertical(|ui| {
                     ui.set_width(width);
                     ui.add_space(24.0);
-                    self.contents(ui, theme, recent, workspaces, active_ws, open_hint, &mut action);
+                    self.contents(
+                        ui,
+                        theme,
+                        recent,
+                        workspaces,
+                        active_ws,
+                        open_hint,
+                        net_busy,
+                        &mut action,
+                    );
                     ui.add_space(24.0);
                 });
             });
@@ -107,6 +118,7 @@ impl Welcome {
         workspaces: &WorkspaceList,
         active_ws: Option<&WorkspaceId>,
         open_hint: &str,
+        net_busy: bool,
         action: &mut Option<WelcomeAction>,
     ) {
         let tokens = &theme.ui;
@@ -153,7 +165,13 @@ impl Welcome {
                 let button = egui::Button::new(icons::label(icon, label))
                     .shortcut_text(RichText::new(hint).color(tokens.text_muted))
                     .min_size(egui::vec2(0.0, size * 2.2));
-                if ui.add(button).clicked() {
+                // Come la voce del menu: una sola operazione di rete alla volta.
+                let enabled = !(net_busy && matches!(command, Command::CloneDialog));
+                if ui
+                    .add_enabled(enabled, button)
+                    .on_disabled_hover_text(tr().network_busy())
+                    .clicked()
+                {
                     *action = Some(WelcomeAction::Command(command));
                 }
             }

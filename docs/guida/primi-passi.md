@@ -75,8 +75,8 @@ cartella resta dov'è.
 ## Aprire un repository singolo
 
 Senza creare un workspace puoi aprire un repository da **File → Apri repository…** (Ctrl+O), oppure clonarne
-uno da **File → Clona repository…**: URL e cartella di destinazione, e a clone finito il repository si apre. Puoi
-anche avviare Harmonia con il percorso come argomento: `harmonia C:\progetti\orders`.
+uno da **File → Clona repository…**: URL e cartella di destinazione, e a clone finito il repository si apre (se
+intanto stai lavorando in un altro, una notifica propone di aprirlo). Puoi anche avviare Harmonia con il percorso come argomento: `harmonia C:\progetti\orders`.
 
 ## Command palette
 

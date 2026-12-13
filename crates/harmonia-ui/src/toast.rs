@@ -3,6 +3,7 @@
 //! Spariscono da sole dopo qualche secondo (il passaggio del mouse le trattiene) o con un clic. Non tengono
 //! acceso il ridisegno continuo: chiedono un solo repaint per la scadenza più vicina.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{Align2, RichText};
@@ -23,6 +24,8 @@ struct Toast {
     kind: Kind,
     title: String,
     detail: String,
+    /// Repository che un clic apre; senza, il clic chiude la notifica.
+    open: Option<PathBuf>,
     /// Istante da cui conta la durata (si sposta in avanti mentre il mouse è sopra).
     since: Instant,
 }
@@ -35,13 +38,21 @@ pub struct Toasts {
 
 impl Toasts {
     const LIFE: Duration = Duration::from_secs(5);
-    /// Gli errori restano di più: c'è da leggere il motivo.
+    /// Gli errori e le notifiche da cliccare restano di più: c'è da leggere, o da decidere.
     const LIFE_ERROR: Duration = Duration::from_secs(10);
     const MAX: usize = 4;
     const WIDTH: f32 = 360.0;
 
     pub fn push(&mut self, kind: Kind, title: impl Into<String>, detail: impl Into<String>) {
-        let (title, detail) = (title.into(), detail.into());
+        self.add(kind, title.into(), detail.into(), None);
+    }
+
+    /// Esito positivo con un repository da aprire con un clic.
+    pub fn push_open(&mut self, title: impl Into<String>, detail: impl Into<String>, repo: PathBuf) {
+        self.add(Kind::Success, title.into(), detail.into(), Some(repo));
+    }
+
+    fn add(&mut self, kind: Kind, title: String, detail: String, open: Option<PathBuf>) {
         // La notifica sparisce dopo pochi secondi: il log ne conserva traccia per le segnalazioni.
         // Il dettaglio può riportare lo stderr di git: le credenziali negli URL non vanno scritte su disco.
         match kind {
@@ -58,6 +69,7 @@ impl Toasts {
             kind,
             title,
             detail,
+            open,
             since: Instant::now(),
         });
         self.next_id += 1;
@@ -66,23 +78,24 @@ impl Toasts {
         }
     }
 
-    fn life(kind: Kind) -> Duration {
-        if kind == Kind::Error {
+    fn life(toast: &Toast) -> Duration {
+        if toast.kind == Kind::Error || toast.open.is_some() {
             Self::LIFE_ERROR
         } else {
             Self::LIFE
         }
     }
 
-    /// Disegna le notifiche sopra `area` (l'area centrale), ancorate al suo angolo in basso a destra.
-    pub fn show(&mut self, ctx: &egui::Context, theme: &Theme, area: egui::Rect) {
+    /// Disegna le notifiche sopra `area` (l'area centrale), ancorate al suo angolo in basso a destra. Restituisce il
+    /// repository da aprire, se si è cliccata una notifica che ne propone uno.
+    pub fn show(&mut self, ctx: &egui::Context, theme: &Theme, area: egui::Rect) -> Option<PathBuf> {
         let now = Instant::now();
-        self.items
-            .retain(|t| now.duration_since(t.since) < Self::life(t.kind));
+        self.items.retain(|t| now.duration_since(t.since) < Self::life(t));
         if self.items.is_empty() {
-            return;
+            return None;
         }
         let tokens = &theme.ui;
+        let mut open = None;
         let mut dismissed = Vec::new();
         let mut hovered = Vec::new();
         let base = egui::Id::unique("toasts");
@@ -142,6 +155,7 @@ impl Toasts {
                     );
                     let response = ui.interact(r, base.with(toast.id), egui::Sense::click());
                     if response.clicked() {
+                        open.clone_from(&toast.open);
                         dismissed.push(toast.id);
                     } else if response.hovered() {
                         hovered.push(toast.id);
@@ -158,10 +172,11 @@ impl Toasts {
         if let Some(left) = self
             .items
             .iter()
-            .map(|t| Self::life(t.kind).saturating_sub(now.duration_since(t.since)))
+            .map(|t| Self::life(t).saturating_sub(now.duration_since(t.since)))
             .min()
         {
             ctx.request_repaint_after(left);
         }
+        open
     }
 }

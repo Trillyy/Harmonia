@@ -204,7 +204,7 @@ impl SettingsWindow {
     }
 
     /// Identità o merge tool cambiati e non salvati. Le altre impostazioni si salvano subito.
-    fn git_unsaved(&self) -> bool {
+    pub fn git_unsaved(&self) -> bool {
         self.git.saving.is_none() && self.git.loaded.as_ref().is_some_and(|l| *l != self.git.edited)
     }
 
@@ -233,7 +233,7 @@ impl SettingsWindow {
 
     /// In cattura di una scorciatoia: l'app non deve eseguire scorciatoie in questo frame.
     pub fn is_capturing(&self) -> bool {
-        self.section == Section::Shortcuts && self.shortcuts.is_capturing()
+        self.shortcuts.is_capturing()
     }
 
     /// Disegna la finestra. Restituisce `false` quando va chiusa.
@@ -267,6 +267,7 @@ impl SettingsWindow {
                             if ui.selectable_label(self.section == s, s.label()).clicked() {
                                 self.section = s;
                                 self.confirm_reset = false;
+                                self.shortcuts.cancel_capture();
                             }
                         }
                     });
@@ -283,6 +284,7 @@ impl SettingsWindow {
             self.confirm_close = true;
             // Dietro la domanda si vede che cosa non è salvato.
             self.section = Section::Git;
+            self.shortcuts.cancel_capture();
             open = true;
         }
         if self.confirm_close && self.confirm_close_dialog(ctx) {

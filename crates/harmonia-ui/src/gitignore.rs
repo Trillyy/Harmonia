@@ -119,7 +119,8 @@ impl GitignoreEditor {
         }));
     }
 
-    fn dirty(&self) -> bool {
+    /// Regole scritte e non ancora salvate.
+    pub fn dirty(&self) -> bool {
         self.loading.is_none() && self.text != self.saved
     }
 

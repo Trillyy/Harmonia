@@ -237,7 +237,7 @@ pub struct WorkingCopyView {
     conflict: Option<ConflictState>,
     conflict_task: Option<(Selected, Task<Result<String, String>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
-    pub file_request: Option<(GitPath, crate::file_view::FileTab)>,
+    pub file_request: Option<crate::file_view::FileRequest>,
     /// Richiesta di aprire l'editor del `.gitignore` con queste regole da aggiungere (la gestisce la vista del repo).
     pub ignore_request: Option<Vec<String>>,
     /// Righe scelte: (blocco, riga) in `FilePatch::hunks`.
@@ -249,7 +249,11 @@ pub struct WorkingCopyView {
     /// Messaggio scritto prima di attivare Amend (che lo sostituisce con quello dell'ultimo commit): torna
     /// disattivandolo.
     draft_before_amend: Option<(String, String)>,
+    /// Messaggio dell'ultimo commit messo nella casella da Amend: finché resta quello non c'è niente da perdere.
+    amend_loaded: Option<(String, String)>,
     signoff: bool,
+    /// Valore delle impostazioni da cui viene `signoff`: se cambia lì, cambia anche qui.
+    signoff_default: bool,
     amend_task: Option<Task<Result<String, String>>>,
     /// Messaggi recenti e co-autori: letti in background alla prima apertura di uno dei due menu, di nuovo alla
     /// prima apertura dopo un commit.
@@ -301,8 +305,10 @@ impl WorkingCopyView {
             body: String::new(),
             amend: false,
             draft_before_amend: None,
+            amend_loaded: None,
             commit_requested: false,
             signoff: crate::prefs::get().signoff,
+            signoff_default: crate::prefs::get().signoff,
             diff_options: crate::prefs::get().diff_options(),
             show_large: None,
             amend_task: None,
@@ -330,6 +336,62 @@ impl WorkingCopyView {
 
     pub fn take_failed(&mut self) -> Option<FailedWrite> {
         self.failed.take()
+    }
+
+    /// C'è del lavoro che andrebbe perso chiudendo la vista: un messaggio di commit scritto dall'utente o le scelte
+    /// fatte su un conflitto.
+    pub fn has_draft(&self) -> bool {
+        let empty = |s: &str, b: &str| s.trim().is_empty() && b.trim().is_empty();
+        let template = self.template.as_ref().and_then(Option::as_deref);
+        let written = |s: &str, b: &str| {
+            !empty(s, b) && template.is_none_or(|t| normalize_message(&compose(s, b)) != template_message(t))
+        };
+        let message = if self.amend {
+            let pending = self.draft_before_amend.as_ref();
+            pending.is_some_and(|(s, b)| written(s, b))
+                || self
+                    .amend_loaded
+                    .as_ref()
+                    .is_some_and(|(s, b)| *s != self.subject || *b != self.body)
+        } else {
+            written(&self.subject, &self.body)
+        };
+        message || self.conflict.as_ref().is_some_and(ConflictState::has_choices)
+    }
+
+    /// Da conservare quando si passa a un altro repo: c'è qualcosa da non perdere o una scrittura di cui va ancora
+    /// letto l'esito.
+    pub fn worth_keeping(&self) -> bool {
+        self.is_busy() || self.failed.is_some() || self.has_draft()
+    }
+
+    /// Mette da parte la vista di un repo che si lascia: tiene messaggio, scrittura in corso e scelte sui conflitti e
+    /// libera il resto (diff, colori, richieste), che si rilegge tornando.
+    pub fn park(&mut self) {
+        if !self.conflict.as_ref().is_some_and(ConflictState::has_choices) {
+            self.selected = None;
+            self.conflict = None;
+        }
+        self.conflict_task = None;
+        self.folder_back = None;
+        self.marked = Vec::new();
+        self.file_anchor = None;
+        self.patch = None;
+        self.patch_task = None;
+        self.colors = Arc::default();
+        self.colors_theme = None;
+        self.color_task = None;
+        self.lines = BTreeSet::new();
+        self.anchor = None;
+        self.helpers = None;
+        self.helpers_task = None;
+        self.confirm = None;
+        self.commit_requested = false;
+    }
+
+    /// Torna in uso per il repo appena riaperto.
+    pub fn resume(&mut self, repo: RepoHandle) {
+        self.repo = repo;
     }
 
     /// Commit da scorciatoia (stesse condizioni del pulsante).
@@ -560,6 +622,7 @@ impl WorkingCopyView {
                     let (subject, body) = message.split_once('\n').unwrap_or((&message, ""));
                     self.subject = subject.trim().to_owned();
                     self.body = body.trim().to_owned();
+                    self.amend_loaded = Some((self.subject.clone(), self.body.clone()));
                 }
                 Ok(_) => {}
                 Err(e) => self.message = Some((e, true)),
@@ -689,9 +752,9 @@ impl WorkingCopyView {
             && self.subject.is_empty()
             && self.body.is_empty()
         {
-            let (subject, body) = template.split_once('\n').unwrap_or((template, ""));
+            let (subject, body) = split_message(template);
             self.subject = subject.to_owned();
-            self.body = body.trim().to_owned();
+            self.body = body.to_owned();
         }
     }
 
@@ -1368,8 +1431,19 @@ impl WorkingCopyView {
                 self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths));
             }
             RowAction::Discard => self.confirm = Some(discard_files(group.into_iter())),
-            RowAction::History => self.file_request = Some((path, crate::file_view::FileTab::History)),
-            RowAction::Blame => self.file_request = Some((path, crate::file_view::FileTab::Blame)),
+            RowAction::History | RowAction::Blame => {
+                let tab = if matches!(action, RowAction::History) {
+                    crate::file_view::FileTab::History
+                } else {
+                    crate::file_view::FileTab::Blame
+                };
+                // Una rinomina in stage non è ancora in HEAD: lì il file ha il nome di prima.
+                let path = match &f.staged {
+                    Some(Change::Renamed { from } | Change::Copied { from }) => from.clone(),
+                    _ => path,
+                };
+                self.file_request = Some(crate::file_view::FileRequest { path, at: None, tab });
+            }
             RowAction::Ignore(rules) => self.ignore_request = Some(rules),
         }
     }
@@ -1573,6 +1647,7 @@ impl WorkingCopyView {
                 if self.amend {
                     // Il messaggio scritto finora non si perde: torna se si toglie Amend.
                     self.draft_before_amend = Some((self.subject.clone(), self.body.clone()));
+                    self.amend_loaded = None;
                     self.load_amend_message(&status.head, ctx);
                 } else {
                     self.amend_task = None;
@@ -1582,20 +1657,21 @@ impl WorkingCopyView {
                     }
                 }
             }
+            let default = crate::prefs::get().signoff;
+            if default != self.signoff_default {
+                self.signoff_default = default;
+                self.signoff = default;
+            }
             ui.checkbox(&mut self.signoff, "Sign-off")
                 .on_hover_text(tr().help_signoff());
         });
-        let message = if self.body.trim().is_empty() {
-            self.subject.trim().to_owned()
-        } else {
-            format!("{}\n\n{}", self.subject.trim(), self.body.trim())
-        };
+        let message = compose(&self.subject, &self.body);
         // Come git, che rifiuta un messaggio uguale al modello.
         let template_unchanged = self
             .template
             .as_ref()
             .and_then(Option::as_deref)
-            .is_some_and(|t| normalize_message(t) == normalize_message(&message));
+            .is_some_and(|t| template_message(t) == normalize_message(&message));
         if template_unchanged {
             ui.label(
                 RichText::new(tr().wc_template_unchanged())
@@ -2605,6 +2681,28 @@ fn with_co_author(body: &str, author: &str) -> String {
         (false, true) => format!("{body}\n{line}"),
         (false, false) => format!("{body}\n\n{line}"),
     }
+}
+
+/// Titolo e corpo di un modello di commit, come si mettono nelle due caselle.
+fn split_message(text: &str) -> (&str, &str) {
+    let (subject, body) = text.split_once('\n').unwrap_or((text, ""));
+    (subject, body.trim())
+}
+
+/// Messaggio di commit dalle due caselle, con la riga vuota tra titolo e corpo.
+fn compose(subject: &str, body: &str) -> String {
+    if body.trim().is_empty() {
+        subject.trim().to_owned()
+    } else {
+        format!("{}\n\n{}", subject.trim(), body.trim())
+    }
+}
+
+/// Il messaggio che si otterrebbe lasciando il modello com'è: passa dalle due caselle, che aggiungono una riga vuota
+/// dopo il titolo anche se il modello non l'aveva.
+fn template_message(template: &str) -> String {
+    let (subject, body) = split_message(template);
+    normalize_message(&compose(subject, body))
 }
 
 /// Messaggio senza spazi in fondo alle righe e senza righe vuote ai bordi, per il confronto con il modello.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use egui::{Key, RichText};
 use harmonia_core::Oid;
-use harmonia_core::repo::{GitPath, Refs, RepoHandle};
+use harmonia_core::repo::{Refs, RepoHandle};
 use harmonia_git::GitBackend;
 use harmonia_i18n::tr;
 use harmonia_theme::Theme;
@@ -101,7 +101,7 @@ impl CompareView {
     }
 
     /// Richiesta di aprire history o blame di un file.
-    pub fn take_file_request(&mut self) -> Option<(GitPath, crate::file_view::FileTab)> {
+    pub fn take_file_request(&mut self) -> Option<crate::file_view::FileRequest> {
         self.detail.file_request.take()
     }
 

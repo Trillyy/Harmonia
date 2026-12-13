@@ -11,14 +11,19 @@ use crate::shortcuts::{Action, Keymap, Preset, format};
 pub struct ShortcutWindow {
     /// Azione in attesa del tasto da assegnare.
     capturing: Option<Action>,
-    /// In cattura è stato premuto un tasto senza Ctrl o Alt: si spiega perché non vale.
-    rejected: bool,
+    /// In cattura è stata premuta una combinazione che non si può assegnare: il motivo, da mostrare.
+    rejected: Option<&'static str>,
 }
 
 impl ShortcutWindow {
     /// In cattura: l'app non deve eseguire scorciatoie in questo frame.
     pub fn is_capturing(&self) -> bool {
         self.capturing.is_some()
+    }
+
+    /// L'elenco non è più in vista: niente resta in attesa di un tasto.
+    pub fn cancel_capture(&mut self) {
+        self.capturing = None;
     }
 
     /// Restituisce `false` quando la finestra va chiusa. Modifica `settings` sul posto.
@@ -83,10 +88,10 @@ impl ShortcutWindow {
                     let in_conflict = map
                         .binding(a)
                         .is_some_and(|b| conflicts.iter().any(|(k, _)| *k == b));
-                    let text = if self.capturing == Some(a) && self.rejected {
-                        RichText::new(tr().shortcuts_needs_modifier())
-                            .italics()
-                            .color(theme.ui.warning)
+                    let text = if self.capturing == Some(a)
+                        && let Some(reason) = self.rejected
+                    {
+                        RichText::new(reason).italics().color(theme.ui.warning)
                     } else if self.capturing == Some(a) {
                         RichText::new(tr().shortcuts_capturing())
                             .italics()
@@ -109,7 +114,7 @@ impl ShortcutWindow {
                     ui.horizontal(|ui| {
                         if ui.small_button(tr().shortcuts_change()).clicked() {
                             self.capturing = Some(a);
-                            self.rejected = false;
+                            self.rejected = None;
                         }
                         if map.binding(a).is_some() && ui.small_button(tr().shortcuts_none()).clicked() {
                             settings.overrides.insert(a.key().into(), String::new());
@@ -147,6 +152,17 @@ impl ShortcutWindow {
 
     /// Prende il primo tasto premuto (non un modificatore da solo) e lo assegna; Esc annulla.
     fn capture(&mut self, ctx: &egui::Context, action: Action, settings: &mut ShortcutSettings) {
+        // Copia, taglia e incolla arrivano come eventi propri e non come tasti: restano ai campi di testo.
+        let clipboard = ctx.input_mut(|i| {
+            let before = i.events.len();
+            i.events
+                .retain(|e| !matches!(e, egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_)));
+            i.events.len() != before
+        });
+        if clipboard {
+            self.rejected = Some(tr().shortcuts_clipboard());
+            return;
+        }
         let pressed = ctx.input_mut(|i| {
             let found = i.events.iter().find_map(|e| match e {
                 egui::Event::Key {
@@ -170,7 +186,7 @@ impl ShortcutWindow {
             return;
         }
         if !assignable(key, modifiers) {
-            self.rejected = true;
+            self.rejected = Some(tr().shortcuts_needs_modifier());
             return;
         }
         self.capturing = None;

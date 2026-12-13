@@ -641,9 +641,10 @@ impl GitBackend for GixBackend {
         &self,
         handle: &RepoHandle,
         path: &GitPath,
+        at: Option<&Oid>,
         limit: usize,
     ) -> Result<Vec<FileCommit>, GitError> {
-        crate::advanced::file_history(handle, path, limit)
+        crate::advanced::file_history(handle, path, at, limit)
     }
 
     fn blame(

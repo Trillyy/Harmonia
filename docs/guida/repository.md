@@ -42,7 +42,8 @@ Tasto destro su un commit:
 
 - **Nuovo branch da qui…**
 - **Cherry-pick nel branch corrente**: riapplica le modifiche del commit sul branch corrente.
-- **Revert**: crea un nuovo commit che annulla le modifiche di quello scelto.
+- **Revert**: crea un nuovo commit che annulla le modifiche di quello scelto. Cherry-pick e revert non sono
+  disponibili sui commit di merge.
 - **Rebase del branch corrente su questo…**
 - **Confronta con HEAD** e, se un altro commit è selezionato, **Confronta con il commit selezionato** (vedi
   [Confronto](#confronto)).
@@ -76,7 +77,8 @@ Dal dettaglio di un commit o dalla working copy, con un file selezionato:
 
 - **History del file** apre la scheda *File* con i commit che hanno modificato quel file; scegli un commit per
   vedere come lo ha cambiato.
-- **Blame** mostra per ogni riga del file il commit e l'autore che l'hanno modificata per ultimi.
+- **Blame** mostra per ogni riga del file il commit e l'autore che l'hanno modificata per ultimi. Aperto da un
+  commit mostra il file com'era in quel commit; dalla working copy, com'è nell'ultimo commit.
 
 ## Branch
 

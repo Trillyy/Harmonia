@@ -14,6 +14,8 @@ pub struct CommitRow {
     pub author: u32,
     /// Data del committer, secondi Unix.
     pub time: i64,
+    /// Ha più di un genitore (sta nello spazio di allineamento: la riga non cresce).
+    pub merge: bool,
     pub summary: Box<str>,
 }
 
@@ -115,6 +117,7 @@ impl History {
             id: c.id,
             author,
             time: c.time,
+            merge: c.parents.len() > 1,
             summary: c.summary.into(),
         });
     }

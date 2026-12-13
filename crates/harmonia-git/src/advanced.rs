@@ -447,29 +447,29 @@ pub(crate) fn commits_touching(repo: &RepoHandle, path: &str, cancel: &Cancel) -
     Ok(out.lines().filter_map(|l| parse_oid(l.trim())).collect())
 }
 
-/// Commit che hanno toccato `path`, dal più recente, seguendo i rename.
+/// Commit che hanno toccato `path`, dal più recente, seguendo i rename, a partire da HEAD e da `at`.
 pub(crate) fn file_history(
     repo: &RepoHandle,
     path: &GitPath,
+    at: Option<&Oid>,
     limit: usize,
 ) -> Result<Vec<FileCommit>, GitError> {
     let max = format!("--max-count={limit}");
     let spec = path.display().into_owned();
-    let out = run_local(
-        dir(repo)?,
-        &[
-            "-c",
-            "core.quotepath=false",
-            "log",
-            "--follow",
-            &max,
-            "--name-only",
-            "--format=%x01%H%x00%an%x00%ct%x00%s",
-            "--",
-            spec.as_str(),
-        ],
-        None,
-    )?;
+    let rev = at.map(ToString::to_string);
+    let mut args = vec![
+        "-c",
+        "core.quotepath=false",
+        "log",
+        "--follow",
+        &max,
+        "--name-only",
+        "--format=%x01%H%x00%an%x00%ct%x00%s",
+        "HEAD",
+    ];
+    args.extend(rev.as_deref());
+    args.extend(["--", spec.as_str()]);
+    let out = run_local(dir(repo)?, &args, None)?;
     let text = String::from_utf8_lossy(&out);
     let mut result = Vec::new();
     for record in text.split('\u{1}').filter(|r| !r.trim().is_empty()) {
@@ -505,11 +505,14 @@ pub(crate) fn blame(
 ) -> Result<Vec<BlameLine>, GitError> {
     let spec = path.display().into_owned();
     let rev = at.map(ToString::to_string);
-    let mut args = vec!["blame", "--line-porcelain"];
-    if let Some(r) = &rev {
-        args.push(r.as_str());
-    }
-    args.extend(["--", spec.as_str()]);
+    // Senza revisione git leggerebbe il file su disco: le righe non ancora in un commit avrebbero un SHA di zeri.
+    let args = [
+        "blame",
+        "--line-porcelain",
+        rev.as_deref().unwrap_or("HEAD"),
+        "--",
+        spec.as_str(),
+    ];
     let out = run(dir(repo)?, &args, BLAME_TIMEOUT, cancel, &mut |_| {})?;
     let mut lines = Vec::new();
     let (mut commit, mut author, mut time, mut summary) = (None, String::new(), 0i64, String::new());
