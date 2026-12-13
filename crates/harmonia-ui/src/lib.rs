@@ -33,6 +33,7 @@ mod reflog_view;
 mod repo_view;
 mod repo_watch;
 mod reset_dialog;
+mod rows;
 mod search_view;
 mod settings_window;
 mod shortcut_window;

@@ -17,6 +17,7 @@ use harmonia_theme::Theme;
 
 use crate::history_filter::HistoryFilter;
 use crate::list_nav;
+use crate::rows::{Resize, RowArea, column_separator};
 
 /// Ricaricamento in corso: la lista mostrata resta quella di prima finché questo non ha letto abbastanza righe da
 /// prenderne il posto senza spostare la vista.
@@ -387,34 +388,19 @@ impl HistoryView {
             .auto_shrink(false)
             .show_rows(ui, row_h, len, |ui, range| {
                 self.drawn_end = range.end;
-                let width = ui.available_width();
-                #[allow(clippy::cast_precision_loss)]
-                let size = vec2(width, row_h * range.len() as f32);
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                let painter = ui.painter_at(rect);
-                let row_rect = |i: usize| {
-                    #[allow(clippy::cast_precision_loss)]
-                    let top = rect.top() + (i - range.start) as f32 * row_h;
-                    Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h))
-                };
+                let area = RowArea::new(ui, &range, row_h);
+                let (rect, response, painter) = (area.rect, &area.response, &area.painter);
+                let row_rect = |i: usize| area.row_rect(i);
 
                 // Selezione e hover.
-                let pointer_row = response
-                    .hover_pos()
-                    .map(|p| {
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let offset = ((p.y - rect.top()) / row_h) as usize;
-                        range.start + offset
-                    })
-                    .filter(|&d| d < len)
-                    .map(abs);
+                let pointer_row = response.hover_pos().and_then(|p| area.row_at(p));
                 if response.clicked() {
                     list_nav::focus_main(ui.ctx());
-                    self.selected = pointer_row;
+                    self.selected = pointer_row.map(abs);
                     self.reselect = None;
                 }
                 if response.secondary_clicked() {
-                    self.menu_row = pointer_row;
+                    self.menu_row = pointer_row.map(abs);
                 }
                 let menu_target = self.menu_row.and_then(|i| h.rows.get(i)).map(|row| {
                     // Merge e rebase usano il nome del branch locale, se la riga ne ha uno (messaggi più chiari).
@@ -617,17 +603,7 @@ impl HistoryView {
                 if chosen.is_some() {
                     self.action = chosen;
                 }
-                for d in range.clone() {
-                    let i = abs(d);
-                    let fill = if Some(i) == self.selected {
-                        theme.ui.selection_bg
-                    } else if Some(i) == pointer_row {
-                        theme.ui.surface_hover_bg
-                    } else {
-                        continue;
-                    };
-                    painter.rect_filled(row_rect(d), 0.0, fill);
-                }
+                area.paint_backgrounds(theme, pointer_row, |d| Some(abs(d)) == self.selected);
 
                 // Grafo (solo senza filtri sulle righe: le righe filtrate non sono consecutive).
                 let vis = if index.is_some() {
@@ -769,7 +745,7 @@ impl HistoryView {
                             Column::Date => (tr().format_date_time(row.time), &font),
                             Column::Sha => (row.id.short(8), &mono),
                         };
-                        crate::layout::elided_text(&painter, pos2(x, cy), w - 8.0, text, font.clone(), muted);
+                        crate::layout::elided_text(painter, pos2(x, cy), w - 8.0, text, font.clone(), muted);
                     }
                 }
             });
@@ -929,28 +905,14 @@ pub(crate) fn header(ui: &mut egui::Ui, theme: &Theme, set: &[Column], columns: 
             );
 
         let edge = x - 6.0;
-        let handle = Rect::from_center_size(pos2(edge, cy), vec2(9.0, rect.height()));
-        let drag = ui
-            .interact(
-                handle,
-                ui.scope_id().with(("hist_col", column.key())),
-                Sense::click_and_drag(),
-            )
-            .on_hover_text(tr().hist_col_resize());
-        let active = drag.hovered() || drag.dragged();
-        let line = if active { theme.ui.accent } else { theme.ui.border };
-        painter.vline(edge, rect.y_range().shrink(6.0), Stroke::new(1.0, line));
-        if active {
-            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        if drag.double_clicked() {
-            crate::layout::remember(&ctx, column.key(), column.default_width());
-        } else if drag.dragged()
-            && let Some(pointer) = drag.interact_pointer_pos()
-        {
-            // Dal puntatore e non dal delta: il layout arrotonda e ignorerebbe i movimenti piccoli.
-            let width = (x + w - pointer.x - 6.0).clamp(Column::MIN_WIDTH, Column::MAX_WIDTH);
-            crate::layout::remember(&ctx, column.key(), width);
+        let id = ui.scope_id().with(("hist_col", column.key()));
+        match column_separator(ui, &painter, theme, rect, edge, id) {
+            Some(Resize::Reset) => crate::layout::remember(&ctx, column.key(), column.default_width()),
+            Some(Resize::To(pointer)) => {
+                let width = (x + w - pointer - 6.0).clamp(Column::MIN_WIDTH, Column::MAX_WIDTH);
+                crate::layout::remember(&ctx, column.key(), width);
+            }
+            None => {}
         }
     }
     response.context_menu(|ui| {

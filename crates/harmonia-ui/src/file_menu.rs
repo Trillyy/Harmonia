@@ -1,10 +1,16 @@
-//! Voci di menu per aprire un file del repository con l'applicazione di sistema o mostrarlo nella sua cartella.
+//! Elenchi di file: colore del tipo di modifica e voci del menu contestuale (history e blame, apertura con
+//! l'applicazione di sistema o nella sua cartella).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use harmonia_core::repo::GitPath;
+use egui::Color32;
+use harmonia_core::repo::{Change, GitPath};
 use harmonia_i18n::tr;
+use harmonia_theme::Theme;
+
+use crate::file_view::FileTab;
+use crate::icons::{self, Icon};
 
 /// Percorso sul disco di un file del repository (`GitPath` usa sempre `/`; qui i separatori del sistema).
 pub fn on_disk(work_dir: &Path, path: &GitPath) -> PathBuf {
@@ -48,6 +54,32 @@ fn explorer_select(path: &Path) -> std::io::Result<std::process::Child> {
 #[cfg(not(windows))]
 fn explorer_select(path: &Path) -> std::io::Result<std::process::Child> {
     Command::new("explorer").arg(path).spawn()
+}
+
+/// Colore della lettera che indica il tipo di modifica.
+pub fn change_color(change: &Change, theme: &Theme) -> Color32 {
+    match change {
+        Change::Added | Change::Renamed { .. } | Change::Copied { .. } => theme.status.ok,
+        Change::Deleted => theme.diff.colors.removed_fg,
+        Change::Modified | Change::TypeChange => theme.status.dirty,
+        Change::Untracked => theme.ui.text_muted,
+    }
+}
+
+/// Aggiunge le voci history e blame, con un separatore sotto, a un menu contestuale: restituisce quella scelta.
+pub fn log_items(ui: &mut egui::Ui) -> Option<FileTab> {
+    let mut chosen = None;
+    for (icon, label, tab) in [
+        (Icon::History, tr().detail_file_history(), FileTab::History),
+        (Icon::Blame, "Blame", FileTab::Blame),
+    ] {
+        if ui.button(icons::label(icon, label)).clicked() {
+            chosen = Some(tab);
+            ui.close();
+        }
+    }
+    ui.separator();
+    chosen
 }
 
 /// Aggiunge "Apri file" e "Mostra nella cartella" a un menu contestuale. Controlla sul disco solo a menu aperto.

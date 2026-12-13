@@ -306,12 +306,11 @@ pub(super) fn commits_between(
         }
         let commit = info.object().map_err(|e| GitError::Walk(e.to_string()))?;
         let decoded = commit.decode().map_err(|e| GitError::Walk(e.to_string()))?;
-        out.push(harmonia_core::repo::CommitSummary {
-            id: oid(&info.id),
-            summary: decoded.message_summary().to_string(),
-            author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
-            time: info.commit_time.unwrap_or_default(),
-        });
+        out.push(super::summary_of(
+            oid(&info.id),
+            &decoded,
+            info.commit_time.unwrap_or_default(),
+        ));
     }
     Ok(out)
 }

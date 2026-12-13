@@ -21,6 +21,7 @@ use harmonia_workspace::ops::{RepoSnapshot, snapshot_op};
 use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry, Workspace, WorkspaceId};
 
 use crate::repo_watch::RepoWatch;
+use crate::rows::{Resize, RowArea, column_separator};
 use crate::task::Task;
 use crate::widgets::text_field;
 
@@ -733,26 +734,14 @@ impl DashboardView {
                 row_h,
                 order.len(),
                 |ui, range| {
-                    let width = ui.available_width();
-                    #[allow(clippy::cast_precision_loss)]
-                    let size = vec2(width, row_h * range.len() as f32);
-                    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                    let painter = ui.painter_at(rect);
-                    let row_rect = |i: usize| {
-                        #[allow(clippy::cast_precision_loss)]
-                        let top = rect.top() + (i - range.start) as f32 * row_h;
-                        Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h))
-                    };
+                    let area = RowArea::new(ui, &range, row_h);
+                    let (rect, response) = (area.rect, &area.response);
                     // `contains_pointer` e non `hovered`: le etichette delle celle (con i loro tooltip) stanno sopra.
                     let pointer_row = response
                         .contains_pointer()
                         .then(|| ctx.pointer_hover_pos())
                         .flatten()
-                        .map(|p| {
-                            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                            let offset = ((p.y - rect.top()) / row_h) as usize;
-                            (range.start + offset).min(order.len().saturating_sub(1))
-                        });
+                        .and_then(|p| area.row_at(p));
                     if response.clicked() {
                         clicked = pointer_row.map(|i| (i, ctx.input(|inp| inp.modifiers)));
                     }
@@ -761,22 +750,15 @@ impl DashboardView {
                     {
                         open = Some(self.rows[order[i]].entry.clone());
                     }
-                    for i in range.clone() {
-                        let fill = if self.is_selected(&self.rows[order[i]].entry.path) {
-                            theme.ui.selection_bg
-                        } else if Some(i) == pointer_row {
-                            theme.ui.surface_hover_bg
-                        } else {
-                            continue;
-                        };
-                        painter.rect_filled(row_rect(i), 0.0, fill);
-                    }
+                    area.paint_backgrounds(theme, pointer_row, |i| {
+                        self.is_selected(&self.rows[order[i]].entry.path)
+                    });
 
                     let placed = place(&ctx, &cols, rect.left() + 8.0, rect.right() - 8.0);
                     for i in range.clone() {
                         let row = &self.rows[order[i]];
                         let snap = snapshot(row);
-                        let r = row_rect(i);
+                        let r = area.row_rect(i);
                         for &(col, x, w) in &placed {
                             let cell_rect = Rect::from_x_y_ranges(x..=x + w - 8.0, r.y_range());
                             let mut cell_ui = ui.new_child(
@@ -909,28 +891,14 @@ fn list_header(ui: &mut egui::Ui, theme: &Theme, cols: &[Col], sort: &mut (SortK
         }
 
         let edge = x + w - 6.0;
-        let handle = Rect::from_center_size(pos2(edge, cy), vec2(9.0, rect.height()));
-        let drag = ui
-            .interact(
-                handle,
-                ui.scope_id().with(("dash_col", col.key())),
-                Sense::click_and_drag(),
-            )
-            .on_hover_text(tr().hist_col_resize());
-        let hot = drag.hovered() || drag.dragged();
-        let line = if hot { theme.ui.accent } else { theme.ui.border };
-        painter.vline(edge, rect.y_range().shrink(6.0), Stroke::new(1.0, line));
-        if hot {
-            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        if drag.double_clicked() {
-            crate::layout::remember(&ctx, &col.size_key(), col.default_width());
-        } else if drag.dragged()
-            && let Some(pointer) = drag.interact_pointer_pos()
-        {
-            // Dal puntatore e non dal delta: il layout arrotonda e ignorerebbe i movimenti piccoli.
-            let width = (pointer.x + 6.0 - x).clamp(col.min_width(), COL_MAX_WIDTH);
-            crate::layout::remember(&ctx, &col.size_key(), width);
+        let id = ui.scope_id().with(("dash_col", col.key()));
+        match column_separator(ui, &painter, theme, rect, edge, id) {
+            Some(Resize::Reset) => crate::layout::remember(&ctx, &col.size_key(), col.default_width()),
+            Some(Resize::To(pointer)) => {
+                let width = (pointer + 6.0 - x).clamp(col.min_width(), COL_MAX_WIDTH);
+                crate::layout::remember(&ctx, &col.size_key(), width);
+            }
+            None => {}
         }
     }
     response.context_menu(columns_menu_items);

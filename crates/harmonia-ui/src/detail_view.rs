@@ -579,11 +579,7 @@ fn file_list(
         .show_rows(ui, row_h, files.len(), |ui, range| {
             for i in range {
                 let f = &files[i];
-                let color = match f.change {
-                    Change::Added | Change::Renamed { .. } | Change::Copied { .. } => theme.status.ok,
-                    Change::Deleted => theme.diff.colors.removed_fg,
-                    Change::Modified | Change::TypeChange | Change::Untracked => theme.status.dirty,
-                };
+                let color = crate::file_menu::change_color(&f.change, theme);
                 let mut job = LayoutJob::default();
                 let font = FontId::monospace(theme.typography.size);
                 job.append(
@@ -611,27 +607,8 @@ fn file_list(
                 response.context_menu(|ui| {
                     // Un file aggiunto che sta solo nello stash non è mai stato in un commit del branch.
                     let committed = !matches!(subject, Some(Subject::Stash(_))) || f.change != Change::Added;
-                    if committed
-                        && ui
-                            .button(crate::icons::label(
-                                crate::icons::Icon::History,
-                                tr().detail_file_history(),
-                            ))
-                            .clicked()
-                    {
-                        request = Some((i, crate::file_view::FileTab::History));
-                        ui.close();
-                    }
-                    if committed
-                        && ui
-                            .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
-                            .clicked()
-                    {
-                        request = Some((i, crate::file_view::FileTab::Blame));
-                        ui.close();
-                    }
-                    if committed {
-                        ui.separator();
+                    if committed && let Some(tab) = crate::file_menu::log_items(ui) {
+                        request = Some((i, tab));
                     }
                     crate::file_menu::items(ui, work_dir, &f.path);
                 });
@@ -658,6 +635,64 @@ impl<'a> WordChanges<'a> {
             ranges: &line.changed,
             background,
         }
+    }
+}
+
+/// Sfondo, segno e colore del segno di una riga di diff.
+pub(crate) fn line_style(kind: LineKind, theme: &Theme) -> (Color32, char, Color32) {
+    let c = &theme.diff.colors;
+    match kind {
+        LineKind::Added => (c.added_bg, '+', c.added_fg),
+        LineKind::Removed => (c.removed_bg, '-', c.removed_fg),
+        LineKind::Context => (Color32::TRANSPARENT, ' ', theme.ui.text_muted),
+    }
+}
+
+/// Disegna le righe di un diff; le posizioni delle colonne partono dal bordo sinistro della riga.
+pub(crate) struct DiffLinePainter<'a> {
+    pub theme: &'a Theme,
+    pub font: &'a FontId,
+    /// Bordo destro del numero di riga vecchio e di quello nuovo.
+    pub old_right: f32,
+    pub new_right: f32,
+    /// Centro del segno.
+    pub sign: f32,
+    pub text: f32,
+}
+
+impl DiffLinePainter<'_> {
+    /// Numeri di riga, segno e testo della riga in `rect`; lo sfondo è già disegnato.
+    pub(crate) fn paint(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        (old_no, new_no): (Option<u32>, Option<u32>),
+        (sign, sign_color): (char, Color32),
+        galley: Arc<egui::Galley>,
+    ) {
+        let cy = rect.center().y;
+        for (no, right) in [(old_no, self.old_right), (new_no, self.new_right)] {
+            if let Some(no) = no {
+                painter.text(
+                    egui::pos2(rect.left() + right, cy),
+                    egui::Align2::RIGHT_CENTER,
+                    no,
+                    self.font.clone(),
+                    self.theme.ui.text_muted,
+                );
+            }
+        }
+        if sign != ' ' {
+            painter.text(
+                egui::pos2(rect.left() + self.sign, cy),
+                egui::Align2::CENTER_CENTER,
+                sign,
+                self.font.clone(),
+                sign_color,
+            );
+        }
+        let text_pos = egui::pos2(rect.left() + self.text, cy - galley.size().y / 2.0);
+        painter.galley(text_pos, galley, self.theme.ui.text);
     }
 }
 
@@ -876,6 +911,14 @@ pub(crate) fn diff_view(
     let separator = new_right + 8.0;
     let sign_x = separator + 12.0;
     let gutter_w = sign_x + 12.0;
+    let lines = DiffLinePainter {
+        theme,
+        font: &font,
+        old_right,
+        new_right,
+        sign: sign_x,
+        text: gutter_w,
+    };
 
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -892,14 +935,10 @@ pub(crate) fn diff_view(
                             DiffRow::Hunk(header) => {
                                 let mut job = LayoutJob::default();
                                 job.append(header, 0.0, TextFormat::simple(font.clone(), muted));
-                                (theme.ui.code_bg, job, ' ', (None, None))
+                                (theme.ui.code_bg, job, (' ', muted), (None, None))
                             }
                             DiffRow::Line(line) => {
-                                let (bg, sign) = match line.kind {
-                                    LineKind::Added => (theme.diff.colors.added_bg, '+'),
-                                    LineKind::Removed => (theme.diff.colors.removed_bg, '-'),
-                                    LineKind::Context => (Color32::TRANSPARENT, ' '),
-                                };
+                                let (bg, sign, sign_color) = line_style(line.kind, theme);
                                 let job = line_job(
                                     &line.text,
                                     spans_for(line, highlights),
@@ -907,7 +946,7 @@ pub(crate) fn diff_view(
                                     theme.ui.text,
                                     &font,
                                 );
-                                (bg, job, sign, (line.old_no, line.new_no))
+                                (bg, job, (sign, sign_color), (line.old_no, line.new_no))
                             }
                         };
                         (bg, ui.fonts_mut(|f| f.layout_job(job)), sign, nums)
@@ -919,41 +958,12 @@ pub(crate) fn diff_view(
                     let (rect, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
                     let painter = ui.painter_at(rect);
                     painter.rect_filled(rect, 0.0, bg);
-                    let cy = rect.center().y;
-                    let num = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
-                    painter.text(
-                        egui::pos2(rect.left() + old_right, cy),
-                        egui::Align2::RIGHT_CENTER,
-                        num(nums.0),
-                        font.clone(),
-                        muted,
-                    );
-                    painter.text(
-                        egui::pos2(rect.left() + new_right, cy),
-                        egui::Align2::RIGHT_CENTER,
-                        num(nums.1),
-                        font.clone(),
-                        muted,
-                    );
-                    let sign_color = match sign {
-                        '+' => theme.diff.colors.added_fg,
-                        '-' => theme.diff.colors.removed_fg,
-                        _ => muted,
-                    };
-                    painter.text(
-                        egui::pos2(rect.left() + sign_x, cy),
-                        egui::Align2::CENTER_CENTER,
-                        sign,
-                        font.clone(),
-                        sign_color,
-                    );
                     painter.vline(
                         rect.left() + separator,
                         rect.y_range(),
                         Stroke::new(1.0, theme.ui.border),
                     );
-                    let text_pos = egui::pos2(rect.left() + gutter_w, cy - galley.size().y / 2.0);
-                    painter.galley(text_pos, galley, theme.ui.text);
+                    lines.paint(&painter, rect, nums, sign, galley);
                 }
             });
     });

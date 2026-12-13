@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{FontId, Rect, RichText, Sense, pos2, vec2};
+use egui::{FontId, RichText, pos2};
 use harmonia_core::Oid;
 use harmonia_core::repo::{Cancel, CommitSummary};
 use harmonia_git::GitBackend;
@@ -20,6 +20,7 @@ use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 
 use crate::history_view::{Column, header, place};
 use crate::list_nav;
+use crate::rows::RowArea;
 use crate::task::Task;
 use crate::widgets::text_field;
 
@@ -654,7 +655,9 @@ fn results_table(
     ui.push_id(id, |ui| {
         let selected_id = ui.scope_id().with("selected");
         // Il commit e non la posizione: i risultati arrivano un repo alla volta e le righe si spostano.
-        let mut selected: Option<(PathBuf, Oid)> = ui.data(|d| d.get_temp(selected_id));
+        let mut selected = ui
+            .data(|d| d.get_temp::<Option<(PathBuf, Oid)>>(selected_id))
+            .flatten();
         let view_id = ui.scope_id().with("view");
         let view: list_nav::View = ui.data(|d| d.get_temp(view_id)).unwrap_or_default();
         let is_selected = |selected: &Option<(PathBuf, Oid)>, r: &Row| {
@@ -681,21 +684,9 @@ fn results_table(
             .max_height((height - ui.min_rect().height()).max(row_h))
             .auto_shrink([false, true])
             .show_rows(ui, row_h, rows.len(), |ui, range| {
-                let width = ui.available_width();
-                #[allow(clippy::cast_precision_loss)]
-                let size = vec2(width, row_h * range.len() as f32);
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                let painter = ui.painter_at(rect);
-                let row_rect = |i: usize| {
-                    #[allow(clippy::cast_precision_loss)]
-                    let top = rect.top() + (i - range.start) as f32 * row_h;
-                    Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h))
-                };
-                let pointer_row = response.hover_pos().map(|p| {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let offset = ((p.y - rect.top()) / row_h) as usize;
-                    (range.start + offset).min(rows.len() - 1)
-                });
+                let area = RowArea::new(ui, &range, row_h);
+                let (rect, response, painter) = (area.rect, &area.response, &area.painter);
+                let pointer_row = response.hover_pos().and_then(|p| area.row_at(p));
                 if response.clicked() {
                     out.clicked = true;
                     selected = pointer_row.map(|i| (rows[i].repo.path.clone(), rows[i].commit.id));
@@ -705,28 +696,19 @@ fn results_table(
                 {
                     out.open = Some((r.repo.clone(), r.commit.id));
                 }
-                response.on_hover_text(tr().open_commit_hint());
-                for i in range.clone() {
-                    let fill = if is_selected(&selected, &rows[i]) {
-                        theme.ui.selection_bg
-                    } else if Some(i) == pointer_row {
-                        theme.ui.surface_hover_bg
-                    } else {
-                        continue;
-                    };
-                    painter.rect_filled(row_rect(i), 0.0, fill);
-                }
+                response.clone().on_hover_text(tr().open_commit_hint());
+                area.paint_backgrounds(theme, pointer_row, |i| is_selected(&selected, &rows[i]));
 
                 let placed = place(&columns, rect.right() - 8.0);
                 let message_end = placed.first().map_or(rect.right() - 8.0, |(_, x, _)| x - 12.0);
                 let muted = theme.ui.text_muted;
                 for i in range.clone() {
                     let row = &rows[i];
-                    let r = row_rect(i);
+                    let r = area.row_rect(i);
                     let cy = r.center().y;
                     let left = rect.left() + 8.0;
                     crate::layout::elided_text(
-                        &painter,
+                        painter,
                         pos2(left, cy),
                         message_end - left,
                         &*row.commit.summary,
@@ -740,7 +722,7 @@ fn results_table(
                             Column::Date => (tr().format_date_time(row.commit.time), &font, muted),
                             Column::Sha => (row.commit.id.short(8), &mono, muted),
                         };
-                        crate::layout::elided_text(&painter, pos2(x, cy), w - 8.0, text, font.clone(), color);
+                        crate::layout::elided_text(painter, pos2(x, cy), w - 8.0, text, font.clone(), color);
                     }
                 }
             });

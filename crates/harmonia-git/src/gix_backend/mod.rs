@@ -147,6 +147,32 @@ fn submodule_head(sm: &gix::Submodule<'_>) -> Option<Oid> {
     repo.head_id().ok().map(|id| oid(&id))
 }
 
+/// L'inverso di [`oid`].
+fn gix_id(id: &Oid) -> Result<gix::ObjectId, GitError> {
+    gix::hash::oid::try_from_bytes(id.as_bytes())
+        .map(ToOwned::to_owned)
+        .map_err(|e| GitError::Walk(e.to_string()))
+}
+
+/// Data del commit (non quella dell'autore); 0 se non è leggibile.
+fn commit_time(commit: &gix::objs::CommitRef<'_>) -> i64 {
+    commit
+        .committer()
+        .ok()
+        .and_then(|c| c.time().ok())
+        .map_or(0, |t| t.seconds)
+}
+
+/// `time`: la data del commit, spesso già nota a chi scorre la history.
+fn summary_of(id: Oid, commit: &gix::objs::CommitRef<'_>, time: i64) -> CommitSummary {
+    CommitSummary {
+        id,
+        summary: commit.message_summary().to_string(),
+        author: commit.author().map(|a| a.name.to_string()).unwrap_or_default(),
+        time,
+    }
+}
+
 pub(crate) fn oid(id: &gix::oid) -> Oid {
     // Gli id di gix sono sempre a 20 o 32 byte.
     Oid::from_bytes(id.as_bytes()).unwrap_or_else(|| unreachable!("hash di lunghezza inattesa"))
@@ -338,21 +364,10 @@ impl GitBackend for GixBackend {
     fn commit_summary(&self, handle: &RepoHandle, id: &Oid) -> Result<CommitSummary, GitError> {
         let repo = Self::repo(handle)?;
         let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
-        let gid = gix::hash::oid::try_from_bytes(id.as_bytes())
-            .map_err(|e| err(&e))?
-            .to_owned();
+        let gid = gix_id(id)?;
         let commit = repo.find_commit(gid).map_err(|e| err(&e))?;
         let decoded = commit.decode().map_err(|e| err(&e))?;
-        Ok(CommitSummary {
-            id: *id,
-            summary: decoded.message_summary().to_string(),
-            author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
-            time: decoded
-                .committer()
-                .ok()
-                .and_then(|c| c.time().ok())
-                .map_or(0, |t| t.seconds),
-        })
+        Ok(summary_of(*id, &decoded, commit_time(&decoded)))
     }
 
     fn last_fetch(&self, handle: &RepoHandle) -> Option<std::time::SystemTime> {
@@ -481,9 +496,7 @@ impl GitBackend for GixBackend {
     fn commit_message(&self, handle: &RepoHandle, id: &Oid) -> Result<String, GitError> {
         let repo = Self::repo(handle)?;
         let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
-        let gid = gix::hash::oid::try_from_bytes(id.as_bytes())
-            .map_err(|e| err(&e))?
-            .to_owned();
+        let gid = gix_id(id)?;
         let commit = repo.find_commit(gid).map_err(|e| err(&e))?;
         let decoded = commit.decode().map_err(|e| err(&e))?;
         Ok(decoded.message.to_string())
@@ -867,16 +880,7 @@ impl GitBackend for GixBackend {
             let commit = repo.find_commit(id).map_err(|e| err(&e))?;
             let decoded = commit.decode().map_err(|e| err(&e))?;
             let parents: Vec<gix::ObjectId> = decoded.parents().collect();
-            let summary = CommitSummary {
-                id: oid(&id),
-                summary: decoded.message_summary().to_string(),
-                author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
-                time: decoded
-                    .committer()
-                    .ok()
-                    .and_then(|c| c.time().ok())
-                    .map_or(0, |t| t.seconds),
-            };
+            let summary = summary_of(oid(&id), &decoded, commit_time(&decoded));
             commits.push(harmonia_core::repo::RebaseCommit {
                 summary,
                 message: decoded.message.to_string(),
@@ -900,9 +904,7 @@ impl GitBackend for GixBackend {
     ) -> Result<Integration, GitError> {
         let repo = Self::repo(handle)?;
         let err = |e: &dyn std::fmt::Display| GitError::Walk(e.to_string());
-        let gid = gix::hash::oid::try_from_bytes(base.as_bytes())
-            .map_err(|e| err(&e))?
-            .to_owned();
+        let gid = gix_id(base)?;
         let has_parent = repo
             .find_commit(gid)
             .map_err(|e| err(&e))?

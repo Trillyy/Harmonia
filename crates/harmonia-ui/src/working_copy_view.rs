@@ -20,7 +20,8 @@ use harmonia_git::{GitBackend, GitError};
 use harmonia_theme::Theme;
 use harmonia_workspace::JobRunner;
 
-use crate::detail_view::pane_note;
+use crate::detail_view::{DiffLinePainter, line_style, pane_note};
+use crate::file_view::FileTab;
 use crate::patch_colors::{self, RowColors};
 use crate::repo_view::why_disabled;
 use crate::task::Task;
@@ -1499,12 +1500,7 @@ impl WorkingCopyView {
                 self.submit("Unstage", false, ctx, move |b, r| b.unstage(r, &paths));
             }
             RowAction::Discard => self.confirm = Some(discard_files(group.into_iter())),
-            RowAction::History | RowAction::Blame => {
-                let tab = if matches!(action, RowAction::History) {
-                    crate::file_view::FileTab::History
-                } else {
-                    crate::file_view::FileTab::Blame
-                };
+            RowAction::Open(tab) => {
                 // Una rinomina in stage non è ancora in HEAD: lì il file ha il nome di prima.
                 let path = match &f.staged {
                     Some(Change::Renamed { from } | Change::Copied { from }) => from.clone(),
@@ -1534,12 +1530,7 @@ impl WorkingCopyView {
             ("!!".to_owned(), theme.status.conflict)
         } else {
             let c = change?;
-            let color = match c {
-                Change::Added | Change::Renamed { .. } | Change::Copied { .. } => theme.status.ok,
-                Change::Deleted => theme.diff.colors.removed_fg,
-                Change::Modified | Change::TypeChange => theme.status.dirty,
-                Change::Untracked => theme.ui.text_muted,
-            };
+            let color = crate::file_menu::change_color(c, theme);
             (c.letter().to_string(), color)
         };
         let is_selected = marked || self.is_showing(f, staged);
@@ -1591,25 +1582,8 @@ impl WorkingCopyView {
                     None => !matches!(f.unstaged, Some(Change::Untracked)),
                     Some(change) => *change != Change::Added,
                 };
-                if committed {
-                    if ui
-                        .button(crate::icons::label(
-                            crate::icons::Icon::History,
-                            tr().detail_file_history(),
-                        ))
-                        .clicked()
-                    {
-                        action = Some(RowAction::History);
-                        ui.close();
-                    }
-                    if ui
-                        .button(crate::icons::label(crate::icons::Icon::Blame, "Blame"))
-                        .clicked()
-                    {
-                        action = Some(RowAction::Blame);
-                        ui.close();
-                    }
-                    ui.separator();
+                if committed && let Some(tab) = crate::file_menu::log_items(ui) {
+                    action = Some(RowAction::Open(tab));
                 }
                 crate::file_menu::items(ui, self.repo.work_dir.as_deref(), &f.path);
                 if !staged && matches!(f.unstaged, Some(Change::Untracked)) {
@@ -2079,6 +2053,14 @@ impl WorkingCopyView {
         #[allow(clippy::cast_precision_loss)]
         let num_w = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * patch.digits.max(5) as f32;
         let gutter = num_w * 2.0 + 40.0;
+        let line_painter = DiffLinePainter {
+            theme,
+            font: &font,
+            old_right: num_w + 6.0,
+            new_right: num_w * 2.0 + 14.0,
+            sign: gutter - 12.0,
+            text: gutter,
+        };
         let mut clicked: Option<((usize, usize), bool)> = None;
         let mut hunk_action: Option<(usize, PatchTarget)> = None;
         let partial = !self.diff_options.ignore_whitespace;
@@ -2148,11 +2130,7 @@ impl WorkingCopyView {
                             }
                             (DiffRow::Line(line), Some(pos)) => {
                                 let chosen = self.lines.contains(&pos);
-                                let (bg, sign) = match line.kind {
-                                    LineKind::Added => (theme.diff.colors.added_bg, '+'),
-                                    LineKind::Removed => (theme.diff.colors.removed_bg, '-'),
-                                    LineKind::Context => (Color32::TRANSPARENT, ' '),
-                                };
+                                let (bg, sign, sign_color) = line_style(line.kind, theme);
                                 let Some(galley) = galleys[i - first].clone() else {
                                     continue;
                                 };
@@ -2179,38 +2157,12 @@ impl WorkingCopyView {
                                         egui::StrokeKind::Inside,
                                     );
                                 }
-                                let cy = rect.center().y;
-                                let num = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
-                                painter.text(
-                                    egui::pos2(rect.left() + num_w + 6.0, cy),
-                                    egui::Align2::RIGHT_CENTER,
-                                    num(line.old_no),
-                                    font.clone(),
-                                    muted,
-                                );
-                                painter.text(
-                                    egui::pos2(rect.left() + num_w * 2.0 + 14.0, cy),
-                                    egui::Align2::RIGHT_CENTER,
-                                    num(line.new_no),
-                                    font.clone(),
-                                    muted,
-                                );
-                                let sign_color = match sign {
-                                    '+' => theme.diff.colors.added_fg,
-                                    '-' => theme.diff.colors.removed_fg,
-                                    _ => muted,
-                                };
-                                painter.text(
-                                    egui::pos2(rect.left() + gutter - 12.0, cy),
-                                    egui::Align2::CENTER_CENTER,
-                                    sign,
-                                    font.clone(),
-                                    sign_color,
-                                );
-                                painter.galley(
-                                    egui::pos2(rect.left() + gutter, cy - galley.size().y / 2.0),
+                                line_painter.paint(
+                                    &painter,
+                                    rect,
+                                    (line.old_no, line.new_no),
+                                    (sign, sign_color),
                                     galley,
-                                    theme.ui.text,
                                 );
                                 if response.clicked() {
                                     clicked = Some((pos, ui.input(|i| i.modifiers.shift)));
@@ -2320,8 +2272,8 @@ enum RowAction {
     Stage,
     Unstage,
     Discard,
-    History,
-    Blame,
+    /// Apre la history o il blame del file.
+    Open(FileTab),
     /// Apre l'editor del `.gitignore` con queste regole da aggiungere (anche nessuna).
     Ignore(Vec<String>),
 }

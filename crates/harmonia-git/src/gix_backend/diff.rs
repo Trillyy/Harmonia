@@ -16,7 +16,7 @@ use harmonia_core::diff::{
 };
 use harmonia_core::repo::{Change, GitPath};
 
-use super::oid;
+use super::{gix_id, oid, summary_of};
 use crate::GitError;
 
 /// Byte esaminati per riconoscere un file binario (come git: un NUL nei primi 8000 byte).
@@ -24,12 +24,6 @@ const BINARY_PROBE: usize = 8000;
 
 fn err(e: &dyn std::fmt::Display) -> GitError {
     GitError::Walk(e.to_string())
-}
-
-fn gix_id(id: &Oid) -> Result<gix::ObjectId, GitError> {
-    gix::hash::oid::try_from_bytes(id.as_bytes())
-        .map(ToOwned::to_owned)
-        .map_err(|e| err(&e))
 }
 
 fn signature(s: gix::actor::SignatureRef<'_>) -> Signature {
@@ -112,12 +106,11 @@ fn only_in(
         let info = info.map_err(|e| err(&e))?;
         let commit = info.object().map_err(|e| err(&e))?;
         let decoded = commit.decode().map_err(|e| err(&e))?;
-        out.push(harmonia_core::repo::CommitSummary {
-            id: oid(&info.id),
-            summary: decoded.message_summary().to_string(),
-            author: decoded.author().map(|a| a.name.to_string()).unwrap_or_default(),
-            time: info.commit_time.unwrap_or_default(),
-        });
+        out.push(summary_of(
+            oid(&info.id),
+            &decoded,
+            info.commit_time.unwrap_or_default(),
+        ));
     }
     Ok((out, false))
 }
