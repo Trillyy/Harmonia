@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use harmonia_core::repo::Cancel;
+use harmonia_core::sync;
 
 /// Output conservato per repo (la coda: di solito contiene l'esito).
 pub const MAX_OUTPUT: usize = 64 * 1024;
@@ -74,9 +75,7 @@ fn reader(mut source: impl Read + Send + 'static, tail: Arc<Mutex<Tail>>) -> std
             if n == 0 {
                 break;
             }
-            tail.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(&buf[..n]);
+            sync::lock(&tail).push(&buf[..n]);
         }
     })
 }
@@ -125,7 +124,7 @@ pub fn run(
     for r in readers {
         let _ = r.join();
     }
-    let tail = std::mem::take(&mut *tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let tail = std::mem::take(&mut *sync::lock(&tail));
     Ok(CommandResult {
         exit_code: status.code(),
         output: String::from_utf8_lossy(&tail.data).into_owned(),

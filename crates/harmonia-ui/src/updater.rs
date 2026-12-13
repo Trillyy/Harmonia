@@ -84,7 +84,7 @@ impl Updater {
     /// Apre la finestra; se è già aperta ma coperta da un'altra, la porta davanti.
     fn open_window(&mut self, ctx: &egui::Context) {
         self.open = true;
-        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
+        crate::widgets::bring_to_front(ctx, Self::window_id());
     }
 
     /// Controllo automatico: una volta per sessione, dopo [`AUTO_DELAY`], se attivo e se l'ultimo è vecchio.

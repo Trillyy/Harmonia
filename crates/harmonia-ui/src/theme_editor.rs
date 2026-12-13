@@ -130,13 +130,8 @@ impl ThemeEditor {
         self.preview.clone()
     }
 
-    fn window_id() -> egui::Id {
+    pub fn window_id() -> egui::Id {
         egui::Id::unique("theme-editor-window")
-    }
-
-    /// Porta davanti la finestra, se è coperta da un'altra.
-    pub fn bring_to_front(ctx: &egui::Context) {
-        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
     }
 
     pub fn dirty(&self) -> bool {

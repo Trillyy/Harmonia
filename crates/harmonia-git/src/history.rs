@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use harmonia_core::history::{History, LoadState, ref_labels};
 use harmonia_core::repo::{Cancel, RepoHandle};
+use harmonia_core::sync;
 
 use crate::{GitBackend, GitError, LogEvent, LogQuery};
 
@@ -63,7 +64,7 @@ impl Drop for HistoryLoader {
 }
 
 fn write(history: &SharedHistory) -> std::sync::RwLockWriteGuard<'_, History> {
-    history.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    sync::write(history)
 }
 
 fn run(

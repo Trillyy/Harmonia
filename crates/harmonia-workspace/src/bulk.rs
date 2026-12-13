@@ -5,10 +5,11 @@
 
 use harmonia_i18n::tr;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use harmonia_core::repo::{Cancel, Progress};
+use harmonia_core::sync::lock;
 use harmonia_git::failures::{self, CommandFailure};
 
 use crate::jobs::{JobRunner, RunnerHandle};
@@ -73,6 +74,20 @@ impl<T> BulkState<T> {
             }
         }
         c
+    }
+
+    /// Repo finiti e non ancora segnati in `taken` (uno per repo, nello stesso ordine), che li segna.
+    pub fn take_done(&self, taken: &mut [bool]) -> impl Iterator<Item = (&RepoEntry, &Outcome<T>)> {
+        self.items
+            .iter()
+            .zip(taken)
+            .filter_map(|(item, taken)| match &item.state {
+                ItemState::Done(outcome) if !*taken => {
+                    *taken = true;
+                    Some((&item.repo, outcome))
+                }
+                _ => None,
+            })
     }
 }
 
@@ -158,11 +173,7 @@ struct Lane<T> {
 impl<T: Send + 'static> Lane<T> {
     /// Accoda il prossimo repo; quando finisce, accoda quello dopo. `false` se non ne restano.
     fn next(lane: &Arc<Self>) -> bool {
-        let item = lane
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front();
+        let item = lock(&lane.pending).pop_front();
         let Some((index, repo)) = item else {
             return false;
         };
@@ -205,10 +216,6 @@ impl<T: Send + 'static> Lane<T> {
         );
         (self.notify)();
     }
-}
-
-fn lock<T>(state: &Mutex<BulkState<T>>) -> MutexGuard<'_, BulkState<T>> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn set<T>(state: &Mutex<BulkState<T>>, index: usize, item: ItemState<T>, elapsed: Option<Duration>) {

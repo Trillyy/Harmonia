@@ -136,6 +136,11 @@ impl Typography {
         "ligatures",
         "density",
     ];
+
+    /// Altezza di una riga di testo con `extra` punti di margine, arrotondata al punto.
+    pub fn row_height(&self, extra: f32) -> f32 {
+        (self.size * self.line_height + extra).round()
+    }
 }
 
 /// Raggi degli angoli, in punti (0 = squadrati).

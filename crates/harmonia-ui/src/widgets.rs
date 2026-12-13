@@ -90,6 +90,11 @@ pub fn row_label(ui: &mut Ui, text: LayoutJob) -> Response {
     )
 }
 
+/// Porta davanti la finestra `id`, se è coperta da un'altra.
+pub fn bring_to_front(ctx: &egui::Context, id: egui::Id) {
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
+}
+
 /// Finestra modale larga `width`. Chi la usa decide se Esc o un clic fuori (`should_close`) la chiudono: di regola
 /// solo se non c'è niente da perdere.
 pub fn modal<R>(

@@ -323,7 +323,7 @@ impl FileView {
             return;
         };
         let font = FontId::monospace(theme.typography.size);
-        let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();
+        let row_h = theme.typography.row_height(2.0);
         let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
         let meta_w = char_w * 42.0;
         let num_w = char_w * 6.0;

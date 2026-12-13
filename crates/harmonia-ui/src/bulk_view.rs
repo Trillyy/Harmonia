@@ -125,19 +125,8 @@ impl BulkRun {
     /// Repo che hanno appena terminato (con qualsiasi esito): il loro stato va riletto.
     pub fn take_completed(&mut self) -> Vec<PathBuf> {
         let applied = &mut self.applied;
-        self.bulk.with(|s| {
-            s.items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, item)| match (&item.state, applied[i]) {
-                    (ItemState::Done(_), false) => {
-                        applied[i] = true;
-                        Some(item.repo.path.clone())
-                    }
-                    _ => None,
-                })
-                .collect()
-        })
+        self.bulk
+            .with(|s| s.take_done(applied).map(|(repo, _)| repo.path.clone()).collect())
     }
 
     pub fn is_running(&self) -> bool {

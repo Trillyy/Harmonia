@@ -4,9 +4,10 @@
 //! Le scrive l'app quando carica o cambia le impostazioni; leggerle costa un lock in lettura non conteso e la
 //! copia di un `Arc`. Come `icons::set`, evita di passare le impostazioni a ogni vista.
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, RwLock};
 
 use harmonia_core::repo::PullMode;
+use harmonia_core::sync;
 use harmonia_store::{DiffSettings, Settings};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,13 +71,13 @@ pub fn pull_mode_key(mode: PullMode) -> &'static str {
 static PREFS: RwLock<Option<Arc<Prefs>>> = RwLock::new(None);
 
 pub fn get() -> Arc<Prefs> {
-    let current = PREFS.read().unwrap_or_else(PoisonError::into_inner).clone();
+    let current = sync::read(&PREFS).clone();
     current.unwrap_or_default()
 }
 
 /// Aggiorna le preferenze; restituisce `true` se sono cambiate.
 pub fn set(prefs: Prefs) -> bool {
-    let mut slot = PREFS.write().unwrap_or_else(PoisonError::into_inner);
+    let mut slot = sync::write(&PREFS);
     if slot.as_deref() == Some(&prefs) {
         return false;
     }

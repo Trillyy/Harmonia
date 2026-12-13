@@ -8,7 +8,7 @@ use egui::RichText;
 use harmonia_core::repo::{PullMode, RepoHandle};
 use harmonia_git::{ConfigScope, GitBackend};
 use harmonia_i18n::tr;
-use harmonia_store::{AppDirs, IconSet, Settings, ThemeMode};
+use harmonia_store::{AppDirs, IconSet, Settings};
 use harmonia_theme::{Theme, ThemeKind, ThemeSet};
 
 use crate::browse::{self, Pick};
@@ -194,13 +194,8 @@ impl SettingsWindow {
         }
     }
 
-    fn window_id() -> egui::Id {
+    pub fn window_id() -> egui::Id {
         egui::Id::unique("settings-window")
-    }
-
-    /// Porta davanti la finestra, se è coperta da un'altra.
-    pub fn bring_to_front(ctx: &egui::Context) {
-        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
     }
 
     /// Identità o merge tool cambiati e non salvati. Le altre impostazioni si salvano subito.
@@ -434,9 +429,9 @@ impl SettingsWindow {
         }
         ui.label(RichText::new(tr().mode()).strong());
         ui.horizontal(|ui| {
-            ui.radio_value(&mut a.mode, ThemeMode::System, tr().mode_system());
-            ui.radio_value(&mut a.mode, ThemeMode::Light, tr().mode_light());
-            ui.radio_value(&mut a.mode, ThemeMode::Dark, tr().mode_dark());
+            for (mode, label) in crate::menu_bar::theme_modes() {
+                ui.radio_value(&mut a.mode, mode, label);
+            }
         });
         ui.add_space(4.0);
         theme_combo(

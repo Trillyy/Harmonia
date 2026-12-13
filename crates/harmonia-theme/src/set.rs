@@ -224,12 +224,17 @@ impl ThemeSet {
     fn full_chain(&self, id: &str) -> Vec<&ThemeSource> {
         let (mut chain, _) = self.chain(id);
         let kind = chain.iter().find_map(|s| s.kind).unwrap_or(ThemeKind::Dark);
+        self.add_base(&mut chain, kind);
+        chain
+    }
+
+    /// Mette in fondo alla catena il tema base di `kind`, se non c'è già.
+    fn add_base<'a>(&'a self, chain: &mut Vec<&'a ThemeSource>, kind: ThemeKind) {
         if let Some(base) = self.sources.get(kind.base_id())
             && !chain.iter().any(|s| s.id == base.id)
         {
             chain.push(base);
         }
-        chain
     }
 
     /// Valore grezzo di `[section].key` per il tema `id`, cercato lungo la catena di ereditarietà.
@@ -353,11 +358,7 @@ impl ThemeSet {
             });
             fallback
         });
-        if let Some(base) = self.sources.get(kind.base_id())
-            && !chain.iter().any(|s| s.id == base.id)
-        {
-            chain.push(base);
-        }
+        self.add_base(&mut chain, kind);
 
         // La catena è vuota solo se manca anche il tema base integrato: i token diventano segnaposto.
         let top = chain.first();

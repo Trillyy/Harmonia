@@ -50,6 +50,7 @@ mod widgets;
 mod working_copy_view;
 mod workspace_panel;
 
+use harmonia_core::sync;
 use harmonia_i18n::tr;
 use std::path::PathBuf;
 
@@ -67,7 +68,7 @@ use harmonia_workspace::{JobRunner, RepoEntry, WorkspaceId, WorkspaceList};
 
 use crate::bulk_view::BulkRun;
 use crate::dashboard_view::{DashboardAction, DashboardView};
-use crate::widgets::{Answer, answer_row, ask};
+use crate::widgets::{Answer, answer_row, ask, bring_to_front};
 use crate::workspace_panel::{PanelAction, WorkspacePanel};
 
 /// Cosa mostra l'area centrale.
@@ -1650,11 +1651,7 @@ impl HarmoniaApp {
         if self.repo.is_some() {
             items.push(Item::new(C::OpenRepoFolder, tr().menu_open_folder(), ""));
         }
-        for (mode, label) in [
-            (ThemeMode::System, tr().mode_system()),
-            (ThemeMode::Light, tr().mode_light()),
-            (ThemeMode::Dark, tr().mode_dark()),
-        ] {
+        for (mode, label) in menu_bar::theme_modes() {
             items.push(Item::new(
                 C::Mode(mode),
                 format!("{}: {label}", tr().menu_mode()),
@@ -1762,7 +1759,7 @@ impl HarmoniaApp {
             }
             C::ShortcutWindow => {
                 if self.shortcut_window.is_some() {
-                    shortcut_window::ShortcutWindow::bring_to_front(ctx);
+                    bring_to_front(ctx, shortcut_window::ShortcutWindow::window_id());
                 } else {
                     self.shortcut_window = Some(shortcut_window::ShortcutWindow::default());
                 }
@@ -1868,7 +1865,7 @@ impl HarmoniaApp {
 
     fn open_settings(&mut self, ctx: &egui::Context) {
         if self.settings_window.is_some() {
-            settings_window::SettingsWindow::bring_to_front(ctx);
+            bring_to_front(ctx, settings_window::SettingsWindow::window_id());
         } else {
             self.settings_window = Some(settings_window::SettingsWindow::new(
                 settings_window::Section::default(),
@@ -1909,7 +1906,7 @@ impl HarmoniaApp {
     fn open_theme_editor(&mut self, ctx: &egui::Context) {
         // Già aperto: può contenere modifiche non salvate, non si ricrea.
         if self.theme_editor.is_some() {
-            theme_editor::ThemeEditor::bring_to_front(ctx);
+            bring_to_front(ctx, theme_editor::ThemeEditor::window_id());
             return;
         }
         let active = harmonia_theme::current(ctx).id.clone();
@@ -1991,9 +1988,7 @@ static OPEN_FAILED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(Non
 /// Segnala che `path` non si è potuto aprire: un avviso compare nello stesso frame.
 pub(crate) fn report_open_failure(path: &std::path::Path, error: &dyn std::fmt::Display) {
     tracing::warn!(%error, path = %path.display(), "impossibile aprire il percorso");
-    *OPEN_FAILED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(format!("{}: {error}", path.display()));
+    *sync::lock(&OPEN_FAILED) = Some(format!("{}: {error}", path.display()));
 }
 
 /// Apre una cartella, o un file con la sua applicazione.
@@ -2295,33 +2290,9 @@ impl eframe::App for HarmoniaApp {
                     None
                 };
                 let split = self.center == Center::Repo && self.repo.is_some();
-                let actions = if split {
-                    let max = (ui.available_height() - 80.0).max(60.0);
-                    let top = crate::layout::top(ui, "sidebar_ws", 220.0)
-                        .frame(Frame::new())
-                        .resizable(true)
-                        .size_range(60.0..=max)
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("sidebar-ws")
-                                .auto_shrink(false)
-                                .show(ui, |ui| {
-                                    self.panel.show(
-                                        ui,
-                                        &theme,
-                                        &self.theme_names,
-                                        &mut self.workspaces,
-                                        self.active_ws.as_ref(),
-                                        active_repo.as_deref(),
-                                    )
-                                })
-                                .inner
-                        });
-                    crate::layout::remember_height(ui.ctx(), "sidebar_ws", &top);
-                    top.inner
-                } else {
+                let mut workspaces = |ui: &mut egui::Ui, id: &str| {
                     egui::ScrollArea::vertical()
-                        .id_salt("sidebar-ws-full")
+                        .id_salt(id)
                         .auto_shrink(false)
                         .show(ui, |ui| {
                             self.panel.show(
@@ -2334,6 +2305,18 @@ impl eframe::App for HarmoniaApp {
                             )
                         })
                         .inner
+                };
+                let actions = if split {
+                    let max = (ui.available_height() - 80.0).max(60.0);
+                    let top = crate::layout::top(ui, "sidebar_ws", 220.0)
+                        .frame(Frame::new())
+                        .resizable(true)
+                        .size_range(60.0..=max)
+                        .show(ui, |ui| workspaces(ui, "sidebar-ws"));
+                    crate::layout::remember_height(ui.ctx(), "sidebar_ws", &top);
+                    top.inner
+                } else {
+                    workspaces(ui, "sidebar-ws-full")
                 };
                 self.handle_panel(actions, ui.ctx());
                 if split && let Some(repo) = &mut self.repo {
@@ -2423,10 +2406,7 @@ impl eframe::App for HarmoniaApp {
                     }
                 });
             });
-        let open_failed = OPEN_FAILED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let open_failed = sync::lock(&OPEN_FAILED).take();
         if let Some(detail) = open_failed {
             self.toasts.push(toast::Kind::Error, tr().open_failed(), detail);
         }

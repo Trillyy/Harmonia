@@ -6,10 +6,11 @@ mod refs;
 mod status;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use harmonia_core::Oid;
+use harmonia_core::sync;
 use std::collections::HashMap;
 
 use harmonia_core::repo::{
@@ -54,7 +55,7 @@ impl IndexRefresh {
             return;
         };
         {
-            let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut last = sync::lock(&self.last);
             let now = Instant::now();
             if last
                 .get(&handle.git_dir)

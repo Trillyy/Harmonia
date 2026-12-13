@@ -40,10 +40,7 @@ fn main() {
     );
     loop {
         std::thread::sleep(Duration::from_millis(5));
-        let h = loader
-            .history
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let h = harmonia_core::sync::read(&loader.history);
         if matches!(h.state, LoadState::Loading) {
             continue;
         }

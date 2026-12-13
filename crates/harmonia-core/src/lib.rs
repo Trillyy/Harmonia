@@ -9,6 +9,7 @@ pub mod history;
 pub mod inline;
 pub mod patch;
 pub mod repo;
+pub mod sync;
 
 use std::fmt;
 

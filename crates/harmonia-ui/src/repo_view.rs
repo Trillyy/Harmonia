@@ -2,6 +2,7 @@
 //!
 //! Sequenza: `open` (pochi ms) → in parallelo history (streaming) e status + refs. Nessuna I/O sul thread UI.
 
+use harmonia_core::sync;
 use harmonia_i18n::tr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +41,12 @@ struct RepoInfo {
     refs: Refs,
     submodules: Vec<Submodule>,
     elapsed: Duration,
+}
+
+impl RepoInfo {
+    fn remote_names(&self) -> Vec<String> {
+        self.refs.remotes.iter().map(|r| r.name.clone()).collect()
+    }
 }
 
 type InfoResult = Result<RepoInfo, String>;
@@ -528,12 +535,7 @@ impl RepoView {
                 }
                 open.working.check_options(ctx);
                 let after = open.working.poll();
-                if let Some(failure) = open
-                    .checkout_slot
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take()
-                {
+                if let Some(failure) = sync::lock(&open.checkout_slot).take() {
                     open.checkout_failed = Some(failure);
                 }
                 if after.reload_history {
@@ -552,10 +554,7 @@ impl RepoView {
                                 && !open.refresh_again
                                 && !open.working.is_busy()
                             {
-                                *open
-                                    .bisect
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                                *sync::lock(&open.bisect) = None;
                             }
                             open.info = Some(info);
                             open.info_error = None;
@@ -635,11 +634,7 @@ impl RepoView {
 
     pub fn remote_names(&self) -> Vec<String> {
         match &self.state {
-            State::Open(open) => open
-                .info
-                .as_ref()
-                .map(|i| i.refs.remotes.iter().map(|r| r.name.clone()).collect())
-                .unwrap_or_default(),
+            State::Open(open) => open.info.as_ref().map(RepoInfo::remote_names).unwrap_or_default(),
             _ => Vec::new(),
         }
     }
@@ -1459,11 +1454,7 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
     let Some(dialog) = &mut open.remote_dialog else {
         return;
     };
-    let existing: Vec<String> = open
-        .info
-        .as_ref()
-        .map(|i| i.refs.remotes.iter().map(|r| r.name.clone()).collect())
-        .unwrap_or_default();
+    let existing: Vec<String> = open.info.as_ref().map(RepoInfo::remote_names).unwrap_or_default();
     let modal = modal(ctx, "remote-dialog", 460.0, |ui| {
         let taken = |name: &str| {
             existing
@@ -1643,7 +1634,7 @@ fn submit_checkout(
     let slot = Arc::clone(slot);
     working.submit(label, true, ctx, move |b, r| {
         kind.run(b, r, &name).inspect_err(|e| {
-            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CheckoutFailure {
+            *sync::lock(&slot) = Some(CheckoutFailure {
                 branch: name.clone(),
                 kind: kind.clone(),
                 error: e.to_string(),
@@ -1786,12 +1777,11 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 .submit(tr().repo_checkout_of(&remote_branch), true, ctx, move |b, r| {
                     b.checkout_remote_branch(r, &remote_branch, &name)
                         .inspect_err(|e| {
-                            *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                Some(CheckoutFailure {
-                                    branch: remote_branch.clone(),
-                                    kind: CheckoutKind::Track(name.clone()),
-                                    error: e.to_string(),
-                                });
+                            *sync::lock(&slot) = Some(CheckoutFailure {
+                                branch: remote_branch.clone(),
+                                kind: CheckoutKind::Track(name.clone()),
+                                error: e.to_string(),
+                            });
                         })
                 });
         }
@@ -2184,7 +2174,7 @@ fn patch_file_name(id: &harmonia_core::Oid, summary: &str) -> String {
 /// Salva il passo del bisect per il banner e lo descrive per il messaggio di esito.
 fn bisect_text(b: &dyn GitBackend, r: &RepoHandle, slot: &BisectSlot, step: BisectStep) -> String {
     let head = b.head(r).ok();
-    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((step, head));
+    *sync::lock(slot) = Some((step, head));
     match step {
         BisectStep::Testing {
             commit,
@@ -2469,10 +2459,7 @@ impl OpenRepo {
             return;
         }
         if matches!(confirm, RepoConfirm::Abort(InProgress::Bisect)) {
-            *self
-                .bisect
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            *sync::lock(&self.bisect) = None;
         }
         match confirm {
             RepoConfirm::Abort(op) => {
@@ -2601,10 +2588,7 @@ impl OpenRepo {
         let busy = self.working.is_busy();
         let head = self.info.as_ref().map(|i| &i.status.head);
         // Un passo che non corrisponde più a HEAD (bisect proseguito o riavviato da terminale) non si mostra.
-        let step = self
-            .bisect
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        let step = sync::lock(&self.bisect)
             .as_ref()
             .filter(|(step, at)| match step {
                 BisectStep::Testing { commit, .. } => head == Some(&Head::Detached(*commit)),

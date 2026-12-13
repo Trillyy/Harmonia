@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use egui::{Key, RichText};
+use egui::RichText;
 use harmonia_core::Oid;
 use harmonia_core::repo::{Refs, RepoHandle};
 use harmonia_git::GitBackend;
@@ -11,6 +11,7 @@ use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
 use crate::detail_view::{DetailView, Subject, pane_note};
+use crate::text_menu::submitted;
 use crate::widgets::text_field;
 
 /// Altezza massima dell'elenco dei ref nel menu di scelta.
@@ -159,11 +160,7 @@ pub(crate) fn short(rev: &str) -> &str {
 /// Campo per una revisione, con un menu dei branch e dei tag. `true` se va confrontato subito (Invio o scelta
 /// dal menu).
 fn rev_field(ui: &mut egui::Ui, theme: &Theme, value: &mut String, refs: Option<&Refs>) -> bool {
-    let mut submit = false;
-    let response = text_field(ui, value, tr().compare_rev_hint(), 180.0);
-    if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        submit = true;
-    }
+    let mut submit = submitted(&text_field(ui, value, tr().compare_rev_hint(), 180.0));
     ui.menu_button(crate::icons::Icon::Dropdown.rich(), |ui| {
         egui::ScrollArea::vertical()
             .max_height(PICKER_HEIGHT)

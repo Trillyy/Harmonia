@@ -16,7 +16,7 @@ use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
 use harmonia_workspace::model::same_path;
 use harmonia_workspace::search::{self, Query, RepoIndex, Results};
-use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
+use harmonia_workspace::{Bulk, JobRunner, Outcome, RepoEntry};
 
 use crate::history_view::{Column, header, place};
 use crate::list_nav;
@@ -52,16 +52,8 @@ impl<T: Clone + Send + 'static> Pending<T> {
     fn drain(&mut self) -> Vec<(RepoEntry, Outcome<T>)> {
         let applied = &mut self.applied;
         self.bulk.with(|s| {
-            s.items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, item)| match (&item.state, applied[i]) {
-                    (ItemState::Done(o), false) => {
-                        applied[i] = true;
-                        Some((item.repo.clone(), o.clone()))
-                    }
-                    _ => None,
-                })
+            s.take_done(applied)
+                .map(|(repo, outcome)| (repo.clone(), outcome.clone()))
                 .collect()
         })
     }
@@ -648,7 +640,7 @@ fn results_table(
     if rows.is_empty() {
         return out;
     }
-    let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
+    let row_h = theme.typography.row_height(8.0);
     let font = FontId::proportional(theme.typography.size);
     let mono = FontId::monospace(theme.typography.size);
     let columns = Column::visible(ui.ctx(), &Column::WORKSPACE, ui.available_width());

@@ -3,6 +3,7 @@
 //! Si disegnano solo le righe visibili (`ScrollArea::show_rows`); il grafo della finestra visibile viene
 //! dal layout incrementale di `harmonia-core` senza ricalcoli. Colori e font arrivano solo dal tema.
 
+use harmonia_core::sync;
 use harmonia_i18n::tr;
 use std::sync::Arc;
 
@@ -149,11 +150,7 @@ impl HistoryView {
         let wanted = self.selected_commit().or(self.reselect);
         let Some(next) = &mut self.next else { return };
         let ready = {
-            let h = next
-                .loader
-                .history
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let h = sync::read(&next.loader.history);
             if next.wanted != wanted {
                 (next.wanted, next.found, next.scanned) = (wanted, None, 0);
             }
@@ -277,10 +274,7 @@ impl HistoryView {
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, History> {
-        self.loader
-            .history
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        sync::read(&self.loader.history)
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, theme: &Theme) {
@@ -290,7 +284,7 @@ impl HistoryView {
             self.replace(loader);
         }
         let history = self.loader.history.clone();
-        let h = history.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let h = sync::read(&history);
 
         let bar = self.filter.bar(ui, theme, &h);
         if bar.path_submitted {
@@ -307,7 +301,7 @@ impl HistoryView {
             ui.colored_label(theme.ui.error, e);
             return;
         }
-        let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
+        let row_h = theme.typography.row_height(8.0);
         let font = FontId::proportional(theme.typography.size);
         let mono = FontId::monospace(theme.typography.size);
 

@@ -883,7 +883,7 @@ pub(crate) fn diff_view(
     }
 
     let font = FontId::monospace(theme.typography.size);
-    let row_h = (theme.typography.size * theme.typography.line_height + 2.0).round();
+    let row_h = theme.typography.row_height(2.0);
     #[allow(clippy::cast_precision_loss)]
     let num_w = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * digits as f32;
     // Colonne: [n. vecchio] 8 [n. nuovo] 8 | 8 [segno] 8 [testo]

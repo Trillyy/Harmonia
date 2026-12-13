@@ -33,6 +33,15 @@ pub enum AppDialog {
     About,
 }
 
+/// Modalità del tema con il loro nome, nell'ordine in cui si propongono.
+pub(crate) fn theme_modes() -> [(ThemeMode, &'static str); 3] {
+    [
+        (ThemeMode::System, tr().mode_system()),
+        (ThemeMode::Light, tr().mode_light()),
+        (ThemeMode::Dark, tr().mode_dark()),
+    ]
+}
+
 /// Voce di menu: esegue `command` se cliccata.
 fn item<'a>(
     ui: &mut egui::Ui,
@@ -202,11 +211,7 @@ impl HarmoniaApp {
                 ui.separator();
                 ui.menu_button(tr().menu_mode(), |ui| {
                     let mode = self.settings.appearance.mode;
-                    for (m, label) in [
-                        (ThemeMode::System, tr().mode_system()),
-                        (ThemeMode::Light, tr().mode_light()),
-                        (ThemeMode::Dark, tr().mode_dark()),
-                    ] {
+                    for (m, label) in theme_modes() {
                         if ui.radio(mode == m, label).clicked() {
                             chosen = Some(C::Mode(m));
                             ui.close();

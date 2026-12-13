@@ -1,5 +1,6 @@
 //! Lavoro in background con risultato da ritirare dal thread UI.
 
+use harmonia_core::sync;
 use std::sync::{Arc, Mutex};
 
 /// Lavoro eseguito su un thread a parte; il risultato si ritira con [`Task::take`].
@@ -14,7 +15,7 @@ impl<T: Send + 'static> Task<T> {
         let (out, ctx) = (Arc::clone(&slot), ctx.clone());
         let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
             let value = work();
-            *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(value);
+            *sync::lock(&out) = Some(value);
             ctx.request_repaint();
         });
         if let Err(error) = spawned {
@@ -31,9 +32,6 @@ impl<T: Send + 'static> Task<T> {
     }
 
     pub fn take(&self) -> Option<T> {
-        self.slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
+        sync::lock(&self.slot).take()
     }
 }

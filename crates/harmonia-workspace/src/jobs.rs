@@ -7,6 +7,7 @@
 //! - Thread nativi invece di un runtime async: il trait `GitBackend` è sincrono e il lavoro di rete gira in
 //!   processi `git` separati, quindi un pool di thread basta e non aggiunge dipendenze.
 
+use harmonia_core::sync;
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -37,7 +38,7 @@ struct Shared {
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        sync::lock(&self.state)
     }
 }
 

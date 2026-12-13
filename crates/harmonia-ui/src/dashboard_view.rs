@@ -705,7 +705,7 @@ impl DashboardView {
             .copied()
             .filter(|c| *c == Col::Repo || !crate::layout::hidden(&ctx, c.key()))
             .collect();
-        let row_h = (theme.typography.size * theme.typography.line_height + 8.0).round();
+        let row_h = theme.typography.row_height(8.0);
         let mut clicked = None;
         let mut open = None;
         let mut scroll_to = None;

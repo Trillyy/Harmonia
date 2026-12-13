@@ -16,13 +16,8 @@ pub struct ShortcutWindow {
 }
 
 impl ShortcutWindow {
-    fn window_id() -> egui::Id {
+    pub fn window_id() -> egui::Id {
         egui::Id::unique("shortcut-window")
-    }
-
-    /// Porta davanti la finestra, se è coperta da un'altra.
-    pub fn bring_to_front(ctx: &egui::Context) {
-        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
     }
 
     /// In cattura: l'app non deve eseguire scorciatoie in questo frame.

@@ -3,6 +3,7 @@
 //! Ogni scrittura è un job esclusivo sul JobRunner (mai due scritture insieme sullo stesso repo). Le operazioni
 //! distruttive (scartare modifiche, cancellare file non tracciati) chiedono conferma dicendo cosa si perde.
 
+use harmonia_core::sync;
 use harmonia_i18n::tr;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
@@ -630,7 +631,7 @@ impl WorkingCopyView {
         self.runner.submit(self.repo.git_dir.clone(), true, move || {
             let (result, failures) =
                 harmonia_git::failures::capture(|| work(backend.as_ref(), &repo).map_err(|e| e.to_string()));
-            *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((result, failures));
+            *sync::lock(&out) = Some((result, failures));
             ctx.request_repaint();
         });
         self.message = None;
@@ -693,9 +694,7 @@ impl WorkingCopyView {
         if let Some(result) = Task::poll(&mut self.amend_task) {
             match result {
                 Ok(message) if self.amend => {
-                    let (subject, body) = message.split_once('\n').unwrap_or((&message, ""));
-                    self.subject = subject.trim().to_owned();
-                    self.body = body.trim().to_owned();
+                    self.set_message(&message);
                     self.amend_loaded = Some((self.subject.clone(), self.body.clone()));
                 }
                 Ok(_) => {}
@@ -703,12 +702,7 @@ impl WorkingCopyView {
             }
         }
         let mut after = AfterWrite::default();
-        let finished = self.job.as_ref().and_then(|j| {
-            j.slot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-        });
+        let finished = self.job.as_ref().and_then(|j| sync::lock(&j.slot).take());
         // `job` si toglie solo a esito arrivato: finché la scrittura gira deve restare (spinner, pulsanti
         // disabilitati) e il suo esito va ritirato al frame in cui arriva.
         if let Some((result, failures)) = finished
@@ -794,6 +788,13 @@ impl WorkingCopyView {
                 )
             }),
         });
+    }
+
+    /// Riempie oggetto e corpo con un messaggio di commit completo.
+    fn set_message(&mut self, message: &str) {
+        let (subject, body) = message.split_once('\n').unwrap_or((message, ""));
+        self.subject = subject.trim().to_owned();
+        self.body = body.trim().to_owned();
     }
 
     /// Raccoglie gli aiuti letti in background; il modello si chiede una volta sola e, all'arrivo, riempie il
@@ -950,9 +951,7 @@ impl WorkingCopyView {
             self.request_helpers(ui.ctx());
         }
         if let Some(message) = chosen_message {
-            let (subject, body) = message.split_once('\n').unwrap_or((&message, ""));
-            self.subject = subject.trim().to_owned();
-            self.body = body.trim().to_owned();
+            self.set_message(&message);
         }
         if let Some(author) = chosen_author {
             self.body = with_co_author(&self.body, &author);
@@ -2029,7 +2028,7 @@ impl WorkingCopyView {
         let colors = Arc::clone(&self.colors);
         let muted = theme.ui.text_muted;
         let font = FontId::monospace(theme.typography.size);
-        let row_h = (theme.typography.size * theme.typography.line_height + 4.0).round();
+        let row_h = theme.typography.row_height(4.0);
         #[allow(clippy::cast_precision_loss)]
         let num_w = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * patch.digits.max(5) as f32;
         let gutter = num_w * 2.0 + 40.0;
