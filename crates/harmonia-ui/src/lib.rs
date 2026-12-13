@@ -998,12 +998,15 @@ impl HarmoniaApp {
             } else {
                 "Fetch"
             };
-            let hover = if busy {
-                tr().network_busy()
-            } else {
-                tr().fetch_hint()
-            };
             let can_fetch = self.can_fetch() && !busy;
+            // Tooltip dei pulsanti disabilitati: perché non si possono usare adesso.
+            let blocked = |hint: &'static str| if busy { tr().network_busy() } else { hint };
+            let no_fetch = match &self.dashboard {
+                Some(d) if !busy && !can_fetch && self.center == Center::Dashboard => {
+                    d.no_targets().unwrap_or(tr().fetch_hint())
+                }
+                _ => blocked(tr().fetch_hint()),
+            };
             let mut fetch_remote: Option<String> = None;
             let fetch_button = ui
                 .horizontal(|ui| {
@@ -1017,7 +1020,8 @@ impl HarmoniaApp {
                             egui::Button::new(icons::label(icons::Icon::Fetch, fetch_label))
                                 .corner_radius(left),
                         )
-                        .on_hover_text(tip(hover, shortcuts::Action::Fetch));
+                        .on_hover_text(tip(tr().fetch_hint(), shortcuts::Action::Fetch))
+                        .on_disabled_hover_text(no_fetch);
                     ui.add_enabled_ui(can_fetch, |ui| {
                         let arrow = egui::Button::new(icons::Icon::Dropdown.rich()).corner_radius(right);
                         egui::containers::menu::MenuButton::from_button(arrow)
@@ -1040,7 +1044,8 @@ impl HarmoniaApp {
                                 }
                             })
                             .0
-                            .on_hover_text(tr().fetch_pick_remote());
+                            .on_hover_text(tr().fetch_pick_remote())
+                            .on_disabled_hover_text(no_fetch);
                     });
                     main
                 })
@@ -1062,7 +1067,8 @@ impl HarmoniaApp {
                         !busy,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull All")),
                     )
-                    .on_hover_text(tip(tr().pull_all_hint(), shortcuts::Action::Pull));
+                    .on_hover_text(tip(tr().pull_all_hint(), shortcuts::Action::Pull))
+                    .on_disabled_hover_text(blocked(tr().pull_all_hint()));
                 if run(&r, shortcuts::Action::Pull) {
                     self.open_bulk(bulk_dialog::BulkKind::PullAll);
                 }
@@ -1071,7 +1077,8 @@ impl HarmoniaApp {
                         !busy,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push All")),
                     )
-                    .on_hover_text(tip(tr().push_all_hint(), shortcuts::Action::Push));
+                    .on_hover_text(tip(tr().push_all_hint(), shortcuts::Action::Push))
+                    .on_disabled_hover_text(blocked(tr().push_all_hint()));
                 if run(&r, shortcuts::Action::Push) {
                     self.open_bulk(bulk_dialog::BulkKind::PushAll);
                 }
@@ -1081,7 +1088,8 @@ impl HarmoniaApp {
                         in_repo && !busy,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull")),
                     )
-                    .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull));
+                    .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull))
+                    .on_disabled_hover_text(blocked(tr().pull_hint()));
                 if run(&r, shortcuts::Action::Pull) {
                     self.open_net_dialog(net_dialog::Kind::Pull(prefs::get().pull_mode));
                 }
@@ -1090,7 +1098,8 @@ impl HarmoniaApp {
                         in_repo && !busy,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push")),
                     )
-                    .on_hover_text(tip(tr().push_hint(), shortcuts::Action::Push));
+                    .on_hover_text(tip(tr().push_hint(), shortcuts::Action::Push))
+                    .on_disabled_hover_text(blocked(tr().push_hint()));
                 if run(&r, shortcuts::Action::Push) {
                     self.open_net_dialog(net_dialog::Kind::Push { force: false });
                 }
@@ -1102,7 +1111,12 @@ impl HarmoniaApp {
                     can_stash,
                     egui::Button::new(icons::label(icons::Icon::Stash, "Stash")),
                 )
-                .on_hover_text(tip(tr().stash_hint(), shortcuts::Action::Stash));
+                .on_hover_text(tip(tr().stash_hint(), shortcuts::Action::Stash))
+                .on_disabled_hover_text(match &self.repo {
+                    Some(repo) if in_repo && repo.is_busy() => tr().wc_busy(),
+                    Some(repo) if in_repo && repo.has_status() => tr().stash_nothing(),
+                    _ => tr().stash_hint(),
+                });
             if run(&r, shortcuts::Action::Stash)
                 && let Some(repo) = &mut self.repo
             {
@@ -1117,7 +1131,9 @@ impl HarmoniaApp {
                             ui.close();
                         }
                     }
-                });
+                })
+                .response
+                .on_disabled_hover_text(blocked(tr().bulk_ops_hint()));
             });
             ui.separator();
             let can_refresh = self.center != Center::Welcome;
@@ -1555,13 +1571,17 @@ impl HarmoniaApp {
     }
 
     fn open_repo_dialog(&mut self) {
-        let path = self
-            .repo
+        let path = self.proposed_repo_path();
+        self.app_dialog = Some(menu_bar::AppDialog::OpenRepo { path });
+    }
+
+    /// Cartella proposta da «Apri repository»: quella che contiene il repo aperto.
+    fn proposed_repo_path(&self) -> String {
+        self.repo
             .as_ref()
             .and_then(|r| r.path().parent())
             .map(|p| p.display().to_string())
-            .unwrap_or_default();
-        self.app_dialog = Some(menu_bar::AppDialog::OpenRepo { path });
+            .unwrap_or_default()
     }
 
     fn show_shortcut_window(&mut self, ctx: &egui::Context) {
@@ -1855,10 +1875,18 @@ impl eframe::App for HarmoniaApp {
                         if run.is_running() {
                             ui.spinner();
                         }
-                        let text = RichText::new(run.status_text()).color(tokens.text).small();
-                        if ui
-                            .add(egui::Button::new(text).frame(false))
-                            .on_hover_text(tr().show_report())
+                        // Il nome dell'operazione può contenere un comando intero: si accorcia, così «Annulla» e il
+                        // resto della barra restano in vista.
+                        let status = run.status_text();
+                        let text = RichText::new(&status).color(tokens.text).small();
+                        let report = ui
+                            .scope(|ui| {
+                                ui.set_max_width((ui.available_width() * 0.5).max(80.0));
+                                ui.add(egui::Button::new(text).frame(false).truncate())
+                            })
+                            .inner;
+                        if report
+                            .on_hover_text(format!("{status}\n\n{}", tr().show_report()))
                             .clicked()
                         {
                             run.visible = true;

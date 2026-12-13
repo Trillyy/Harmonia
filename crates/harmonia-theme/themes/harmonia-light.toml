@@ -75,3 +75,8 @@ size        = 13.0
 line_height = 1.35
 ligatures   = true
 density     = "normal"
+
+[shape]
+control_radius = 6.0
+radius         = 4.0
+window_radius  = 6.0

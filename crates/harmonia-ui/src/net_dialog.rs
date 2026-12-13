@@ -288,7 +288,7 @@ impl NetDialog {
                     ui.checkbox(force, tr().push_force())
                         .on_hover_text(tr().help_force_lease());
                     if *force {
-                        ui.label(RichText::new(tr().push_force_warning()).strong());
+                        ui.label(RichText::new(tr().push_force_warning()).color(theme.ui.warning));
                     }
                 }
             }
@@ -301,7 +301,9 @@ impl NetDialog {
             }
             response = self.buttons(ui, valid, backend);
         });
-        if modal.should_close() && matches!(response, Response::None) {
+        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+        let dirty = self.rows.iter().any(|r| r.edited);
+        if modal.should_close() && !dirty && matches!(response, Response::None) {
             response = Response::Close;
         }
         response

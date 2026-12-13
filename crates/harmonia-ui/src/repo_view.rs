@@ -87,6 +87,23 @@ enum BranchDialog {
     },
 }
 
+impl BranchDialog {
+    /// C'è del testo scritto dall'utente (i nomi proposti non contano).
+    fn dirty(&self) -> bool {
+        // Nome proposto per un branch remoto: `origin/x` → `x`.
+        let proposed = |remote: &str, name: &str| remote.split_once('/').is_some_and(|(_, n)| n == name);
+        match self {
+            Self::New { name, start, .. } => {
+                !name.trim().is_empty() && !start.as_deref().is_some_and(|s| proposed(s, name))
+            }
+            Self::Rename { old, new } => new != old,
+            Self::Tag { name, message, .. } => !name.trim().is_empty() || !message.trim().is_empty(),
+            Self::TrackRemote { remote_branch, name } => !proposed(remote_branch, name),
+            Self::Delete { .. } | Self::DeleteTag { .. } => false,
+        }
+    }
+}
+
 /// Azioni sui submodule raccolte durante il disegno della barra laterale.
 enum SubAction {
     Open(PathBuf),
@@ -126,6 +143,25 @@ enum RemoteDialog {
         push_url: String,
         had_push_url: bool,
     },
+}
+
+impl RemoteDialog {
+    /// C'è del testo scritto dall'utente (i valori proposti non contano).
+    fn dirty(&self, info: Option<&RepoInfo>) -> bool {
+        match self {
+            Self::Add { name, url, .. } => !url.trim().is_empty() || !matches!(name.trim(), "" | "origin"),
+            Self::Rename { old, new } => new != old,
+            Self::SetUrl {
+                name, url, push_url, ..
+            } => info
+                .and_then(|i| i.refs.remotes.iter().find(|r| &r.name == name))
+                .is_some_and(|r| {
+                    let push = r.push_url.as_ref().filter(|p| Some(*p) != r.fetch_url.as_ref());
+                    url.as_str() != r.fetch_url.as_deref().unwrap_or_default()
+                        || push_url.as_str() != push.map_or("", String::as_str)
+                }),
+        }
+    }
 }
 
 /// Nome di remote accettabile: le regole dei branch, senza `/` (git li accetta, ma confondono `remote/branch`).
@@ -351,16 +387,7 @@ impl RepoView {
                 let requested = open.watch.as_ref().map_or(0, RepoWatch::take);
                 if requested & repo_watch::FULL != 0 {
                     tracing::debug!("riferimenti cambiati: ricarico la history");
-                    open.history.reload(ctx);
-                    if let Some(reflog) = &mut open.reflog {
-                        reflog.reload(ctx);
-                    }
-                    if let Some(file) = &mut open.file {
-                        file.reload();
-                    }
-                    if let Some(compare) = &mut open.compare {
-                        compare.reload();
-                    }
+                    open.reload_refs(ctx);
                 }
                 open.history.poll();
                 if let Some(reflog) = &mut open.reflog {
@@ -460,13 +487,7 @@ impl RepoView {
                     open.checkout_failed = Some(failure);
                 }
                 if after.reload_history {
-                    open.history.reload(ctx);
-                    if let Some(file) = &mut open.file {
-                        file.reload();
-                    }
-                    if let Some(compare) = &mut open.compare {
-                        compare.reload();
-                    }
+                    open.reload_refs(ctx);
                 }
                 if after.refresh_status {
                     open.refresh_again = true;
@@ -499,10 +520,10 @@ impl RepoView {
         }
     }
 
-    /// Ricarica la history (nuovi commit o branch).
+    /// Ricarica la history e le altre schede che dipendono dai riferimenti (nuovi commit o branch).
     pub fn reload_history(&mut self, ctx: &egui::Context) {
         if let State::Open(open) = &mut self.state {
-            open.history.reload(ctx);
+            open.reload_refs(ctx);
         }
     }
 
@@ -788,21 +809,11 @@ impl RepoView {
             ui.separator();
         }
         if let Some(e) = &open.info_error {
-            ui.label(RichText::new(e.as_str()).color(theme.ui.error).small());
+            status_message(ui, e, theme.ui.error);
             ui.separator();
         }
         if let Some((text, error)) = open.working.last_message() {
-            let color = if error { theme.ui.error } else { theme.status.ok };
-            // Un errore di git può essere lungo: non deve spingere fuori il resto della barra.
-            ui.scope(|ui| {
-                ui.set_max_width((ui.available_width() * 0.6).max(80.0));
-                ui.add(
-                    egui::Label::new(RichText::new(first_line(text)).color(color).small())
-                        .truncate()
-                        .show_tooltip_when_elided(false),
-                )
-                .on_hover_text(text);
-            });
+            status_message(ui, text, if error { theme.ui.error } else { theme.status.ok });
             ui.separator();
         }
         ui.label(RichText::new(open.history.status()).color(muted).small());
@@ -865,6 +876,7 @@ impl RepoView {
                             tr().repo_new_branch_from_head(),
                             tr().help_head()
                         ))
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         dialog = Some(BranchDialog::New {
@@ -954,6 +966,7 @@ impl RepoView {
                                     egui::Button::new(tr().repo_merge_into_current()),
                                 )
                                 .on_hover_text(tr().help_merge())
+                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
                                 .clicked()
                             {
                                 history_action = Some(HistoryAction::Merge(b.name.clone()));
@@ -965,6 +978,7 @@ impl RepoView {
                                     egui::Button::new(tr().repo_rebase_current_onto()),
                                 )
                                 .on_hover_text(tr().help_rebase())
+                                .on_disabled_hover_text(why_disabled(busy, tr().branch_is_current()))
                                 .clicked()
                             {
                                 history_action = Some(HistoryAction::Rebase(b.name.clone()));
@@ -1022,6 +1036,7 @@ impl RepoView {
                     if ui
                         .add_enabled(!busy, egui::Button::new("+").small())
                         .on_hover_text(tr().remote_add())
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         remote_dialog = Some(RemoteDialog::Add {
@@ -1146,6 +1161,7 @@ impl RepoView {
                                                 egui::Button::new(tr().repo_merge_into_current()),
                                             )
                                             .on_hover_text(tr().help_merge())
+                                            .on_disabled_hover_text(tr().wc_busy())
                                             .clicked()
                                         {
                                             history_action = Some(HistoryAction::Merge(b.full_name()));
@@ -1182,6 +1198,7 @@ impl RepoView {
                     if ui
                         .add_enabled(can_tag, egui::Button::new("+").small())
                         .on_hover_text(tr().tag_new_hint())
+                        .on_disabled_hover_text(why_disabled(busy, tr().tag_needs_commit()))
                         .clicked()
                     {
                         dialog = Some(BranchDialog::Tag {
@@ -1218,6 +1235,7 @@ impl RepoView {
                             if ui
                                 .add_enabled(!busy, egui::Button::new("Checkout"))
                                 .on_hover_text(tr().tag_checkout_hint())
+                                .on_disabled_hover_text(tr().wc_busy())
                                 .clicked()
                             {
                                 tag_action = Some(TagAction::Checkout(t.name.clone()));
@@ -1290,6 +1308,7 @@ impl RepoView {
                     if ui
                         .add_enabled(!busy && dirty, egui::Button::new("+").small())
                         .on_hover_text(format!("{}\n\n{}", tr().repo_stash_hint(), tr().help_stash()))
+                        .on_disabled_hover_text(why_disabled(busy, tr().stash_nothing()))
                         .clicked()
                     {
                         new_stash = true;
@@ -1328,10 +1347,11 @@ impl RepoView {
                                 egui::Label::new(job)
                                     .selectable(false)
                                     .truncate()
+                                    .show_tooltip_when_elided(false)
                                     .sense(egui::Sense::click()),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(tr().stash_tooltip());
+                            .on_hover_text(format!("{}\n\n{}", s.message, tr().stash_tooltip()));
                         if response.clicked() {
                             stash_action = Some((s.index, s.target, StashAction::Show(s.target)));
                         }
@@ -1351,7 +1371,8 @@ impl RepoView {
                                 let button = match help {
                                     Some(h) => button.on_hover_text(h),
                                     None => button,
-                                };
+                                }
+                                .on_disabled_hover_text(tr().wc_busy());
                                 if button.clicked() {
                                     stash_action = Some((s.index, s.target, action));
                                     ui.close();
@@ -1555,7 +1576,8 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
             }
         }
     });
-    if modal.should_close() {
+    // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+    if modal.should_close() && !dialog.dirty(open.info.as_ref()) {
         close = true;
     }
     if close {
@@ -1608,6 +1630,20 @@ fn remote_dialog_ui(open: &mut OpenRepo, ctx: &egui::Context) {
 }
 
 impl OpenRepo {
+    /// I riferimenti sono cambiati: si rilegge tutto ciò che ne dipende (file e confronto quando sono in vista).
+    fn reload_refs(&mut self, ctx: &egui::Context) {
+        self.history.reload(ctx);
+        if let Some(reflog) = &mut self.reflog {
+            reflog.reload(ctx);
+        }
+        if let Some(file) = &mut self.file {
+            file.reload();
+        }
+        if let Some(compare) = &mut self.compare {
+            compare.reload();
+        }
+    }
+
     /// Fetch di un solo remote, come scrittura esclusiva sul repo (l'esito compare nella barra di stato).
     fn fetch_remote(&mut self, name: String, ctx: &egui::Context) {
         let timeout = harmonia_workspace::ops::network_timeout();
@@ -1627,8 +1663,24 @@ fn start_mode() -> Mode {
     }
 }
 
-fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or(text)
+/// Messaggio nella status bar: la prima riga, accorciata (un errore di git può essere lungo e non deve spingere fuori
+/// il resto della barra); per intero al passaggio del mouse.
+fn status_message(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    let first = text.lines().next().unwrap_or(text);
+    ui.scope(|ui| {
+        ui.set_max_width((ui.available_width() * 0.6).max(80.0));
+        ui.add(
+            egui::Label::new(RichText::new(first).color(color).small())
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(text);
+    });
+}
+
+/// Perché un comando è disabilitato: un'altra scrittura in corso, altrimenti `reason`.
+fn why_disabled(busy: bool, reason: &'static str) -> &'static str {
+    if busy { tr().wc_busy() } else { reason }
 }
 
 /// Nome di branch o tag accettabile per git (`git check-ref-format`, regole principali).
@@ -1835,7 +1887,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                     None => *remote = false,
                 }
                 if *remote {
-                    ui.label(RichText::new(tr().tag_delete_remote_warning()).strong());
+                    ui.label(RichText::new(tr().tag_delete_remote_warning()).color(warning));
                 }
                 ui.horizontal(|ui| {
                     if ui.button(tr().delete()).clicked() {
@@ -1853,7 +1905,7 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
                 ui.checkbox(force, tr().branch_force_delete())
                     .on_hover_text(tr().help_force_delete());
                 if *force {
-                    ui.label(RichText::new(tr().branch_force_delete_warning()).strong());
+                    ui.label(RichText::new(tr().branch_force_delete_warning()).color(warning));
                 }
                 ui.horizontal(|ui| {
                     if ui.button(tr().delete()).clicked() {
@@ -1867,7 +1919,8 @@ fn branch_dialog(open: &mut OpenRepo, ctx: &egui::Context) {
             }
         }
     });
-    if modal.should_close() {
+    // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+    if modal.should_close() && !dialog.dirty() {
         close = true;
     }
     if close {
@@ -2096,6 +2149,7 @@ fn submodule_section(
                     egui::Button::new(crate::icons::Icon::Refresh.rich()).small(),
                 )
                 .on_hover_text(format!("{}\n\n{}", tr().sub_update_all(), tr().help_sub_update()))
+                .on_disabled_hover_text(why_disabled(busy, tr().sub_all_up_to_date()))
                 .clicked()
             {
                 *action = Some(SubAction::Update(Vec::new()));
@@ -2134,12 +2188,17 @@ fn submodule_section(
                         egui::Label::new(job)
                             .selectable(false)
                             .truncate()
+                            .show_tooltip_when_elided(false)
                             .sense(egui::Sense::click()),
                     )
-                    .on_hover_text(tr().sub_tooltip(
-                        s.url.as_deref().unwrap_or("—"),
-                        &short(s.recorded),
-                        &short(s.checked_out),
+                    .on_hover_text(format!(
+                        "{}\n{}",
+                        s.path.display(),
+                        tr().sub_tooltip(
+                            s.url.as_deref().unwrap_or("—"),
+                            &short(s.recorded),
+                            &short(s.checked_out),
+                        )
                     ));
                 let response = if can_open {
                     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2160,6 +2219,7 @@ fn submodule_section(
                     if ui
                         .add_enabled(!busy, egui::Button::new(tr().sub_update()))
                         .on_hover_text(tr().help_sub_update())
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         *action = Some(SubAction::Update(vec![s.path.clone()]));
@@ -2353,7 +2413,7 @@ impl OpenRepo {
                 });
             }
             HistoryAction::Merge(target) => {
-                let label = tr().merge_of(&target);
+                let label = tr().merge_of(crate::compare_view::short(&target));
                 self.working.submit_msg(label, true, ctx, move |b, r| {
                     b.merge(r, &target, false).map(integration_text)
                 });
@@ -2426,7 +2486,7 @@ impl OpenRepo {
                     theme.status.ok
                 },
             ))
-            .corner_radius(4)
+            .corner_radius(theme.shape.radius)
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 crate::layout::wrapped(ui, |ui| {
@@ -2452,6 +2512,7 @@ impl OpenRepo {
                     if ui
                         .add_enabled(!busy && conflicts == 0, egui::Button::new(tr().op_continue()))
                         .on_hover_text(tr().help_continue())
+                        .on_disabled_hover_text(why_disabled(busy, tr().wc_resolve_conflicts_first()))
                         .clicked()
                     {
                         action = Some(Sequence::Continue);
@@ -2465,6 +2526,7 @@ impl OpenRepo {
                     ) && ui
                         .add_enabled(!busy, egui::Button::new(tr().op_skip()))
                         .on_hover_text(tr().op_skip_hint())
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         action = Some(Sequence::Skip);
@@ -2472,6 +2534,7 @@ impl OpenRepo {
                     if ui
                         .add_enabled(!busy, egui::Button::new(tr().op_abort_menu()))
                         .on_hover_text(tr().help_abort())
+                        .on_disabled_hover_text(tr().wc_busy())
                         .clicked()
                     {
                         self.confirm = Some(RepoConfirm::Abort(op));
@@ -2504,7 +2567,7 @@ impl OpenRepo {
             ui.label(tr().checkout_refused());
             egui::Frame::new()
                 .fill(theme.ui.code_bg)
-                .corner_radius(4)
+                .corner_radius(theme.shape.radius)
                 .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
@@ -2560,6 +2623,7 @@ impl OpenRepo {
         let Some(confirm) = &self.confirm else { return };
         let busy = self.working.is_busy();
         let mut decision = None;
+        let warning = harmonia_theme::current(ctx).ui.warning;
         let modal = egui::Modal::new(egui::Id::unique("repo-confirm")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.heading(tr().confirm());
@@ -2575,16 +2639,16 @@ impl OpenRepo {
                     ui.label(tr().bisect_confirm_note());
                 }
                 RepoConfirm::Rebase(target) => {
-                    ui.label(tr().rebase_confirm(target));
-                    ui.label(RichText::new(tr().rebase_warning()).strong());
+                    ui.label(tr().rebase_confirm(crate::compare_view::short(target)));
+                    ui.label(RichText::new(tr().rebase_warning()).color(warning));
                 }
                 RepoConfirm::DropStash { message, .. } => {
                     ui.label(tr().stash_drop_confirm(&stash_title(message)));
-                    ui.label(RichText::new(tr().stash_drop_warning()).strong());
+                    ui.label(RichText::new(tr().stash_drop_warning()).color(warning));
                 }
                 RepoConfirm::RemoveRemote(name) => {
                     ui.label(tr().remote_remove_confirm(name));
-                    ui.label(RichText::new(tr().remote_remove_warning()).strong());
+                    ui.label(RichText::new(tr().remote_remove_warning()).color(warning));
                 }
                 RepoConfirm::Undo(plan) => {
                     ui.label(tr().undo_confirm(&plan.branch, &plan.description));
@@ -2648,7 +2712,7 @@ impl OpenRepo {
                 });
             }
             RepoConfirm::Rebase(target) => {
-                let label = tr().rebase_onto(&target);
+                let label = tr().rebase_onto(crate::compare_view::short(&target));
                 self.working.submit_msg(label, true, ctx, move |b, r| {
                     b.rebase(r, &target).map(integration_text)
                 });
@@ -2776,7 +2840,7 @@ impl OpenRepo {
         egui::Frame::new()
             .fill(theme.ui.code_bg)
             .stroke(Stroke::new(1.0, theme.ui.accent))
-            .corner_radius(4)
+            .corner_radius(theme.shape.radius)
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 crate::layout::wrapped(ui, |ui| {
@@ -2809,6 +2873,7 @@ impl OpenRepo {
                             if ui
                                 .add_enabled(!busy, egui::Button::new(text))
                                 .on_hover_text(help)
+                                .on_disabled_hover_text(tr().wc_busy())
                                 .clicked()
                             {
                                 mark = Some(m);
@@ -3044,7 +3109,9 @@ impl OpenRepo {
                 }
             });
         });
-        if modal.should_close() {
+        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+        let dirty = !dialog.message.trim().is_empty() || dialog.files.iter().any(|(_, on, _)| !on);
+        if modal.should_close() && !dirty {
             close = true;
         }
         if close {
@@ -3190,6 +3257,7 @@ impl OpenRepo {
                         if ui
                             .add_enabled(!busy, egui::Button::new(tr().stash_pop()))
                             .on_hover_text(tr().help_stash_pop())
+                            .on_disabled_hover_text(tr().wc_busy())
                             .clicked()
                         {
                             action = Some(StashAction::Pop);
@@ -3197,6 +3265,7 @@ impl OpenRepo {
                         if ui
                             .add_enabled(!busy, egui::Button::new(tr().stash_apply()))
                             .on_hover_text(tr().help_stash_apply())
+                            .on_disabled_hover_text(tr().wc_busy())
                             .clicked()
                         {
                             action = Some(StashAction::Apply);

@@ -10,6 +10,7 @@ strings! {
     order_date => "per data", "by date";
     hist_cherry_pick => "Cherry-pick nel branch corrente", "Cherry-pick onto the current branch";
     hist_revert => "Revert (commit che annulla)", "Revert (commit that undoes it)";
+    hist_already_here => "Il branch corrente è già su questo commit", "The current branch is already on this commit";
     hist_this_commit => "questo commit", "this commit";
     hist_rebase_onto => "Rebase del branch corrente su questo…", "Rebase the current branch onto this…";
     hist_new_branch => "Nuovo branch da qui…", "New branch from here…";
@@ -79,6 +80,8 @@ strings! {
     detail_sha => "SHA", "SHA";
     detail_date => "Data", "Date";
     detail_author_time => "Ora dell'autore, nel suo fuso", "Author's time, in their time zone";
+    detail_commit_date => "Data del commit", "Commit date";
+    help_commit_date => "Quando il commit è stato creato nella forma attuale: rebase, amend e cherry-pick la aggiornano, la data dell'autore no. È la data mostrata nelle liste.", "When the commit was created in its current form: rebase, amend and cherry-pick update it, the author's date stays. It is the date shown in the lists.";
     detail_parents => "Genitori", "Parents";
     detail_merge_note => "Merge: i file sono confrontati con il primo genitore", "Merge: files are compared with the first parent";
     detail_file_history => "History del file", "File history";

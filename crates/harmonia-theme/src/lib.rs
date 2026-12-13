@@ -1,7 +1,7 @@
 //! Sistema di temi di Harmonia (PLAN.md §2.3).
 //!
 //! - Un tema è un file TOML con sezioni di token (`[ui]`, `[status]`, `[diff]`, `[refs]`, `[graph]`,
-//!   `[typography]`) e una `[palette]` di colori riutilizzabili con la sintassi `"$nome"`.
+//!   `[typography]`, `[shape]`) e una `[palette]` di colori riutilizzabili con la sintassi `"$nome"`.
 //! - `extends = "id"` eredita da un altro tema; ogni tema eredita comunque, in fondo alla catena, dal tema base
 //!   integrato del suo `kind` (`harmonia-dark` o `harmonia-light`), quindi i token mancanti non rompono nulla.
 //! - Gli errori non bloccano mai l'app: diventano [`Diagnostic`] e il token ricade sul valore ereditato.

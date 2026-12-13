@@ -7,8 +7,8 @@ use std::sync::Arc;
 use toml::Table;
 
 use crate::model::{
-    Density, DiffColors, DiffTokens, GraphTokens, KNOWN_SECTIONS, RefTokens, StatusTokens, Theme, ThemeKind,
-    Typography, UiTokens,
+    Density, DiffColors, DiffTokens, GraphTokens, KNOWN_SECTIONS, RefTokens, ShapeTokens, StatusTokens,
+    Theme, ThemeKind, Typography, UiTokens,
 };
 use crate::resolve::Resolver;
 use crate::{BUILTIN, Diagnostic, Level};
@@ -395,6 +395,11 @@ impl ThemeSet {
                     Density::parse,
                     Density::Normal,
                 ),
+            },
+            shape: ShapeTokens {
+                control_radius: r.number(ShapeTokens::SECTION, "control_radius", ShapeTokens::RANGE, 6.0),
+                radius: r.number(ShapeTokens::SECTION, "radius", ShapeTokens::RANGE, 4.0),
+                window_radius: r.number(ShapeTokens::SECTION, "window_radius", ShapeTokens::RANGE, 6.0),
             },
         };
         diagnostics.extend(r.diagnostics);

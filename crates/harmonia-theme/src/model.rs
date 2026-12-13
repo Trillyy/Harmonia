@@ -138,6 +138,24 @@ impl Typography {
     ];
 }
 
+/// Raggi degli angoli, in punti (0 = squadrati).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShapeTokens {
+    /// Pulsanti, campi, caselle.
+    pub control_radius: f32,
+    /// Riquadri, righe evidenziate, etichette dei riferimenti.
+    pub radius: f32,
+    /// Finestre, menu e notifiche.
+    pub window_radius: f32,
+}
+
+impl ShapeTokens {
+    pub const SECTION: &'static str = "shape";
+    pub const KEYS: &'static [&'static str] = &["control_radius", "radius", "window_radius"];
+    /// Intervallo accettato nel TOML.
+    pub const RANGE: (f32, f32) = (0.0, 16.0);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeKind {
     Dark,
@@ -175,6 +193,7 @@ pub struct Theme {
     pub refs: RefTokens,
     pub graph: GraphTokens,
     pub typography: Typography,
+    pub shape: ShapeTokens,
 }
 
 /// Sezioni riconosciute nel TOML con le relative chiavi (per segnalare refusi).
@@ -198,4 +217,5 @@ pub(crate) const KNOWN_SECTIONS: &[(&str, &[&str])] = &[
     (RefTokens::SECTION, RefTokens::KEYS),
     ("graph", GraphTokens::KEYS),
     ("typography", Typography::KEYS),
+    (ShapeTokens::SECTION, ShapeTokens::KEYS),
 ];

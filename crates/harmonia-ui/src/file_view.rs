@@ -11,6 +11,7 @@ use harmonia_git::GitBackend;
 use harmonia_theme::Theme;
 
 use crate::detail_view::Highlights;
+use crate::list_nav;
 use crate::task::Task;
 
 /// Commit mostrati al massimo nella history di un file.
@@ -58,6 +59,8 @@ pub struct FileView {
     history_task: Option<Task<HistoryResult>>,
     /// Commit scelto: l'id e non la posizione, che cambia quando la history si rilegge.
     selected: Option<Oid>,
+    /// Righe in vista nell'ultimo frame (navigazione con le frecce).
+    view: list_nav::View,
     diff: Option<Result<Arc<FileDiff>, String>>,
     diff_task: Option<(Oid, Task<DiffResult>)>,
     highlights: Highlights,
@@ -93,6 +96,7 @@ impl FileView {
             history: None,
             history_task: None,
             selected: None,
+            view: list_nav::View::default(),
             diff: None,
             diff_task: None,
             highlights: (None, None),
@@ -298,8 +302,21 @@ impl FileView {
                 let body_h = ui.text_style_height(&egui::TextStyle::Body);
                 let small_h = ui.text_style_height(&egui::TextStyle::Small);
                 let row_h = (body_h + gap + small_h + pad_y * 2.0).round();
-                let area = egui::ScrollArea::vertical().id_salt(("file_history", &self.path));
-                area.auto_shrink(false)
+                let mut area = egui::ScrollArea::vertical().id_salt(("file_history", &self.path));
+                let pitch = row_h + ui.spacing().item_spacing.y;
+                if let Some(step) = list_nav::arrow(ui) {
+                    let current = history.iter().position(|fc| Some(fc.commit.id) == self.selected);
+                    if let Some(i) = step.target(current, self.view, pitch, history.len())
+                        && Some(i) != current
+                    {
+                        clicked = Some(history[i].commit.id);
+                        if let Some(offset) = self.view.offset_to_show(i, pitch) {
+                            area = area.vertical_scroll_offset(offset);
+                        }
+                    }
+                }
+                let output = area
+                    .auto_shrink(false)
                     .show_rows(ui, row_h, history.len(), |ui, range| {
                         for i in range {
                             let fc = &history[i];
@@ -309,9 +326,14 @@ impl FileView {
                                 .allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::click());
                             if ui.is_rect_visible(rect) {
                                 if selected {
-                                    ui.painter().rect_filled(rect, 3.0, theme.ui.selection_bg);
+                                    ui.painter()
+                                        .rect_filled(rect, theme.shape.radius, theme.ui.selection_bg);
                                 } else if response.hovered() {
-                                    ui.painter().rect_filled(rect, 3.0, theme.ui.surface_hover_bg);
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        theme.shape.radius,
+                                        theme.ui.surface_hover_bg,
+                                    );
                                 }
                                 let inner = rect.shrink2(vec2(pad_x, pad_y));
                                 let wrap = Some(egui::TextWrapMode::Truncate);
@@ -344,6 +366,7 @@ impl FileView {
                             }
                         }
                     });
+                self.view = list_nav::View::of(&output);
             });
         crate::layout::remember_width(ui.ctx(), "file_history_list", &file_history_list_panel);
         if let Some(id) = clicked {

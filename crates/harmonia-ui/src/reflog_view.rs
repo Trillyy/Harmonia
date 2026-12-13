@@ -11,6 +11,7 @@ use harmonia_git::GitBackend;
 use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
+use crate::list_nav;
 use crate::task::Task;
 
 /// Voci lette: le più vecchie servono di rado e la lettura resta istantanea.
@@ -54,6 +55,8 @@ pub struct ReflogView {
     entries: Option<Loaded>,
     task: Option<Task<Loaded>>,
     selected: Option<usize>,
+    /// Righe in vista nell'ultimo frame (navigazione con le frecce).
+    view: list_nav::View,
 }
 
 impl ReflogView {
@@ -64,6 +67,7 @@ impl ReflogView {
             entries: None,
             task: None,
             selected: None,
+            view: list_nav::View::default(),
         };
         view.reload(ctx);
         view
@@ -127,7 +131,19 @@ impl ReflogView {
             ui.add(egui::Label::new(text).selectable(false).truncate());
         };
         let row_h = ui.spacing().interact_size.y;
-        TableBuilder::new(ui)
+        let pitch = row_h + ui.spacing().item_spacing.y;
+        let mut scroll_to = None;
+        if let Some(step) = list_nav::arrow(ui)
+            && let Some(i) = step.target(self.selected, self.view, pitch, entries.len())
+        {
+            self.selected = Some(i);
+            scroll_to = self.view.offset_to_show(i, pitch);
+        }
+        let mut table = TableBuilder::new(ui);
+        if let Some(offset) = scroll_to {
+            table = table.vertical_scroll_offset(offset);
+        }
+        let output = table
             .id_salt("reflog")
             .striped(true)
             .sense(egui::Sense::click())
@@ -193,7 +209,9 @@ impl ReflogView {
                     });
                 });
             });
+        self.view = list_nav::View::of(&output);
         if let Some(i) = clicked {
+            list_nav::focus_main(ui.ctx());
             self.selected = (self.selected != Some(i)).then_some(i);
         }
         action

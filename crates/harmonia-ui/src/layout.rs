@@ -246,6 +246,17 @@ pub fn wrapped_header<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// Altezza delle righe di una lista di pulsanti selezionabili: il testo con i margini del pulsante può superare
+/// `interact_size.y`, e righe più alte di quanto si dice a `show_rows` sfalsano lo scorrimento.
+pub fn button_row_height(ui: &Ui) -> f32 {
+    let text = ui
+        .text_style_height(&egui::TextStyle::Body)
+        .max(ui.text_style_height(&egui::TextStyle::Monospace));
+    (text + 2.0 * ui.spacing().button_padding.y)
+        .max(ui.spacing().interact_size.y)
+        .ceil()
+}
+
 /// Testo tagliato con «…» per lasciare `reserve` punti a ciò che segue sulla stessa riga (contatori, pulsanti).
 pub fn truncated_label(ui: &mut Ui, text: egui::RichText, reserve: f32) {
     ui.scope(|ui| {

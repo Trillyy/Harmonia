@@ -1,6 +1,7 @@
-//! Navigazione con le frecce nelle liste virtualizzate a righe di altezza fissa (history, ricerca, dashboard).
+//! Navigazione con le frecce nelle liste virtualizzate a righe di altezza fissa (history, ricerca, dashboard, reflog,
+//! file).
 
-use egui::{Key, Modifiers};
+use egui::{Id, Key, Modifiers};
 
 /// Freccia premuta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,8 +24,51 @@ impl Step {
     }
 }
 
-/// Ritira una freccia premuta, se nessun campo di testo, finestra modale o menu la aspetta.
+/// Lista secondaria (i file sotto la history) a cui vanno le frecce dall'ultimo clic, e l'ultimo frame in cui c'era.
+#[derive(Debug, Clone, Copy)]
+struct Secondary {
+    list: Id,
+    seen: u64,
+}
+
+fn secondary_key() -> Id {
+    Id::unique("list-nav-secondary")
+}
+
+/// Le frecce passano alla lista secondaria `list` (clic su una sua riga).
+pub(crate) fn focus_secondary(ctx: &egui::Context, list: Id) {
+    let seen = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(secondary_key(), Secondary { list, seen }));
+}
+
+/// Le frecce tornano alla lista principale (clic su una sua riga).
+pub(crate) fn focus_main(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Secondary>(secondary_key()));
+}
+
+/// Freccia per la lista principale della vista: nessuna, se è in vista una lista secondaria che le aspetta.
 pub(crate) fn arrow(ui: &egui::Ui) -> Option<Step> {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let taken = ui
+        .data(|d| d.get_temp::<Secondary>(secondary_key()))
+        .is_some_and(|s| s.seen + 1 >= pass);
+    if taken { None } else { take_arrow(ui) }
+}
+
+/// Freccia per la lista secondaria `list`: solo se l'ultimo clic è stato suo.
+pub(crate) fn arrow_secondary(ui: &egui::Ui, list: Id) -> Option<Step> {
+    let active = ui
+        .data(|d| d.get_temp::<Secondary>(secondary_key()))
+        .is_some_and(|s| s.list == list);
+    if !active {
+        return None;
+    }
+    focus_secondary(ui.ctx(), list);
+    take_arrow(ui)
+}
+
+/// Ritira una freccia premuta, se nessun campo di testo, finestra modale o menu la aspetta.
+fn take_arrow(ui: &egui::Ui) -> Option<Step> {
     if ui.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
         || egui::Popup::is_any_open(ui.ctx())
     {

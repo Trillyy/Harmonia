@@ -587,12 +587,14 @@ impl WorkingCopyView {
                         // Testo cambiato mentre il commit girava: è già il messaggio del prossimo.
                         let edited = sent.amend == self.amend
                             && (sent.subject != self.subject || sent.body != self.body);
-                        if !edited {
-                            self.subject.clear();
-                            self.body.clear();
+                        let draft = self.draft_before_amend.take();
+                        // Amend tolto mentre girava: nella casella è già tornato il messaggio di prima.
+                        let restored = sent.amend && !self.amend;
+                        if !edited && !restored {
+                            // Il messaggio lasciato in sospeso attivando Amend torna al suo posto.
+                            (self.subject, self.body) = draft.filter(|_| sent.amend).unwrap_or_default();
                         }
                         self.amend = false;
-                        self.draft_before_amend = None;
                         // Come git, il modello si ripropone a ogni commit.
                         self.fill_template();
                     }
@@ -895,7 +897,8 @@ impl WorkingCopyView {
                 }
             });
         });
-        if modal.should_close() {
+        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+        if modal.should_close() && name.trim().is_empty() && email.trim().is_empty() {
             close = true;
         }
         if let Some(author) = save {
@@ -1099,13 +1102,8 @@ impl WorkingCopyView {
         if list.is_empty() {
             return;
         }
-        let text_h = ui
-            .text_style_height(&egui::TextStyle::Body)
-            .max(ui.text_style_height(&egui::TextStyle::Monospace));
         let gap = ui.spacing().item_spacing.y;
-        let row_h = (text_h + 2.0 * ui.spacing().button_padding.y)
-            .max(ui.spacing().interact_size.y)
-            .ceil();
+        let row_h = crate::layout::button_row_height(ui);
         let pitch = row_h + gap;
         #[allow(clippy::cast_precision_loss)]
         let height = pitch * list.len() as f32 - gap;
@@ -1407,6 +1405,7 @@ impl WorkingCopyView {
                     egui::Button::new(RichText::new(button).monospace()).small(),
                 )
                 .on_hover_text(hint)
+                .on_disabled_hover_text(tr().wc_busy())
                 .clicked()
             {
                 action = Some(if staged {
@@ -1615,7 +1614,11 @@ impl WorkingCopyView {
             if requested && let Some(reason) = blocked {
                 self.message = Some((reason.to_owned(), true));
             }
-            if ui.add_enabled(can_commit, egui::Button::new(label)).clicked() || (requested && can_commit) {
+            let mut button = ui.add_enabled(can_commit, egui::Button::new(label));
+            if let Some(reason) = blocked {
+                button = button.on_disabled_hover_text(reason);
+            }
+            if button.clicked() || (requested && can_commit) {
                 let options = CommitOptions {
                     amend: self.amend,
                     signoff: self.signoff,
@@ -1817,7 +1820,7 @@ impl WorkingCopyView {
         // I percorsi si mostrano relativi alla cartella.
         let base = folder.as_bytes();
         let skip = base.strip_suffix(b"/").unwrap_or(base).len() + 1;
-        let row_h = ui.spacing().interact_size.y;
+        let row_h = crate::layout::button_row_height(ui);
         let rows = files.len() + usize::from(more > 0);
         let mut open = None;
         egui::ScrollArea::vertical()
@@ -1945,6 +1948,8 @@ impl WorkingCopyView {
 
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            // Le intestazioni dei blocchi sono `horizontal`, alti almeno così: devono misurare quanto le altre righe.
+            ui.spacing_mut().interact_size.y = row_h;
             egui::ScrollArea::both()
                 // Ogni file (e ogni lato) ha la sua posizione: con un id solo si aprirebbe dov'era il precedente.
                 .id_salt(("wc_diff", &sel.path, sel.staged))
@@ -2365,7 +2370,7 @@ impl WorkingCopyView {
                             };
                             egui::Frame::new()
                                 .stroke(Stroke::new(1.0, border))
-                                .corner_radius(4)
+                                .corner_radius(theme.shape.radius)
                                 .inner_margin(egui::Margin::same(6))
                                 .show(ui, |ui| {
                                     crate::layout::wrapped(ui, |ui| {

@@ -13,7 +13,8 @@ use std::sync::Arc;
 use egui::{Color32, RichText};
 use harmonia_theme::edit::{ThemeDraft, contrast_report, to_hex, token_color};
 use harmonia_theme::{
-    Density, Diagnostic, DiffColors, RefTokens, StatusTokens, Theme, ThemeKind, ThemeSet, UiTokens, parse_hex,
+    Density, Diagnostic, DiffColors, RefTokens, ShapeTokens, StatusTokens, Theme, ThemeKind, ThemeSet,
+    UiTokens, parse_hex,
 };
 
 use crate::text_menu::TextMenuExt;
@@ -678,7 +679,7 @@ impl ThemeEditor {
             if let Some(p) = &self.preview {
                 for &c in &p.graph.lanes {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 3.0, c);
+                    ui.painter().rect_filled(rect, theme.shape.radius, c);
                 }
             }
             if defined_in == self.selected && editable {
@@ -823,6 +824,28 @@ impl ThemeEditor {
                         }
                     });
                     ui.end_row();
+
+                    for (label, key, current) in [
+                        (tr().te_control_radius(), "control_radius", p.shape.control_radius),
+                        (tr().te_radius(), "radius", p.shape.radius),
+                        (tr().te_window_radius(), "window_radius", p.shape.window_radius),
+                    ] {
+                        ui.label(label);
+                        let mut radius = current;
+                        let (min, max) = ShapeTokens::RANGE;
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut radius, min..=max)
+                                    .step_by(1.0)
+                                    .suffix(" pt"),
+                            )
+                            .changed()
+                            && let Some(d) = &mut self.draft
+                        {
+                            d.set_number(ShapeTokens::SECTION, key, f64::from(radius));
+                        }
+                        ui.end_row();
+                    }
                 });
         });
         if self.fonts_overridden {

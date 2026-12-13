@@ -131,6 +131,7 @@ impl ThemeDraft {
             "refs",
             "graph",
             "typography",
+            "shape",
         ];
         let mut out = String::new();
         let sections = ORDER.iter().copied().chain(

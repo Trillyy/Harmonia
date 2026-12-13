@@ -57,6 +57,14 @@ pub fn style_for(theme: &Theme, base: &Style) -> Style {
     w.open.weak_bg_fill = ui.surface_active_bg;
     w.open.bg_stroke = Stroke::new(1.0, ui.border);
     w.open.fg_stroke = Stroke::new(1.0, ui.text);
+
+    let shape = &theme.shape;
+    w.noninteractive.corner_radius = shape.radius.into();
+    for control in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        control.corner_radius = shape.control_radius.into();
+    }
+    v.window_corner_radius = shape.window_radius.into();
+    v.menu_corner_radius = shape.window_radius.into();
     style.visuals = v;
 
     // Tipografia. I font (ui_font/mono_font) si installano in `harmonia-ui` (`fonts::build`).
@@ -109,7 +117,7 @@ pub fn install(ctx: &egui::Context, light: Arc<Theme>, dark: Arc<Theme>, prefere
     ctx.set_theme(preference);
 }
 
-/// Tema attivo in questo momento. I widget leggono **solo** da qui colori e tipografia.
+/// Tema attivo in questo momento. I widget leggono **solo** da qui colori, tipografia e raggi.
 pub fn current(ctx: &egui::Context) -> Arc<Theme> {
     let installed = ctx.data(|d| d.get_temp::<Installed>(installed_id()));
     match (installed, ctx.theme()) {

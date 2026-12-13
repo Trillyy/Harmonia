@@ -22,6 +22,9 @@ strings! {
     repo_stash_hint => "Metti da parte le modifiche", "Set changes aside";
     stash_show => "Mostra", "Show";
     stash_untitled => "senza descrizione", "no description";
+    branch_is_current => "È già il branch corrente", "It is already the current branch";
+    tag_needs_commit => "Serve almeno un commit", "At least one commit is needed";
+    sub_all_up_to_date => "I submodule sono già aggiornati", "The submodules are already up to date";
     stash_tooltip => "Clic per vedere il contenuto e applicarlo", "Click to see its contents and apply it";
     undo_run => "Annulla operazione", "Undo operation";
     undo_detached => "Annulla funziona su un branch: HEAD è staccato.", "Undo works on a branch: HEAD is detached.";

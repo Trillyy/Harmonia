@@ -42,6 +42,9 @@ strings! {
     te_text_size => "Dimensione del testo", "Text size";
     te_line_height => "Interlinea", "Line height";
     te_density => "Densità", "Density";
+    te_control_radius => "Angoli di pulsanti e campi", "Button and field corners";
+    te_radius => "Angoli di righe e riquadri", "Row and box corners";
+    te_window_radius => "Angoli di finestre e menu", "Window and menu corners";
     te_fonts_note => "Nelle impostazioni di Aspetto è scelto un font personale, che ha la precedenza su quelli del tema: per vedere questi scegli «Dal tema».", "A personal font is chosen in the Appearance settings and takes precedence over the theme's: choose \"From theme\" to see these.";
     te_density_note => "Nelle impostazioni di Aspetto è scelta una densità personale, che ha la precedenza su quella del tema: per vedere questa scegli «Dal tema».", "A personal density is chosen in the Appearance settings and takes precedence over the theme's: choose \"From theme\" to see this one.";
     te_font_default => "Integrato", "Built-in";

@@ -52,6 +52,7 @@ strings! {
     push_hint => "Pubblica il branch corrente (o più branch insieme)", "Push the current branch (or several branches at once)";
     stash_hint => "Metti da parte le modifiche (anche solo alcuni file)", "Set changes aside (even just some files)";
     bulk_ops => "Operazioni di massa…", "Bulk ops…";
+    bulk_ops_hint => "Agiscono sui repository di un workspace: si avviano dalla dashboard", "They act on a workspace's repositories: start them from the dashboard";
     repo_path_hint => "Percorso di un repository", "Path of a repository";
     open => "Apri", "Open";
     refresh => "Aggiorna", "Refresh";

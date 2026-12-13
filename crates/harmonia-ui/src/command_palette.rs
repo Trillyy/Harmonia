@@ -235,9 +235,11 @@ impl CommandPalette {
                     ui.allocate_exact_size(egui::vec2(ui.available_width(), row_height), Sense::click());
                 let selected = row == self.selected;
                 if selected {
-                    ui.painter().rect_filled(rect, 3.0, theme.ui.selection_bg);
+                    ui.painter()
+                        .rect_filled(rect, theme.shape.radius, theme.ui.selection_bg);
                 } else if response.hovered() {
-                    ui.painter().rect_filled(rect, 3.0, theme.ui.surface_hover_bg);
+                    ui.painter()
+                        .rect_filled(rect, theme.shape.radius, theme.ui.surface_hover_bg);
                 }
                 let inner = rect.shrink2(egui::vec2(8.0, 0.0));
                 let mut room = inner.width();

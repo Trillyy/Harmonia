@@ -405,6 +405,7 @@ impl HistoryView {
                     .filter(|&d| d < len)
                     .map(abs);
                 if response.clicked() {
+                    list_nav::focus_main(ui.ctx());
                     self.selected = pointer_row;
                     self.reselect = None;
                 }
@@ -462,7 +463,12 @@ impl HistoryView {
                             let button = match help {
                                 Some(h) => button.on_hover_text(h),
                                 None => button,
-                            };
+                            }
+                            .on_disabled_hover_text(if self_target {
+                                tr().hist_already_here()
+                            } else {
+                                tr().wc_busy()
+                            });
                             if button.clicked() {
                                 chosen = Some(action);
                                 ui.close();
@@ -952,7 +958,8 @@ fn ref_badge(
     } else {
         theme.ui.panel_bg
     };
-    painter.rect(rect, 3.0, fill, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    let border = Stroke::new(1.0, color);
+    painter.rect(rect, theme.shape.radius, fill, border, egui::StrokeKind::Inside);
     painter.galley(rect.min + pad, galley, color);
     rect.width()
 }

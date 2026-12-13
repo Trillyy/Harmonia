@@ -10,7 +10,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme) {
     Frame::new()
         .fill(t.panel_bg)
         .stroke(Stroke::new(1.0, t.border))
-        .corner_radius(6)
+        .corner_radius(theme.shape.window_radius)
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.label(
@@ -44,7 +44,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme) {
                 ] {
                     Frame::new()
                         .stroke(Stroke::new(1.0, color))
-                        .corner_radius(4)
+                        .corner_radius(theme.shape.radius)
                         .inner_margin(Margin::symmetric(5, 1))
                         .show(ui, |ui| ui.label(RichText::new(text).color(color).small()));
                 }

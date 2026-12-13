@@ -338,7 +338,10 @@ impl HistoryFilter {
                 .trim()
                 .trim_matches(['/', '\\'])
                 .replace('\\', "/");
-            if path.lost_focus() && input != self.path {
+            // Invio dopo una ricerca fallita: si riprova con lo stesso percorso.
+            let retry = matches!(self.path_hits, PathHits::Failed(_))
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if path.lost_focus() && (input != self.path || retry) {
                 self.path = input;
                 out.path_submitted = true;
             }

@@ -110,7 +110,8 @@ applicata a tutta l'app mentre modifichi.
   così si condividono i temi con i colleghi.
 - **Apri cartella temi** apre la cartella dei temi personali.
 
-Dimensione del testo e interlinea fanno parte del tema e si cambiano nell'editor, scheda *Testo*.
+Dimensione del testo, interlinea e arrotondamento degli angoli fanno parte del tema e si cambiano nell'editor, scheda
+*Testo*.
 
 ### Scrivere un tema a mano
 
@@ -136,7 +137,8 @@ lanes = ["$blue", "$purple", "$green", "$accent"]
 L'id di un tema è il nome del file senza estensione. Gli id dei temi integrati sono `harmonia-dark`,
 `harmonia-light`, `high-contrast-dark`, `high-contrast-light`, `solarized-dark`, `solarized-light`, `nord`,
 `dracula`, `gruvbox-dark` e `gruvbox-light`. Le sezioni disponibili sono `[palette]`, `[ui]`, `[status]`,
-`[diff]`, `[refs]`, `[graph]` e `[typography]`: il modo più semplice per vederle tutte è esportare un tema
+`[diff]`, `[refs]`, `[graph]`, `[typography]` e `[shape]` (raggi degli angoli, da 0 a 16: `control_radius`, `radius`,
+`window_radius`): il modo più semplice per vederle tutte è esportare un tema
 dall'editor. Un valore sbagliato non blocca nulla: quel colore ricade sul valore ereditato.
 
 ## Layout

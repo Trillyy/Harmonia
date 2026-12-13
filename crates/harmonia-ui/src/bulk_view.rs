@@ -152,10 +152,13 @@ impl BulkRun {
         let muted = theme.ui.text_muted;
         let running = self.is_running();
         ui.horizontal(|ui| {
-            ui.label(
+            // Il nome di un'operazione può contenere un comando intero: il pulsante accanto deve restare in vista.
+            crate::layout::truncated_label(
+                ui,
                 RichText::new(self.status_text())
                     .strong()
                     .color(theme.ui.text_strong),
+                theme.typography.size * 9.0,
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if running {
@@ -219,8 +222,12 @@ impl BulkRun {
                             if window.is_some() {
                                 details = window;
                             }
-                            let label = ui
-                                .add(egui::Label::new(RichText::new(detail).color(theme.ui.text)).truncate());
+                            // Un tooltip solo: l'errore completo, se c'è, al posto di quello dei testi tagliati.
+                            let label = ui.add(
+                                egui::Label::new(RichText::new(detail).color(theme.ui.text))
+                                    .truncate()
+                                    .show_tooltip_when_elided(tooltip.is_none()),
+                            );
                             if let Some(t) = tooltip {
                                 label.on_hover_text(t);
                             }

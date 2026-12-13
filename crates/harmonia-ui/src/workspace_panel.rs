@@ -95,6 +95,26 @@ enum Dialog {
     },
 }
 
+impl Dialog {
+    /// C'è del testo scritto dall'utente (quello proposto non conta).
+    fn dirty(&self, list: &WorkspaceList) -> bool {
+        let typed = |s: &str| !s.trim().is_empty();
+        match self {
+            Self::AddUrls { urls, .. } => typed(urls),
+            Self::New {
+                name,
+                folder,
+                manifest,
+            } => typed(name) || typed(folder) || typed(manifest),
+            Self::AddFolder { folder, .. } => typed(folder),
+            Self::Import { manifest, .. } => typed(manifest),
+            Self::Rename { ws, name } => list.get(ws).is_some_and(|w| &w.name != name),
+            Self::AddSingle { path, .. } => typed(path),
+            Self::Delete { .. } => false,
+        }
+    }
+}
+
 /// Modifica a un repo singolo chiesta dal suo menu: applicata dopo il ciclo, che tiene in prestito la lista.
 enum SingleEdit {
     MoveTo(PathBuf, WorkspaceId),
@@ -828,7 +848,8 @@ impl WorkspacePanel {
                 }
             }
         });
-        if modal.should_close() {
+        // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
+        if modal.should_close() && !dialog.dirty(list) {
             close = true;
         }
         if let Some((target, folder, manifest)) = start {

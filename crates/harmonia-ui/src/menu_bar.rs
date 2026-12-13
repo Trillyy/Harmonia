@@ -477,7 +477,11 @@ impl HarmoniaApp {
 
     /// Finestre aperte dal menu: apri repository, clona, informazioni.
     pub(crate) fn show_app_dialog(&mut self, ctx: &egui::Context) {
+        if self.app_dialog.is_none() {
+            return;
+        }
         let busy = self.net_busy();
+        let proposed_path = self.proposed_repo_path();
         let Some(dialog) = &mut self.app_dialog else {
             return;
         };
@@ -561,7 +565,13 @@ impl HarmoniaApp {
                 }
             }
         });
-        if modal.should_close() {
+        // Esc o clic fuori: si chiude solo se non c'è niente da perdere (le cartelle proposte non contano).
+        let dirty = match dialog {
+            AppDialog::OpenRepo { path } => *path != proposed_path,
+            AppDialog::Clone { url, .. } => !url.trim().is_empty(),
+            AppDialog::About => false,
+        };
+        if modal.should_close() && !dirty {
             close = true;
         }
         if close {

@@ -129,6 +129,11 @@ ui_font    = "Inter"
 mono_font  = "JetBrains Mono"
 size       = 13.0
 density    = "normal"         # compact | normal | comfortable
+
+[shape]                       # raggi degli angoli, 0-16
+control_radius = 6.0
+radius         = 4.0
+window_radius  = 6.0
 ```
 
 Validazione: i temi utente non validi o incompleti non bloccano l'app. I token mancanti ricadono sul tema padre o su

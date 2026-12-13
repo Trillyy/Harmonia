@@ -19,6 +19,7 @@ use harmonia_git::GitBackend;
 use harmonia_syntax::Highlighted;
 use harmonia_theme::Theme;
 
+use crate::list_nav;
 use crate::task::Task;
 
 /// Risultati di highlighting tenuti in memoria (blob × tema di sintassi).
@@ -86,6 +87,8 @@ pub struct DetailView {
     /// Commit scelto da una lista del confronto, da mostrare nella history (lo gestisce la vista del repo).
     pub reveal_request: Option<Oid>,
     file: Option<usize>,
+    /// File in vista nell'ultimo frame (navigazione con le frecce).
+    files_view: list_nav::View,
     diff: Option<Result<Arc<FileDiff>, String>>,
     diff_task: Option<Pending<Result<FileDiff, String>>>,
     highlights: Highlights,
@@ -112,6 +115,7 @@ impl DetailView {
             refresh_task: None,
             reveal_request: None,
             file: None,
+            files_view: list_nav::View::default(),
             diff: None,
             diff_task: None,
             highlights: (None, None),
@@ -415,6 +419,7 @@ impl DetailView {
                     &self.subject,
                     loaded.files(),
                     self.file,
+                    &mut self.files_view,
                     self.repo.work_dir.as_deref(),
                 );
                 clicked_file = clicked;
@@ -550,8 +555,14 @@ fn commit_meta(ui: &mut egui::Ui, theme: &Theme, c: &CommitDetail) {
                 ui.label(
                     RichText::new(format!("{} <{}>", c.committer.name, c.committer.email))
                         .color(theme.ui.text),
-                )
-                .on_hover_text(tr().format_date_time(c.committer.time));
+                );
+                ui.end_row();
+            }
+            // Dopo un rebase o un amend le due date divergono: le liste mostrano (e ordinano per) questa.
+            if c.committer.time != c.author.time {
+                ui.label(RichText::new(tr().detail_commit_date()).color(muted).small());
+                ui.label(RichText::new(tr().format_date_time(c.committer.time)).color(theme.ui.text))
+                    .on_hover_text(tr().help_commit_date());
                 ui.end_row();
             }
             ui.label(RichText::new(tr().detail_parents()).color(muted).small())
@@ -664,6 +675,7 @@ fn file_list(
     subject: &Option<Subject>,
     files: &[FileChange],
     selected: Option<usize>,
+    view: &mut list_nav::View,
     work_dir: Option<&std::path::Path>,
 ) -> (
     Option<usize>,
@@ -682,11 +694,28 @@ fn file_list(
                 .color(theme.ui.text_muted),
         );
     }
-    let row_h = ui.spacing().interact_size.y;
+    let row_h = crate::layout::button_row_height(ui);
+    let pitch = row_h + ui.spacing().item_spacing.y;
     let mut clicked = None;
     let mut request = None;
-    egui::ScrollArea::vertical()
-        .id_salt(("detail_files", subject))
+    let mut area = egui::ScrollArea::vertical().id_salt(("detail_files", subject));
+    // In un confronto è l'unica lista; sotto la history e il reflog le frecce arrivano qui solo dopo un clic su un file.
+    let list = ui.scope_id().with("detail_files_nav");
+    let alone = matches!(subject, Some(Subject::Compare { .. }));
+    let step = if files.is_empty() {
+        None
+    } else if alone {
+        list_nav::arrow(ui)
+    } else {
+        list_nav::arrow_secondary(ui, list)
+    };
+    if let Some(i) = step.and_then(|s| s.target(selected, *view, pitch, files.len())) {
+        clicked = Some(i);
+        if let Some(offset) = view.offset_to_show(i, pitch) {
+            area = area.vertical_scroll_offset(offset);
+        }
+    }
+    let output = area
         .auto_shrink(false)
         .show_rows(ui, row_h, files.len(), |ui, range| {
             for i in range {
@@ -716,6 +745,9 @@ fn file_list(
                 let response = response.on_hover_text(tip);
                 if response.clicked() {
                     clicked = Some(i);
+                    if !alone {
+                        list_nav::focus_secondary(ui.ctx(), list);
+                    }
                 }
                 response.context_menu(|ui| {
                     if ui
@@ -740,6 +772,7 @@ fn file_list(
                 });
             }
         });
+    *view = list_nav::View::of(&output);
     (clicked, request)
 }
 
