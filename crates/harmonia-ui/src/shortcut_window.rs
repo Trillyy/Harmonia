@@ -5,7 +5,7 @@ use harmonia_i18n::tr;
 use harmonia_store::ShortcutSettings;
 use harmonia_theme::Theme;
 
-use crate::shortcuts::{Action, Keymap, Preset, format};
+use crate::shortcuts::{Action, Keymap, Preset, display, format};
 
 #[derive(Debug, Default)]
 pub struct ShortcutWindow {
@@ -16,6 +16,15 @@ pub struct ShortcutWindow {
 }
 
 impl ShortcutWindow {
+    fn window_id() -> egui::Id {
+        egui::Id::unique("shortcut-window")
+    }
+
+    /// Porta davanti la finestra, se è coperta da un'altra.
+    pub fn bring_to_front(ctx: &egui::Context) {
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
+    }
+
     /// In cattura: l'app non deve eseguire scorciatoie in questo frame.
     pub fn is_capturing(&self) -> bool {
         self.capturing.is_some()
@@ -30,7 +39,7 @@ impl ShortcutWindow {
     pub fn show(&mut self, ctx: &egui::Context, theme: &Theme, settings: &mut ShortcutSettings) -> bool {
         let mut open = true;
         egui::Window::new(tr().shortcuts_title())
-            .id(egui::Id::unique("shortcut-window"))
+            .id(Self::window_id())
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -98,15 +107,13 @@ impl ShortcutWindow {
                             .color(theme.ui.accent)
                     } else {
                         match map.binding(a) {
-                            Some(s) => {
-                                RichText::new(ctx.format_shortcut(&s))
-                                    .monospace()
-                                    .color(if in_conflict {
-                                        theme.ui.warning
-                                    } else {
-                                        theme.ui.text_strong
-                                    })
-                            }
+                            Some(s) => RichText::new(display(&ctx, &s))
+                                .monospace()
+                                .color(if in_conflict {
+                                    theme.ui.warning
+                                } else {
+                                    theme.ui.text_strong
+                                }),
                             None => RichText::new("—").color(theme.ui.text_muted),
                         }
                     };
@@ -136,7 +143,7 @@ impl ShortcutWindow {
             for (k, actions) in &conflicts {
                 let names: Vec<&str> = actions.iter().map(|a| a.label()).collect();
                 ui.label(
-                    RichText::new(tr().shortcuts_conflict(&ctx.format_shortcut(k), &names.join(", ")))
+                    RichText::new(tr().shortcuts_conflict(&display(&ctx, k), &names.join(", ")))
                         .small()
                         .color(theme.ui.warning),
                 );

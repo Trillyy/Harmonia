@@ -199,7 +199,7 @@ impl ScrollBench {
 impl HarmoniaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, dirs: AppDirs, launch: LaunchOptions) -> Self {
         log_environment();
-        let settings = Settings::load_or_default(&dirs.settings_file());
+        let (settings, settings_error) = Settings::load(&dirs.settings_file());
         let themes = ThemeSet::with_user_dir(&dirs.themes());
         log_diagnostics(themes.load_diagnostics());
 
@@ -276,6 +276,14 @@ impl HarmoniaApp {
         app.keymap = shortcuts::Keymap::new(&app.settings.shortcuts);
         app.apply_settings(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
+        if let Some(invalid) = settings_error {
+            let mut detail = invalid.error;
+            if let Some(backup) = invalid.backup {
+                detail = format!("{detail}\n{}", tr().settings_backup(backup.display()));
+            }
+            app.toasts
+                .push(toast::Kind::Error, tr().settings_invalid(), detail);
+        }
         if let Some(path) = app.launch.repo.clone() {
             app.open_repo(&path, &cc.egui_ctx);
         } else if let Some(last) = app.settings.last_workspace.clone().map(WorkspaceId)
@@ -755,13 +763,17 @@ impl HarmoniaApp {
     fn can_fetch(&self) -> bool {
         match self.center {
             Center::Dashboard => self.dashboard.as_ref().is_some_and(|d| d.no_targets().is_none()),
-            Center::Repo => self.repo.is_some(),
+            Center::Repo => self.repo.as_ref().is_some_and(repo_view::RepoView::is_open),
             Center::Welcome => false,
         }
     }
 
     /// Fetch da tutti i remote dei repo in [`Self::fetch_targets`].
     fn start_fetch(&mut self, ctx: &egui::Context) {
+        if self.net_busy() {
+            self.warn_net_busy();
+            return;
+        }
         if let Some((name, repos)) = self.fetch_targets() {
             let op = harmonia_workspace::ops::fetch_text_op(Arc::clone(&self.backend));
             let label = tr().fetch_of(&name);
@@ -1238,6 +1250,7 @@ impl HarmoniaApp {
             // In dashboard Pull e Push sono operazioni di massa con anteprima; nel repo agiscono su quello aperto.
             let in_dashboard = self.center == Center::Dashboard && self.dashboard.is_some();
             let in_repo = self.center == Center::Repo && self.repo.is_some();
+            let can_net = in_repo && !busy && self.can_fetch();
             if in_dashboard {
                 let r = ui
                     .add_enabled(
@@ -1262,7 +1275,7 @@ impl HarmoniaApp {
             } else {
                 let r = ui
                     .add_enabled(
-                        in_repo && !busy,
+                        can_net,
                         egui::Button::new(icons::label(icons::Icon::Pull, "Pull")),
                     )
                     .on_hover_text(tip(tr().pull_hint(), shortcuts::Action::Pull))
@@ -1272,7 +1285,7 @@ impl HarmoniaApp {
                 }
                 let r = ui
                     .add_enabled(
-                        in_repo && !busy,
+                        can_net,
                         egui::Button::new(icons::label(icons::Icon::Push, "Push")),
                     )
                     .on_hover_text(tip(tr().push_hint(), shortcuts::Action::Push))
@@ -1291,7 +1304,7 @@ impl HarmoniaApp {
                 .on_hover_text(tip(tr().stash_hint(), shortcuts::Action::Stash))
                 .on_disabled_hover_text(match &self.repo {
                     Some(repo) if in_repo && repo.is_busy() => tr().wc_busy(),
-                    Some(repo) if in_repo && repo.has_status() => tr().stash_nothing(),
+                    Some(repo) if in_repo => repo.stash_blocked().unwrap_or(tr().stash_hint()),
                     _ => tr().stash_hint(),
                 });
             if run(&r, shortcuts::Action::Stash)
@@ -1397,6 +1410,12 @@ impl HarmoniaApp {
                 self.toasts
                     .push(toast::Kind::Warning, action.label(), tr().need_repo());
             }
+            // Repo ancora in apertura, o non apribile: i pulsanti sono disabilitati.
+            A::Fetch | A::Pull | A::Push
+                if self.center == Center::Repo && self.repo.as_ref().is_some_and(|r| !r.is_open()) =>
+            {
+                self.warn_not_ready(action.label());
+            }
             A::Commit | A::Stash if self.repo.as_ref().is_some_and(|r| r.not_ready().is_some()) => {
                 self.warn_not_ready(action.label());
             }
@@ -1426,8 +1445,12 @@ impl HarmoniaApp {
                         .as_ref()
                         .is_some_and(|r| r.has_status() && !r.can_stash()) =>
             {
-                self.toasts
-                    .push(toast::Kind::Warning, "Stash", tr().stash_nothing());
+                let reason = self.repo.as_ref().and_then(repo_view::RepoView::stash_blocked);
+                self.toasts.push(
+                    toast::Kind::Warning,
+                    "Stash",
+                    reason.unwrap_or(tr().stash_nothing()),
+                );
             }
             // Azioni della toolbar: le esegue il pulsante, che conosce le condizioni per abilitarle.
             A::Refresh | A::Fetch | A::Pull | A::Push | A::Stash => self.fired = Some(action),
@@ -1509,7 +1532,7 @@ impl HarmoniaApp {
             let available = match action {
                 A::Refresh => self.center != Center::Welcome,
                 A::Fetch => self.can_fetch(),
-                A::Pull | A::Push => can_bulk || in_repo,
+                A::Pull | A::Push => can_bulk || (in_repo && repo_open),
                 A::Stash => in_repo && self.repo.as_ref().is_some_and(|r| r.can_stash() && !r.is_busy()),
                 A::Commit => in_repo,
                 A::Dashboard => self.active_ws.is_some(),
@@ -1650,7 +1673,7 @@ impl HarmoniaApp {
             (menu_bar::Zoom::Out, tr().menu_zoom_out(), zoom::ZOOM_OUT),
             (menu_bar::Zoom::Reset, tr().menu_zoom_reset(), zoom::ZOOM_RESET),
         ] {
-            items.push(Item::new(C::Zoom(step), label, ctx.format_shortcut(&keys)));
+            items.push(Item::new(C::Zoom(step), label, shortcuts::display(ctx, &keys)));
         }
         items.push(Item::new(C::ShortcutWindow, tr().palette_shortcuts(), ""));
         items.push(Item::new(C::ThemeEditor, tr().palette_theme_editor(), ""));
@@ -1743,7 +1766,13 @@ impl HarmoniaApp {
                 self.apply_theme(ctx);
                 self.warn_theme_covered();
             }
-            C::ShortcutWindow => self.shortcut_window = Some(shortcut_window::ShortcutWindow::default()),
+            C::ShortcutWindow => {
+                if self.shortcut_window.is_some() {
+                    shortcut_window::ShortcutWindow::bring_to_front(ctx);
+                } else {
+                    self.shortcut_window = Some(shortcut_window::ShortcutWindow::default());
+                }
+            }
             C::ThemeEditor => self.open_theme_editor(ctx),
             C::ThemesFolder => open_in_file_manager(&self.dirs.themes()),
             C::FontsFolder => open_in_file_manager(&self.dirs.fonts()),
@@ -1962,17 +1991,50 @@ fn theme_names(set: &ThemeSet) -> Vec<(String, String)> {
     set.iter().map(|s| (s.id.clone(), s.name.clone())).collect()
 }
 
+/// Ultimo percorso che non si è riusciti ad aprire: lo chiedono viste senza accesso agli avvisi, lo mostra l'app.
+static OPEN_FAILED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Segnala che `path` non si è potuto aprire: un avviso compare nello stesso frame.
+pub(crate) fn report_open_failure(path: &std::path::Path, error: &dyn std::fmt::Display) {
+    tracing::warn!(%error, path = %path.display(), "impossibile aprire il percorso");
+    *OPEN_FAILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(format!("{}: {error}", path.display()));
+}
+
+/// Apre una cartella, o un file con la sua applicazione.
 pub(crate) fn open_in_file_manager(path: &std::path::Path) {
-    let program = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
+    // Con i separatori del sistema: Esplora file non accetta `/`.
+    let path: std::path::PathBuf = path.components().collect();
+    // Se il percorso non c'è Esplora file apre Documenti, senza errori.
+    if !path.exists() {
+        report_open_failure(&path, &tr().open_missing());
+        return;
+    }
+    if let Err(error) = open_command(&path).spawn() {
+        report_open_failure(&path, &error);
+    }
+}
+
+/// Tra virgolette: Esplora file tratta la virgola come separatore di argomenti.
+#[cfg(windows)]
+fn open_command(path: &std::path::Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = std::process::Command::new("explorer");
+    command.raw_arg(format!("\"{}\"", path.display()));
+    command
+}
+
+#[cfg(not(windows))]
+fn open_command(path: &std::path::Path) -> std::process::Command {
+    let program = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
-    if let Err(error) = std::process::Command::new(program).arg(path).spawn() {
-        tracing::warn!(%error, path = %path.display(), "impossibile aprire la cartella");
-    }
+    let mut command = std::process::Command::new(program);
+    command.arg(path);
+    command
 }
 
 /// Sistema e versione di git nel log: le prime informazioni da chiedere in una segnalazione. `git --version` gira
@@ -2074,9 +2136,6 @@ impl eframe::App for HarmoniaApp {
             }
         }
         self.poll_parked();
-        if self.pending_report.is_some() && !self.fetch.as_ref().is_some_and(BulkRun::is_running) {
-            self.fetch = self.pending_report.take();
-        }
         let mut actions = self.panel.poll(&mut self.workspaces);
         // Una ricerca di repository può finire mentre si lavora in un repo: non lo si lascia. L'esito è nel pannello.
         if self.center == Center::Repo {
@@ -2113,6 +2172,13 @@ impl eframe::App for HarmoniaApp {
                     self.open_recent(&path, ctx);
                 }
             }
+        }
+        // Solo dopo aver ritirato repo aggiornati e notifica dell'operazione precedente: sostituirla prima li perderebbe.
+        if self.pending_report.is_some() && !self.net_busy() {
+            if let Some((label, error)) = self.fetch.as_ref().and_then(BulkRun::unread_error) {
+                self.toasts.push(toast::Kind::Error, label, error);
+            }
+            self.fetch = self.pending_report.take();
         }
         self.sync_system_theme(ctx);
         self.sync_zoom(ctx);
@@ -2363,6 +2429,13 @@ impl eframe::App for HarmoniaApp {
                     }
                 });
             });
+        let open_failed = OPEN_FAILED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(detail) = open_failed {
+            self.toasts.push(toast::Kind::Error, tr().open_failed(), detail);
+        }
         if let Some(path) = self.toasts.show(ui.ctx(), &theme, central.response.rect) {
             self.open_recent(&path, ui.ctx());
         }

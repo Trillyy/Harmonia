@@ -265,6 +265,34 @@ pub fn truncated_label(ui: &mut Ui, text: egui::RichText, reserve: f32) {
     });
 }
 
+/// Scrive col `painter` un testo su una riga, centrato in verticale su `left_center` e tagliato con «…» a `max_width`.
+/// Come [`egui::Painter::text`] usa la cache dei testi di egui: si può chiamare a ogni frame.
+pub fn elided_text(
+    painter: &egui::Painter,
+    left_center: egui::Pos2,
+    max_width: f32,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    let galley = elided_galley(painter, max_width, text, font, color);
+    let pos = egui::pos2(left_center.x, left_center.y - galley.size().y / 2.0);
+    painter.galley(pos, galley, color);
+}
+
+/// Testo su una riga, tagliato con «…» se supera `max_width`.
+pub fn elided_galley(
+    painter: &egui::Painter,
+    max_width: f32,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: egui::Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(0.0));
+    painter.layout_job(job)
+}
+
 /// Altezza di una lista dentro una finestra modale: quella voluta, ridotta perché la finestra stia nell'area visibile
 /// con sotto ancora `footer` punti di contenuto. Va chiamata subito prima della lista.
 pub fn modal_list_height(ui: &Ui, want: f32, footer: f32) -> f32 {

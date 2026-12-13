@@ -214,7 +214,7 @@ fn run_import(
     };
     let manifest_path = manifest_path.trim();
     if !manifest_path.is_empty() {
-        let m = manifest::load(manifest_path.as_ref()).map_err(|e| e.to_string())?;
+        let m = manifest::load(&typed_path(manifest_path)).map_err(|e| e.to_string())?;
         result.to_clone = m.repos.iter().filter(|r| !r.present).count();
         result.manifest_name = Some(m.name.clone());
         result.repos.extend(m.repos.into_iter().map(|r| r.entry));

@@ -38,6 +38,7 @@ strings! {
     stash_apply_label => "Applica stash", "Apply stash";
     stash_pop_label => "Applica ed elimina stash", "Apply and delete stash";
     stash_nothing_chosen => "Scegli almeno un file.", "Choose at least one file.";
+    stash_conflicts => "Risolvi prima i conflitti: finché ce ne sono git non può creare uno stash.", "Resolve the conflicts first: git cannot create a stash while there are any.";
     stash_nothing => "Niente da mettere da parte: la working copy è pulita.", "Nothing to set aside: the working copy is clean.";
     stash_moved => "La lista degli stash è cambiata nel frattempo: nessuna modifica. Riprova dalla barra laterale aggiornata.", "The stash list changed in the meantime: nothing was changed. Try again from the updated sidebar.";
 
@@ -80,6 +81,7 @@ strings! {
     sub_not_initialized => "non inizializzato", "not initialized";
     sub_changed => "commit diverso", "different commit";
     sub_open => "Apri come repository", "Open as repository";
+    sub_open_missing => "Il submodule non è inizializzato: usa prima «Inizializza e aggiorna».", "The submodule is not initialized: use “Initialize and update” first.";
     sub_update => "Inizializza e aggiorna", "Initialize and update";
     sub_update_all => "Inizializza e aggiorna tutti i submodule", "Initialize and update all submodules";
     help_sub_update => "Scarica il submodule se serve e lo porta sul commit registrato da questo repository (anche i submodule annidati). Modifiche locali nel submodule possono impedirlo.", "Downloads the submodule if needed and moves it to the commit recorded by this repository (nested submodules too). Local changes in the submodule may prevent it.";

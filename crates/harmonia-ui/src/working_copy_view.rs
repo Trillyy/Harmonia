@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, RichText, Sense, Stroke, vec2};
-use harmonia_core::conflict::{Choice, Segment, conflict_count, parse as parse_conflicts};
+use harmonia_core::conflict::{Choice, ConflictBlock, Segment, conflict_count, parse as parse_conflicts};
 use harmonia_core::diff::{DiffContent, DiffRow, LineKind};
 use harmonia_core::patch::{Direction, FilePatch, FolderEntry, HunkSelection, Whole};
 use harmonia_core::repo::{
@@ -142,6 +142,7 @@ fn in_folder(path: &GitPath, folder: &GitPath) -> bool {
 /// File in conflitto aperto nella vista di risoluzione.
 #[derive(Debug)]
 struct ConflictState {
+    path: GitPath,
     /// Blocchi letti dal file, o il motivo per cui non è stato possibile (binario, marcatori non validi).
     segments: Result<Vec<Segment>, String>,
     choices: Vec<Option<Choice>>,
@@ -152,6 +153,57 @@ struct ConflictState {
 impl ConflictState {
     fn has_choices(&self) -> bool {
         self.choices.iter().any(Option::is_some)
+    }
+
+    fn read(path: GitPath, result: Result<String, String>) -> Self {
+        let (segments, text) = match result {
+            Ok(text) => (parse_conflicts(&text).map_err(|e| e.to_string()), text),
+            Err(e) => (Err(e), String::new()),
+        };
+        let n = segments.as_ref().map_or(0, |s| conflict_count(s));
+        Self {
+            path,
+            segments,
+            choices: vec![None; n],
+            text,
+        }
+    }
+
+    fn blocks(&self) -> Vec<&ConflictBlock> {
+        self.segments
+            .iter()
+            .flatten()
+            .filter_map(|s| match s {
+                Segment::Conflict(c) => Some(c),
+                Segment::Common(_) => None,
+            })
+            .collect()
+    }
+
+    /// Riprende le scelte fatte su una lettura precedente dello stesso file, per i blocchi rimasti identici.
+    fn carry_choices(&mut self, old: &Self) {
+        let before = old.blocks();
+        let choices: Vec<Option<Choice>> = {
+            let now = self.blocks();
+            let same_count = now.len() == before.len();
+            now.iter()
+                .enumerate()
+                .map(|(i, block)| {
+                    if same_count && before[i] == *block {
+                        return old.choices[i];
+                    }
+                    // Blocchi spostati: se ce ne sono di uguali con scelte diverse non si può sapere qual è questo.
+                    let mut found = before
+                        .iter()
+                        .zip(&old.choices)
+                        .filter(|(b, _)| *b == block)
+                        .map(|(_, choice)| *choice);
+                    let first = found.next()?;
+                    found.all(|c| c == first).then_some(first)?
+                })
+                .collect()
+        };
+        self.choices = choices;
     }
 }
 
@@ -177,6 +229,8 @@ struct WriteJob {
     /// È un commit: a successo il messaggio scritto si svuota. Se fallisce (es. un hook lo blocca) resta, per
     /// correggere e riprovare senza riscriverlo.
     commit: Option<Committed>,
+    /// Salva le scelte fatte sul conflitto di questo file: a successo non servono più. Se fallisce restano.
+    resolves: Option<GitPath>,
 }
 
 /// Casella di commit al momento dell'invio.
@@ -235,6 +289,8 @@ pub struct WorkingCopyView {
     colors_theme: Option<String>,
     color_task: Option<ColorTask>,
     conflict: Option<ConflictState>,
+    /// Altri file in conflitto con delle scelte già fatte: si ritrovano riaprendoli.
+    conflicts_aside: Vec<ConflictState>,
     conflict_task: Option<(Selected, Task<Result<String, String>>)>,
     /// Richiesta di aprire history o blame di un file (la gestisce la vista del repo).
     pub file_request: Option<crate::file_view::FileRequest>,
@@ -296,6 +352,7 @@ impl WorkingCopyView {
             colors_theme: None,
             color_task: None,
             conflict: None,
+            conflicts_aside: Vec::new(),
             conflict_task: None,
             file_request: None,
             ignore_request: None,
@@ -356,7 +413,21 @@ impl WorkingCopyView {
         } else {
             written(&self.subject, &self.body)
         };
-        message || self.conflict.as_ref().is_some_and(ConflictState::has_choices)
+        message
+            || !self.conflicts_aside.is_empty()
+            || self.conflict.as_ref().is_some_and(ConflictState::has_choices)
+    }
+
+    /// Passa al conflitto di `path` (o a nessuno): le scelte fatte su quello mostrato si mettono da parte.
+    fn switch_conflict(&mut self, path: Option<&GitPath>) {
+        if self.conflict.as_ref().map(|c| &c.path) == path {
+            return;
+        }
+        self.conflicts_aside
+            .extend(self.conflict.take().filter(ConflictState::has_choices));
+        self.conflict = path
+            .and_then(|p| self.conflicts_aside.iter().position(|c| c.path == *p))
+            .map(|i| self.conflicts_aside.remove(i));
     }
 
     /// Da conservare quando si passa a un altro repo: c'è qualcosa da non perdere o una scrittura di cui va ancora
@@ -368,10 +439,8 @@ impl WorkingCopyView {
     /// Mette da parte la vista di un repo che si lascia: tiene messaggio, scrittura in corso e scelte sui conflitti e
     /// libera il resto (diff, colori, richieste), che si rilegge tornando.
     pub fn park(&mut self) {
-        if !self.conflict.as_ref().is_some_and(ConflictState::has_choices) {
-            self.selected = None;
-            self.conflict = None;
-        }
+        self.selected = None;
+        self.switch_conflict(None);
         self.conflict_task = None;
         self.folder_back = None;
         self.marked = Vec::new();
@@ -423,14 +492,13 @@ impl WorkingCopyView {
                 let bytes = std::fs::read(&full).map_err(|e| e.to_string())?;
                 String::from_utf8(bytes).map_err(|_| tr().wc_binary_or_not_utf8().to_owned())
             });
-            if self.selected.as_ref() != Some(&sel) {
-                self.conflict = None;
-            }
+            self.switch_conflict(Some(&sel.path));
             self.selected = Some(sel.clone());
             self.patch = None;
             self.conflict_task = Some((sel, task));
             return;
         }
+        self.switch_conflict(None);
         let (backend, repo, s) = (Arc::clone(&self.backend), self.repo.clone(), sel.clone());
         self.diff_options = crate::prefs::get().diff_options();
         let options = harmonia_core::diff::DiffOptions {
@@ -477,6 +545,10 @@ impl WorkingCopyView {
 
     /// Ricarica il diff del file selezionato (dopo una scrittura o un cambiamento esterno).
     pub fn reload(&mut self, status: &RepoStatus, ctx: &egui::Context) {
+        // Conflitti risolti per altra via (versione intera, merge tool, terminale): le scelte non servono più.
+        let open = |c: &ConflictState| status.files.iter().any(|f| f.conflicted && f.path == c.path);
+        self.conflicts_aside.retain(open);
+        self.conflict.take_if(|c| !open(c));
         let Some(sel) = self.selected.clone() else { return };
         if let Some(folder) = &self.folder_back
             && !status
@@ -501,13 +573,10 @@ impl WorkingCopyView {
                 }
             });
         if still_there {
-            // Con delle scelte già fatte un conflitto non va riletto: si perderebbero.
-            if !(sel.conflicted && self.conflict.as_ref().is_some_and(ConflictState::has_choices)) {
-                // Stesso lato, ma il resto può essere cambiato: un file nuovo messo in stage solo in parte ora è
-                // tracciato, e il suo diff è quello rispetto all'index.
-                let sel = file.map_or(sel.clone(), |f| Selected::of(f, sel.staged));
-                self.select(sel, ctx);
-            }
+            // Stesso lato, ma il resto può essere cambiato: un file nuovo messo in stage solo in parte ora è
+            // tracciato, e il suo diff è quello rispetto all'index.
+            let sel = file.map_or(sel.clone(), |f| Selected::of(f, sel.staged));
+            self.select(sel, ctx);
         } else if let Some(f) = file {
             self.select(Selected::of(f, f.staged.is_some() && !f.conflicted), ctx);
         } else {
@@ -566,6 +635,7 @@ impl WorkingCopyView {
             refs_changed,
             started: std::time::Instant::now(),
             commit: None,
+            resolves: None,
         });
     }
 
@@ -599,18 +669,18 @@ impl WorkingCopyView {
         if let Some((sel, task)) = &self.conflict_task
             && let Some(result) = task.take()
         {
-            // Le scelte fatte mentre il file si rileggeva restano valide per il testo da cui vengono.
-            let keep = self.conflict.as_ref().is_some_and(ConflictState::has_choices);
-            if Some(sel) == self.selected.as_ref() && !keep {
-                let (segments, text) = match result {
-                    Ok(text) => (parse_conflicts(&text).map_err(|e| e.to_string()), text),
-                    Err(e) => (Err(e), String::new()),
-                };
-                let n = segments.as_ref().map_or(0, |s| conflict_count(s));
-                self.conflict = Some(ConflictState {
-                    segments,
-                    choices: vec![None; n],
-                    text,
+            if Some(sel) == self.selected.as_ref() {
+                let chosen = self.conflict.take_if(|c| c.has_choices());
+                self.conflict = Some(match (chosen, result) {
+                    // Non è cambiato, o non si è riusciti a rileggerlo: le scelte restano.
+                    (Some(old), Ok(text)) if old.text == text => old,
+                    (Some(old), Err(_)) => old,
+                    (Some(old), result) => {
+                        let mut new = ConflictState::read(sel.path.clone(), result);
+                        new.carry_choices(&old);
+                        new
+                    }
+                    (None, result) => ConflictState::read(sel.path.clone(), result),
                 });
             }
             self.conflict_task = None;
@@ -644,6 +714,10 @@ impl WorkingCopyView {
             match result {
                 Ok(text) => {
                     after.reload_history = job.refs_changed;
+                    if let Some(path) = &job.resolves {
+                        self.conflict.take_if(|c| c.path == *path);
+                        self.conflicts_aside.retain(|c| c.path != *path);
+                    }
                     if job.refs_changed {
                         // Nuovi commit: messaggi recenti e co-autori da rileggere.
                         self.helpers = None;
@@ -1214,20 +1288,32 @@ impl WorkingCopyView {
     /// Mette in stage i file. Per quelli in conflitto `git add` vale come «risolto»: come con «Segna come
     /// risolto», si rifiuta se nel file restano i marcatori di conflitto.
     fn stage_files(&mut self, files: &[&FileStatus], ctx: &egui::Context) {
-        let paths: Vec<GitPath> = files.iter().map(|f| f.path.clone()).collect();
-        let conflicted: Vec<std::path::PathBuf> = files
+        // Di ogni file in conflitto anche il percorso sul disco, per cercarvi i marcatori.
+        let files: Vec<(GitPath, Option<std::path::PathBuf>)> = files
             .iter()
-            .filter(|f| f.conflicted)
-            .map(|f| self.full_path(&f.path))
+            .map(|f| (f.path.clone(), f.conflicted.then(|| self.full_path(&f.path))))
             .collect();
-        self.submit("Stage", false, ctx, move |b, r| {
-            for full in &conflicted {
-                let text = std::fs::read_to_string(full).unwrap_or_default();
-                if harmonia_core::conflict::has_markers(&text) {
-                    return Err(GitError::Command(tr().conflict_markers_left().into()));
-                }
+        self.submit_msg("Stage", false, ctx, move |b, r| {
+            let total = files.len();
+            let ready: Vec<GitPath> = files
+                .into_iter()
+                .filter(|(_, full)| {
+                    full.as_ref().is_none_or(|full| {
+                        let text = std::fs::read_to_string(full).unwrap_or_default();
+                        !harmonia_core::conflict::has_markers(&text)
+                    })
+                })
+                .map(|(path, _)| path)
+                .collect();
+            if ready.is_empty() && total > 0 {
+                return Err(GitError::Command(tr().conflict_markers_left().into()));
             }
-            b.stage(r, &paths)
+            b.stage(r, &ready)?;
+            // I file con i marcatori restano fuori: metterli in stage li segnerebbe come risolti.
+            Ok(match total - ready.len() {
+                0 => tr().wc_done().to_owned(),
+                left => tr().wc_stage_except(left),
+            })
         });
     }
 
@@ -2424,6 +2510,7 @@ impl WorkingCopyView {
             segments,
             choices,
             text: original,
+            ..
         } = state;
         let segments = match segments {
             Ok(s) => &*s,
@@ -2547,7 +2634,7 @@ impl WorkingCopyView {
                 }
             });
         if save && let Some(text) = harmonia_core::conflict::resolve(segments, choices) {
-            let original = std::mem::take(original);
+            let original = original.clone();
             let (p, full) = (path.clone(), self.full_path(&path));
             self.submit(tr().conflict_resolved_label(), false, ctx, move |b, r| {
                 // Modificato altrove nel frattempo (editor, merge tool): scriverci sopra perderebbe quelle modifiche.
@@ -2558,7 +2645,9 @@ impl WorkingCopyView {
                 std::fs::write(&full, text).map_err(|e| GitError::Command(e.to_string()))?;
                 b.stage(r, &[p])
             });
-            self.conflict = None;
+            if let Some(job) = &mut self.job {
+                job.resolves = Some(path);
+            }
         }
     }
 
@@ -2619,7 +2708,12 @@ fn common_text(ui: &mut egui::Ui, theme: &Theme, text: &str, font: &FontId) {
         lines.join("\n")
     };
     if !shown.is_empty() {
-        ui.label(RichText::new(shown).font(font.clone()).color(theme.ui.text_muted));
+        // Allineato al testo dei blocchi in conflitto (bordo, margine del riquadro e del testo).
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(11, 0))
+            .show(ui, |ui| {
+                ui.label(RichText::new(shown).font(font.clone()).color(theme.ui.text_muted));
+            });
     }
 }
 

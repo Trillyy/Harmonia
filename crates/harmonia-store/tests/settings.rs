@@ -87,4 +87,9 @@ overrides = { Fetch = "Ctrl+Alt+F" }
         Settings::default(),
         "file non valido"
     );
+    assert_eq!(
+        std::fs::read_to_string(path.with_extension("toml.bak")).unwrap(),
+        "appearance = 42",
+        "il file rotto resta in una copia: il prossimo salvataggio lo sostituisce"
+    );
 }

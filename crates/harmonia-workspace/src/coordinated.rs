@@ -127,7 +127,7 @@ pub fn checkout_op(
     with_repo(backend, move |b, repo, _, _, _| {
         let st = status(b, repo)?;
         if st.head.branch_name() == Some(name.as_str()) {
-            return Ok(Outcome::Ok(tr().out_already_active().into()));
+            return Ok(Outcome::Skipped(tr().out_already_active().into()));
         }
         if st.in_progress.is_some() || st.conflicts() > 0 {
             return Ok(Outcome::Skipped(tr().out_operation_or_conflicts().into()));

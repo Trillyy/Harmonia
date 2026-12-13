@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Align2, FontId, Rect, RichText, Sense, pos2, vec2};
+use egui::{FontId, Rect, RichText, Sense, pos2, vec2};
 use harmonia_core::Oid;
 use harmonia_core::repo::{Cancel, CommitSummary};
 use harmonia_git::GitBackend;
@@ -730,18 +730,15 @@ fn results_table(
                     let row = &rows[i];
                     let r = row_rect(i);
                     let cy = r.center().y;
-                    painter
-                        .with_clip_rect(Rect::from_x_y_ranges(
-                            rect.left() + 8.0..=message_end,
-                            r.y_range(),
-                        ))
-                        .text(
-                            pos2(rect.left() + 8.0, cy),
-                            Align2::LEFT_CENTER,
-                            &row.commit.summary,
-                            font.clone(),
-                            theme.ui.text,
-                        );
+                    let left = rect.left() + 8.0;
+                    crate::layout::elided_text(
+                        &painter,
+                        pos2(left, cy),
+                        message_end - left,
+                        &*row.commit.summary,
+                        font.clone(),
+                        theme.ui.text,
+                    );
                     for &(column, x, w) in &placed {
                         let (text, font, color) = match column {
                             Column::Repo => (row.repo.name(), &font, theme.ui.text_strong),
@@ -749,9 +746,7 @@ fn results_table(
                             Column::Date => (tr().format_date_time(row.commit.time), &font, muted),
                             Column::Sha => (row.commit.id.short(8), &mono, muted),
                         };
-                        painter
-                            .with_clip_rect(Rect::from_x_y_ranges(x..=x + w - 8.0, r.y_range()))
-                            .text(pos2(x, cy), Align2::LEFT_CENTER, text, font.clone(), color);
+                        crate::layout::elided_text(&painter, pos2(x, cy), w - 8.0, text, font.clone(), color);
                     }
                 }
             });

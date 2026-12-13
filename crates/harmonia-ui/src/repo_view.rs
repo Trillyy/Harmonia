@@ -847,10 +847,17 @@ impl RepoView {
                 Head::Branch { name, .. } | Head::Unborn { name } => name.clone(),
                 Head::Detached(id) => tr().repo_detached_at(&id.short(8)),
             };
-            let label = ui.label(RichText::new(branch).color(theme.refs.head).small().strong());
-            if matches!(s.head, Head::Detached(_)) {
-                label.on_hover_text(tr().help_detached());
-            }
+            // Un nome lungo si accorcia: il resto della barra deve restare in vista.
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() * 0.4).max(80.0));
+                let text = RichText::new(&branch).color(theme.refs.head).small().strong();
+                let label = ui.add(egui::Label::new(text).truncate().show_tooltip_when_elided(false));
+                if matches!(s.head, Head::Detached(_)) {
+                    label.on_hover_text(format!("{branch}\n\n{}", tr().help_detached()));
+                } else {
+                    label.on_hover_text(&branch);
+                }
+            });
             if let Some(d) = s.upstream.as_ref().and_then(|u| u.divergence) {
                 divergence_labels(ui, theme, d, true);
             }
@@ -1391,11 +1398,11 @@ impl RepoView {
                         theme,
                     ))
                     .on_hover_text(tr().help_stash());
-                    let dirty = info.status.is_dirty();
+                    let blocked = stash_blocked(&info.status);
                     if ui
-                        .add_enabled(!busy && dirty, egui::Button::new("+").small())
+                        .add_enabled(!busy && blocked.is_none(), egui::Button::new("+").small())
                         .on_hover_text(format!("{}\n\n{}", tr().repo_stash_hint(), tr().help_stash()))
-                        .on_disabled_hover_text(why_disabled(busy, tr().stash_nothing()))
+                        .on_disabled_hover_text(why_disabled(busy, blocked.unwrap_or_default()))
                         .clicked()
                     {
                         new_stash = true;
@@ -1763,6 +1770,17 @@ fn status_message(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
         )
         .on_hover_text(text);
     });
+}
+
+/// Perché adesso non si può creare uno stash; `None` se si può.
+fn stash_blocked(status: &RepoStatus) -> Option<&'static str> {
+    if status.conflicts() > 0 {
+        Some(tr().stash_conflicts())
+    } else if !status.is_dirty() {
+        Some(tr().stash_nothing())
+    } else {
+        None
+    }
 }
 
 /// Perché un comando è disabilitato: un'altra scrittura in corso, altrimenti `reason`.
@@ -2298,6 +2316,7 @@ fn submodule_section(
                 response.context_menu(|ui| {
                     if ui
                         .add_enabled(can_open, egui::Button::new(tr().sub_open()))
+                        .on_disabled_hover_text(tr().sub_open_missing())
                         .clicked()
                     {
                         *action = dir.clone().map(SubAction::Open);
@@ -2463,7 +2482,11 @@ fn patch_file_name(id: &harmonia_core::Oid, summary: &str) -> String {
             break;
         }
     }
-    format!("{}-{}.patch", id.short(8), slug.trim_matches('-'))
+    // Un oggetto senza lettere né cifre (solo simboli) non lascia niente da aggiungere.
+    match slug.trim_matches('-') {
+        "" => format!("{}.patch", id.short(8)),
+        slug => format!("{}-{slug}.patch", id.short(8)),
+    }
 }
 
 /// Salva il passo del bisect per il banner e lo descrive per il messaggio di esito.
@@ -2590,7 +2613,8 @@ impl OpenRepo {
                             RichText::new(tr().n_conflicts_to_resolve(conflicts))
                                 .color(theme.status.conflict),
                         ));
-                        if ui.button(tr().op_open_working_copy()).clicked() {
+                        if self.mode != Mode::WorkingCopy && ui.button(tr().op_open_working_copy()).clicked()
+                        {
                             self.mode = Mode::WorkingCopy;
                         }
                     } else {
@@ -3442,9 +3466,17 @@ impl RepoView {
         }
     }
 
-    /// C'è qualcosa da mettere da parte?
+    /// C'è qualcosa da mettere da parte, e git può farlo?
     pub fn can_stash(&self) -> bool {
-        matches!(&self.state, State::Open(open) if open.info.as_ref().is_some_and(|i| i.status.is_dirty()))
+        self.has_status() && self.stash_blocked().is_none()
+    }
+
+    /// Perché non si può creare uno stash; `None` se si può o se lo stato non è ancora letto.
+    pub fn stash_blocked(&self) -> Option<&'static str> {
+        match &self.state {
+            State::Open(open) => open.info.as_ref().and_then(|i| stash_blocked(&i.status)),
+            _ => None,
+        }
     }
 
     /// Si può creare un tag: HEAD punta a un commit (non in un repo ancora senza commit).

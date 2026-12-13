@@ -234,7 +234,7 @@ impl HarmoniaApp {
                     ui,
                     c,
                     tr().menu_zoom_in(),
-                    &ctx.format_shortcut(&egui::gui_zoom::kb_shortcuts::ZOOM_IN),
+                    &crate::shortcuts::display(&ctx, &egui::gui_zoom::kb_shortcuts::ZOOM_IN),
                     true,
                     C::Zoom(Zoom::In),
                 );
@@ -242,7 +242,7 @@ impl HarmoniaApp {
                     ui,
                     c,
                     tr().menu_zoom_out(),
-                    &ctx.format_shortcut(&egui::gui_zoom::kb_shortcuts::ZOOM_OUT),
+                    &crate::shortcuts::display(&ctx, &egui::gui_zoom::kb_shortcuts::ZOOM_OUT),
                     true,
                     C::Zoom(Zoom::Out),
                 );
@@ -250,7 +250,7 @@ impl HarmoniaApp {
                     ui,
                     c,
                     tr().menu_zoom_reset(),
-                    &ctx.format_shortcut(&egui::gui_zoom::kb_shortcuts::ZOOM_RESET),
+                    &crate::shortcuts::display(&ctx, &egui::gui_zoom::kb_shortcuts::ZOOM_RESET),
                     true,
                     C::Zoom(Zoom::Reset),
                 );
@@ -265,31 +265,18 @@ impl HarmoniaApp {
             ui.menu_button(tr().menu_repository(), |ui| {
                 let c = &mut chosen;
                 let ok = in_repo && repo_open && !repo_busy;
+                let net = in_repo && repo_open && !net_busy;
                 item(
                     ui,
                     c,
                     "Fetch",
                     &hint(Action::Fetch),
-                    in_repo && !net_busy,
+                    net,
                     C::Action(Action::Fetch),
                 );
-                fetch_from_menu(ui, c, in_repo && !net_busy, &remote_choices);
-                item(
-                    ui,
-                    c,
-                    "Pull…",
-                    &hint(Action::Pull),
-                    in_repo && !net_busy,
-                    C::Action(Action::Pull),
-                );
-                item(
-                    ui,
-                    c,
-                    "Push…",
-                    &hint(Action::Push),
-                    in_repo && !net_busy,
-                    C::Action(Action::Push),
-                );
+                fetch_from_menu(ui, c, net, &remote_choices);
+                item(ui, c, "Pull…", &hint(Action::Pull), net, C::Action(Action::Pull));
+                item(ui, c, "Push…", &hint(Action::Push), net, C::Action(Action::Push));
                 item(
                     ui,
                     c,

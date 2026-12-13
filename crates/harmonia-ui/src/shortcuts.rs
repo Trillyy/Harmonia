@@ -193,6 +193,32 @@ pub fn format(s: &KeyboardShortcut) -> String {
     parts.join("+")
 }
 
+/// Testo da mostrare, nel formato della piattaforma. La punteggiatura con il suo simbolo e non con il nome inglese che
+/// le dà egui (`Ctrl+,` e non `Ctrl+Comma`).
+pub fn display(ctx: &egui::Context, s: &KeyboardShortcut) -> String {
+    let text = ctx.format_shortcut(s);
+    let symbol = match s.logical_key {
+        Key::Comma => ",",
+        Key::Period => ".",
+        Key::Colon => ":",
+        Key::Semicolon => ";",
+        Key::Slash => "/",
+        Key::Backslash => "\\",
+        Key::Quote => "'",
+        Key::Backtick => "`",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Plus => "+",
+        Key::Minus => "-",
+        Key::Equals => "=",
+        _ => return text,
+    };
+    match text.strip_suffix(s.logical_key.name()) {
+        Some(modifiers) => format!("{modifiers}{symbol}"),
+        None => text,
+    }
+}
+
 /// Scorciatoie effettive.
 #[derive(Debug, Clone)]
 pub struct Keymap {
@@ -224,9 +250,7 @@ impl Keymap {
 
     /// Testo per i tooltip, nel formato della piattaforma.
     pub fn hint(&self, ctx: &egui::Context, action: Action) -> String {
-        self.binding(action)
-            .map(|s| ctx.format_shortcut(&s))
-            .unwrap_or_default()
+        self.binding(action).map(|s| display(ctx, &s)).unwrap_or_default()
     }
 
     /// Azioni con la stessa combinazione.

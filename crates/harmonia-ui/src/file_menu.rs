@@ -15,10 +15,10 @@ pub fn on_disk(work_dir: &Path, path: &GitPath) -> PathBuf {
 
 /// Mostra `path` selezionato nel file manager; se non esiste più apre la cartella che lo conteneva.
 pub fn reveal(path: &Path) {
+    // Con i separatori del sistema: Esplora file non accetta `/`.
+    let path: &Path = &path.components().collect::<PathBuf>();
     if !path.exists() {
-        if let Some(parent) = path.parent().filter(|p| p.exists()) {
-            crate::open_in_file_manager(parent);
-        }
+        crate::open_in_file_manager(path.parent().unwrap_or(path));
         return;
     }
     let result = if cfg!(windows) {
@@ -31,7 +31,7 @@ pub fn reveal(path: &Path) {
         Command::new("xdg-open").arg(dir).spawn()
     };
     if let Err(error) = result {
-        tracing::warn!(%error, path = %path.display(), "impossibile mostrare il file nella cartella");
+        crate::report_open_failure(path, &error);
     }
 }
 
@@ -54,10 +54,16 @@ fn explorer_select(path: &Path) -> std::io::Result<std::process::Child> {
 pub fn items(ui: &mut egui::Ui, work_dir: Option<&Path>, path: &GitPath) {
     let Some(work_dir) = work_dir else { return };
     let full = on_disk(work_dir, path);
-    let exists = full.is_file();
+    let exists = full.exists();
     let parent_exists = full.parent().is_some_and(Path::exists);
+    // Una cartella non tracciata compare nello stato come una voce sola.
+    let open = if full.is_dir() {
+        tr().file_open_folder()
+    } else {
+        tr().file_open()
+    };
     if ui
-        .add_enabled(exists, egui::Button::new(tr().file_open()))
+        .add_enabled(exists, egui::Button::new(open))
         .on_disabled_hover_text(tr().file_missing())
         .clicked()
     {
@@ -66,6 +72,7 @@ pub fn items(ui: &mut egui::Ui, work_dir: Option<&Path>, path: &GitPath) {
     }
     if ui
         .add_enabled(exists || parent_exists, egui::Button::new(tr().file_reveal()))
+        .on_disabled_hover_text(tr().file_missing())
         .clicked()
     {
         reveal(&full);

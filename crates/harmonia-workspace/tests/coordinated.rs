@@ -64,7 +64,7 @@ fn coordinated_branches() {
     assert!(matches!(run(&back, &fx, "clean"), Outcome::Ok(t) if t == "checkout"));
     assert!(skipped(&run(&back, &fx, "dirty"), "modifiche locali"));
     assert_eq!(current_branch(&fx, "dirty"), "feature/x");
-    assert!(matches!(run(&back, &fx, "has"), Outcome::Ok(t) if t == "già attivo"));
+    assert!(skipped(&run(&back, &fx, "has"), "già attivo"));
 
     // Branch presente solo sul remote: git crea il locale che lo segue.
     fx.git("has", &["push", "-q", "origin", "feature/x"]);

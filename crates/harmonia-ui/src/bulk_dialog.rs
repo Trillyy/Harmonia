@@ -292,7 +292,7 @@ impl BulkDialog {
             }
             BulkKind::Checkout => {
                 if current == Some(name) {
-                    Plan::Run(tr().out_already_active().into())
+                    Plan::Skip(tr().out_already_active().into())
                 } else if busy {
                     Plan::Skip(tr().out_operation_or_conflicts().into())
                 } else if self.skip_dirty && st.is_dirty() {

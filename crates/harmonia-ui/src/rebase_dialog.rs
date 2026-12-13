@@ -66,6 +66,36 @@ struct Row {
     message: String,
     /// L'utente ha scritto il messaggio: non lo si ricalcola più.
     edited: bool,
+    /// Commit il cui messaggio è già stato unito a `message` (squash che finiscono in questa riga).
+    joined: Vec<(Oid, String)>,
+}
+
+impl Row {
+    /// Allinea il messaggio al gruppo. Uno scritto dall'utente resta: si aggiungono in fondo i messaggi dei commit
+    /// appena uniti e si tolgono quelli dei commit non più uniti, se ci sono ancora tali e quali.
+    fn sync_message(&mut self, role: &Role) {
+        if self.edited {
+            for (id, text) in &self.joined {
+                if !role.joined.iter().any(|(i, _)| i == id) {
+                    let part = format!("\n\n{text}");
+                    if let Some(at) = self.message.rfind(&part) {
+                        self.message.replace_range(at..at + part.len(), "");
+                    }
+                }
+            }
+            for (id, text) in &role.joined {
+                if !self.joined.iter().any(|(i, _)| i == id) {
+                    self.message.push_str("\n\n");
+                    self.message.push_str(text);
+                }
+            }
+        } else if let Some(text) = &role.default_message {
+            self.message.clone_from(text);
+        }
+        if self.joined != role.joined {
+            self.joined.clone_from(&role.joined);
+        }
+    }
 }
 
 /// Ruolo di una riga, ricalcolato a ogni frame (poche righe).
@@ -75,6 +105,8 @@ struct Role {
     can_join: bool,
     /// Messaggio proposto se la riga mostra il campo del messaggio.
     default_message: Option<String>,
+    /// Commit uniti a questa riga con squash, con il loro messaggio.
+    joined: Vec<(Oid, String)>,
 }
 
 pub enum Response {
@@ -135,6 +167,7 @@ impl RebaseDialog {
                     commit,
                     kind: Kind::Pick,
                     edited: false,
+                    joined: Vec::new(),
                 })
                 .collect()
         }));
@@ -159,8 +192,12 @@ impl RebaseDialog {
             if !squashed.is_empty() {
                 let mut text = rows[o].commit.message.trim_end().to_owned();
                 for &s in squashed.iter() {
+                    let message = rows[s].commit.message.trim_end();
                     text.push_str("\n\n");
-                    text.push_str(rows[s].commit.message.trim_end());
+                    text.push_str(message);
+                    roles[o]
+                        .joined
+                        .push((rows[s].commit.summary.id, message.to_owned()));
                 }
                 roles[o].default_message = Some(text);
             } else if rows[o].kind == Kind::Reword {
@@ -244,11 +281,7 @@ impl RebaseDialog {
                 ui.add_space(4.0);
                 let roles = Self::roles(rows);
                 for (row, role) in rows.iter_mut().zip(&roles) {
-                    if !row.edited
-                        && let Some(text) = &role.default_message
-                    {
-                        row.message.clone_from(text);
-                    }
+                    row.sync_message(role);
                 }
                 let mut swap: Option<usize> = None;
                 let count = rows.len();
@@ -277,6 +310,11 @@ impl RebaseDialog {
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!busy && start.is_some(), egui::Button::new(tr().rebase_i_run()))
+                    .on_disabled_hover_text(if busy {
+                        tr().wc_busy()
+                    } else {
+                        tr().rebase_i_not_ready()
+                    })
                     .clicked()
                     && let Some(steps) = start.take()
                 {

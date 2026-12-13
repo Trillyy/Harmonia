@@ -77,6 +77,16 @@ pub struct Updater {
 }
 
 impl Updater {
+    fn window_id() -> egui::Id {
+        egui::Id::unique("update-window")
+    }
+
+    /// Apre la finestra; se è già aperta ma coperta da un'altra, la porta davanti.
+    fn open_window(&mut self, ctx: &egui::Context) {
+        self.open = true;
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, Self::window_id()));
+    }
+
     /// Controllo automatico: una volta per sessione, dopo [`AUTO_DELAY`], se attivo e se l'ultimo è vecchio.
     /// Nelle build di sviluppo solo con un endpoint di prova (`HARMONIA_UPDATE_ENDPOINT`).
     pub fn auto_check(&mut self, ctx: &egui::Context, settings: &UpdateSettings, started: Instant) {
@@ -108,7 +118,7 @@ impl Updater {
 
     /// Controllo chiesto dall'utente: apre la finestra; non ricomincia se un download è in corso o pronto.
     pub fn check_now(&mut self, ctx: &egui::Context) {
-        self.open = true;
+        self.open_window(ctx);
         match &mut self.state {
             State::Downloading { .. } | State::Ready(Some(_)) => {}
             State::Checking { manual, .. } => *manual = true,
@@ -212,7 +222,7 @@ impl Updater {
             RichText::new(text).color(theme.ui.accent).small(),
         );
         if ui.add(egui::Button::new(label).frame(false)).clicked() {
-            self.open = true;
+            self.open_window(ui.ctx());
         }
     }
 
@@ -234,7 +244,7 @@ impl Updater {
         let muted = theme.ui.text_muted;
         let current = harmonia_update::current_version();
         egui::Window::new(tr().update_title())
-            .id(egui::Id::unique("update-window"))
+            .id(Self::window_id())
             .open(&mut open)
             .collapsible(false)
             .resizable(false)

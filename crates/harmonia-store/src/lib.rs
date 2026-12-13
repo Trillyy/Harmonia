@@ -342,6 +342,14 @@ pub struct Settings {
     pub shortcuts: ShortcutSettings,
 }
 
+/// Il file delle impostazioni c'è, ma non si è potuto usare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidSettings {
+    pub error: String,
+    /// Copia del file, se si è riusciti a farla.
+    pub backup: Option<PathBuf>,
+}
+
 impl Settings {
     /// Repository recenti conservati.
     pub const MAX_RECENT_REPOS: usize = 12;
@@ -362,17 +370,24 @@ impl Settings {
 
     /// Legge le impostazioni; se il file manca o non è valido restituisce i default.
     pub fn load_or_default(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).unwrap_or_else(|error| {
-                tracing::warn!(path = %path.display(), %error, "impostazioni non valide, uso i default");
-                Self::default()
-            }),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
-            Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "impostazioni illeggibili, uso i default");
-                Self::default()
-            }
-        }
+        Self::load(path).0
+    }
+
+    /// Come [`Self::load_or_default`], con il motivo se il file c'è ma non si è potuto usare. In quel caso ne resta una
+    /// copia `.bak`: il prossimo salvataggio lo sostituisce.
+    pub fn load(path: &Path) -> (Self, Option<InvalidSettings>) {
+        let error = match std::fs::read_to_string(path) {
+            Ok(text) => match toml::from_str(&text) {
+                Ok(settings) => return (settings, None),
+                Err(error) => error.message().to_owned(),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return (Self::default(), None),
+            Err(error) => error.to_string(),
+        };
+        let backup = path.with_extension("toml.bak");
+        let backup = std::fs::copy(path, &backup).is_ok().then_some(backup);
+        tracing::warn!(path = %path.display(), ?backup, %error, "impostazioni non valide, uso i default");
+        (Self::default(), Some(InvalidSettings { error, backup }))
     }
 
     /// Salva in modo atomico (file temporaneo + rename).

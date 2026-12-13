@@ -39,6 +39,8 @@ pub struct GitignoreEditor {
     text: String,
     /// Contenuto sul disco (per sapere se ci sono modifiche da salvare).
     saved: String,
+    /// Sul disco le righe finiscono con CRLF: nell'editor sono LF, e si ripristina salvando.
+    crlf: bool,
     /// Regole da aggiungere appena il file è letto.
     pending: Vec<String>,
     loading: Option<Task<Result<String, String>>>,
@@ -70,6 +72,7 @@ impl GitignoreEditor {
             file,
             text: String::new(),
             saved: String::new(),
+            crlf: false,
             pending: rules,
             loading: None,
             saving: None,
@@ -98,6 +101,7 @@ impl GitignoreEditor {
         self.text.clear();
         self.saved.clear();
         self.unreadable = false;
+        self.crlf = false;
         self.loading = Some(Task::spawn("gitignore-read", ctx, move || {
             match std::fs::read(&path) {
                 Ok(bytes) => String::from_utf8(bytes).map_err(|_| tr().wc_binary_or_not_utf8().to_owned()),
@@ -111,10 +115,16 @@ impl GitignoreEditor {
         let Some(path) = self.file.path(&self.repo) else {
             return;
         };
-        let text = self.text.clone();
+        let (text, crlf) = (self.text.clone(), self.crlf);
         self.error = None;
         self.saving = Some(Task::spawn("gitignore-write", ctx, move || {
-            write(&path, &text).map_err(|e| e.to_string())?;
+            let result = if crlf {
+                // Un testo incollato può avere già dei CRLF.
+                write(&path, &text.replace("\r\n", "\n").replace('\n', "\r\n"))
+            } else {
+                write(&path, &text)
+            };
+            result.map_err(|e| e.to_string())?;
             Ok(text)
         }));
     }
@@ -130,6 +140,12 @@ impl GitignoreEditor {
             self.loading = None;
             match result {
                 Ok(text) => {
+                    self.crlf = all_crlf(&text);
+                    let text = if self.crlf {
+                        text.replace("\r\n", "\n")
+                    } else {
+                        text
+                    };
                     self.saved.clone_from(&text);
                     self.text = text;
                     let rules = std::mem::take(&mut self.pending);
@@ -235,6 +251,12 @@ impl GitignoreEditor {
         }
         outcome
     }
+}
+
+/// Tutte le righe finiscono con CRLF. Un file con fini riga miste si lascia com'è.
+fn all_crlf(text: &str) -> bool {
+    let crlf = text.matches("\r\n").count();
+    crlf > 0 && crlf == text.matches('\n').count()
 }
 
 /// Scrive il file, creando la cartella se manca (`info/` non esiste in tutti i repository).

@@ -96,6 +96,22 @@ impl BulkRun {
         Some((kind, label, detail))
     }
 
+    /// Primo errore di un report aperto (non ancora chiuso dall'utente): da mostrare altrove se un altro report ne
+    /// prende il posto.
+    pub fn unread_error(&self) -> Option<(String, String)> {
+        if !self.visible {
+            return None;
+        }
+        self.bulk.with(|s| {
+            s.items.iter().find_map(|i| match &i.state {
+                ItemState::Done(Outcome::Failed(e)) => {
+                    Some((s.label.clone(), format!("{}: {e}", i.repo.name())))
+                }
+                _ => None,
+            })
+        })
+    }
+
     /// Il testo va nella status bar mentre l'operazione gira, e dopo solo se serve a riaprire un report
     /// (operazioni di massa o fallite) che non è già aperto.
     pub fn in_status_bar(&self) -> bool {

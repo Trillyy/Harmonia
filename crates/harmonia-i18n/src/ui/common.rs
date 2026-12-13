@@ -44,6 +44,9 @@ strings! {
 
     // Menu contestuale dei file
     file_open => "Apri file", "Open file";
+    file_open_folder => "Apri cartella", "Open folder";
+    open_failed => "Impossibile aprire il percorso", "Cannot open the path";
+    open_missing => "non esiste più", "it no longer exists";
     file_reveal => "Mostra nella cartella", "Show in folder";
     file_missing => "Il file non c'è nella working copy.", "The file is not in the working copy.";
 

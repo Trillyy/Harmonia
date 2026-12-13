@@ -737,13 +737,27 @@ impl HistoryView {
                     let summary_clip = Rect::from_x_y_ranges(cursor..=message_end, r.y_range());
                     let sp = painter.with_clip_rect(summary_clip);
                     if let Some(labels) = h.refs.get(&row.id) {
-                        for label in labels {
-                            cursor += ref_badge(&sp, pos2(cursor, cy), label, theme, &font) + 4.0;
+                        // Le etichette lasciano al messaggio almeno una parte della riga (o tutto quello che gli serve).
+                        let summary = sp.layout_no_wrap(row.summary.to_string(), font.clone(), theme.ui.text);
+                        let keep = summary.size().x.min((message_end - cursor) * MESSAGE_SHARE);
+                        let badges_end = message_end - keep - 4.0;
+                        for (i, label) in labels.iter().enumerate() {
+                            let room = badges_end - cursor;
+                            if i > 0 && room < MIN_BADGE_WIDTH {
+                                let more = format!("+{}", labels.len() - i);
+                                let more =
+                                    sp.text(pos2(cursor, cy), Align2::LEFT_CENTER, more, font.clone(), muted);
+                                cursor += more.width() + 4.0;
+                                break;
+                            }
+                            let room = room.max(MIN_BADGE_WIDTH);
+                            cursor += ref_badge(&sp, pos2(cursor, cy), room, label, theme, &font) + 4.0;
                         }
                     }
-                    sp.text(
+                    crate::layout::elided_text(
+                        &sp,
                         pos2(cursor, cy),
-                        Align2::LEFT_CENTER,
+                        message_end - cursor,
                         &*row.summary,
                         font.clone(),
                         theme.ui.text,
@@ -755,9 +769,7 @@ impl HistoryView {
                             Column::Date => (tr().format_date_time(row.time), &font),
                             Column::Sha => (row.id.short(8), &mono),
                         };
-                        painter
-                            .with_clip_rect(Rect::from_x_y_ranges(x..=x + w - 8.0, r.y_range()))
-                            .text(pos2(x, cy), Align2::LEFT_CENTER, text, font.clone(), muted);
+                        crate::layout::elided_text(&painter, pos2(x, cy), w - 8.0, text, font.clone(), muted);
                     }
                 }
             });
@@ -768,6 +780,10 @@ impl HistoryView {
 
 /// Spazio minimo del messaggio (grafo compreso) prima che le altre colonne si stringano.
 const MESSAGE_MIN_WIDTH: f32 = 200.0;
+/// Parte dello spazio tra il grafo e la prima colonna che le etichette dei ref lasciano al messaggio.
+const MESSAGE_SHARE: f32 = 0.4;
+/// Sotto questa larghezza un'etichetta non si leggerebbe: le restanti si contano (`+2`).
+const MIN_BADGE_WIDTH: f32 = 40.0;
 
 /// Colonne a destra del messaggio, nell'ordine in cui compaiono. Larghezza e visibilità stanno nel layout del
 /// workspace ([`crate::layout`]). Le liste di commit del workspace (ricerca, timeline) usano le stesse colonne,
@@ -948,10 +964,11 @@ pub(crate) fn header(ui: &mut egui::Ui, theme: &Theme, set: &[Column], columns: 
     });
 }
 
-/// Disegna l'etichetta di un ref e restituisce la sua larghezza.
+/// Disegna l'etichetta di un ref, larga al più `max_width`, e restituisce la sua larghezza.
 fn ref_badge(
     painter: &egui::Painter,
     left_center: Pos2,
+    max_width: f32,
     label: &RefLabel,
     theme: &Theme,
     font: &FontId,
@@ -965,8 +982,9 @@ fn ref_badge(
         RefKind::Stash => theme.refs.stash,
     };
     let small = FontId::new(font.size * 0.85, font.family.clone());
-    let galley = painter.layout_no_wrap(label.name.clone(), small, color);
     let pad = Vec2::new(5.0, 2.0);
+    let galley =
+        crate::layout::elided_galley(painter, max_width - pad.x * 2.0, label.name.clone(), small, color);
     let rect = Rect::from_min_size(
         pos2(left_center.x, left_center.y - galley.size().y / 2.0 - pad.y),
         galley.size() + pad * 2.0,

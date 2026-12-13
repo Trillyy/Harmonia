@@ -30,6 +30,7 @@ strings! {
     rebase_i_label => "Rebase interattivo", "Interactive rebase";
     rebase_i_loading => "Lettura dei commit…", "Reading the commits…";
     rebase_i_intro => "Dal più recente (in alto) al più vecchio. Squash e fixup uniscono un commit a quello sotto; ↑ ↓ cambiano l'ordine.", "From the newest (top) to the oldest. Squash and fixup join a commit into the one below; ↑ ↓ change the order.";
+    rebase_i_not_ready => "Cambia prima l'ordine o l'azione di almeno un commit, e completa quelli segnalati.", "First change the order or the action of at least one commit, and complete the ones flagged.";
     rebase_i_run => "Esegui rebase", "Run rebase";
     rebase_i_move_up => "Più in alto: applicato dopo", "Move up: applied later";
     rebase_i_move_down => "Più in basso: applicato prima", "Move down: applied earlier";

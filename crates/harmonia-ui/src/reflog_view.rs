@@ -214,7 +214,7 @@ impl ReflogView {
         self.view = list_nav::View::of(&output);
         if let Some(i) = clicked {
             list_nav::focus_main(ui.ctx());
-            self.selected = (self.selected != Some(i)).then_some(i);
+            self.selected = Some(i);
         }
         action
     }
