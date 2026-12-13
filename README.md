@@ -22,7 +22,7 @@ autenticazione, hook e firme funzionano come da terminale.
 
 ## Compilare dai sorgenti
 
-Serve Rust 1.90 o successivo e Git.
+Serve Rust 1.95 o successivo e Git.
 
 ```sh
 cargo run --release -p harmonia             # avvia l'app
