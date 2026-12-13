@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::text_menu::TextMenuExt;
+use crate::widgets::text_field;
 use harmonia_i18n::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,13 +54,7 @@ pub struct PathRow {
 /// Riga "campo + Sfoglia…".
 pub fn path_row(ui: &mut egui::Ui, value: &mut String, hint: &str, pick: Pick, width: f32) -> PathRow {
     ui.horizontal(|ui| {
-        let field = ui
-            .add(
-                egui::TextEdit::singleline(value)
-                    .hint_text(hint)
-                    .desired_width(width - 90.0),
-            )
-            .text_menu();
+        let field = text_field(ui, value, hint, width - 90.0);
         let submitted = crate::text_menu::submitted(&field);
         PathRow {
             changed: button(ui, value, pick) || field.changed(),

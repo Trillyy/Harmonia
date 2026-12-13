@@ -13,6 +13,7 @@ use harmonia_theme::Theme;
 
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
+use crate::widgets::modal;
 
 /// File di regole modificato.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,8 +173,7 @@ impl GitignoreEditor {
         let muted = theme.ui.text_muted;
         let busy = self.loading.is_some() || self.saving.is_some();
         let dirty = self.dirty();
-        let modal = egui::Modal::new(egui::Id::unique("gitignore-editor")).show(ctx, |ui| {
-            ui.set_width(560.0);
+        let modal = modal(ctx, "gitignore-editor", 560.0, |ui| {
             ui.heading(tr().gitignore_title());
             ui.horizontal(|ui| {
                 let has_work_dir = self.repo.work_dir.is_some();

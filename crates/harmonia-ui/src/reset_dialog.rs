@@ -10,6 +10,7 @@ use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
 use crate::task::Task;
+use crate::widgets::{Answer, answer_row, ask, busy_button};
 
 pub enum Response {
     None,
@@ -74,10 +75,8 @@ impl ResetDialog {
                 ResetMode::Mixed
             };
         }
-        let mut response = Response::None;
         let muted = theme.ui.text_muted;
-        let modal = egui::Modal::new(egui::Id::unique("reset-dialog")).show(ctx, |ui| {
-            ui.set_width(480.0);
+        let answer = ask(ctx, "reset-dialog", 480.0, |ui| {
             let short = self.target.short(8);
             ui.heading(match &self.branch {
                 Some(b) => tr().reset_title(b, &short),
@@ -129,22 +128,12 @@ impl ResetDialog {
             }
             ui.label(RichText::new(tr().reset_reflog_note()).small().color(muted));
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Reset"))
-                    .on_disabled_hover_text(tr().wc_busy())
-                    .clicked()
-                {
-                    response = Response::Start(self.target, self.mode);
-                }
-                if ui.button(tr().cancel()).clicked() {
-                    response = Response::Close;
-                }
-            });
+            answer_row(ui, tr().cancel(), |ui| busy_button(ui, busy, "Reset").clicked())
         });
-        if modal.should_close() && matches!(response, Response::None) {
-            response = Response::Close;
+        match answer {
+            Some(Answer::Confirm) => Response::Start(self.target, self.mode),
+            Some(Answer::Cancel) => Response::Close,
+            None => Response::None,
         }
-        response
     }
 }

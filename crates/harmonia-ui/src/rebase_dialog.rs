@@ -15,6 +15,7 @@ use harmonia_theme::Theme;
 
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
+use crate::widgets::{Answer, answer_row, modal};
 
 /// Oltre questo numero di commit il rebase interattivo da UI non è pratico.
 const LIMIT: usize = 300;
@@ -262,8 +263,7 @@ impl RebaseDialog {
         let unpublished = self.unpublished;
         let original = self.original.clone();
         let mut start = None;
-        let modal = egui::Modal::new(egui::Id::unique("rebase-dialog")).show(ctx, |ui| {
-            ui.set_width(640.0);
+        let modal = modal(ctx, "rebase-dialog", 640.0, |ui| {
             ui.heading(tr().rebase_i_title(&base.short(8)));
             let rows = match &mut self.rows {
                 None => {
@@ -307,23 +307,17 @@ impl RebaseDialog {
                 start = steps(&original, rows, &roles);
             }
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!busy && start.is_some(), egui::Button::new(tr().rebase_i_run()))
-                    .on_disabled_hover_text(if busy {
-                        tr().wc_busy()
-                    } else {
-                        tr().rebase_i_not_ready()
-                    })
+            let ready = !busy && start.is_some();
+            let answer = answer_row(ui, tr().cancel(), |ui| {
+                ui.add_enabled(ready, egui::Button::new(tr().rebase_i_run()))
+                    .on_disabled_hover_text(crate::repo_view::why_disabled(busy, tr().rebase_i_not_ready()))
                     .clicked()
-                    && let Some(steps) = start.take()
-                {
-                    response = Response::Start(base, steps);
-                }
-                if ui.button(tr().cancel()).clicked() {
-                    response = Response::Close;
-                }
             });
+            match (answer, start.take()) {
+                (Some(Answer::Confirm), Some(steps)) => response = Response::Start(base, steps),
+                (Some(Answer::Cancel), _) => response = Response::Close,
+                _ => {}
+            }
         });
         // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
         if modal.should_close() && matches!(response, Response::None) && !self.dirty() {

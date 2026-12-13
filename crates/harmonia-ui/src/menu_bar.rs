@@ -13,7 +13,7 @@ use harmonia_workspace::{RepoEntry, manifest};
 use crate::browse::{self, Pick};
 use crate::command_palette::Command as C;
 use crate::shortcuts::Action;
-use crate::text_menu::TextMenuExt;
+use crate::widgets::{Answer, modal, submit_row, text_field};
 use crate::workspace_panel::PanelRequest;
 use crate::{Center, HarmoniaApp};
 
@@ -486,12 +486,10 @@ impl HarmoniaApp {
         let Some(dialog) = &mut self.app_dialog else {
             return;
         };
-        let mut close = false;
         let mut open_path: Option<PathBuf> = None;
         let mut clone: Option<RepoEntry> = None;
         let mut busy_warning = false;
-        let modal = egui::Modal::new(egui::Id::unique("app-dialog")).show(ctx, |ui| {
-            ui.set_width(480.0);
+        let modal = modal(ctx, "app-dialog", 480.0, |ui| {
             match dialog {
                 AppDialog::OpenRepo { path } => {
                     ui.heading(tr().open_repo_title());
@@ -500,27 +498,16 @@ impl HarmoniaApp {
                     crate::text_menu::focus_on_open(&row.field);
                     let enter = row.submitted;
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let ok = !path.trim().is_empty();
-                        if ui.add_enabled(ok, egui::Button::new(tr().open())).clicked() || (ok && enter) {
-                            open_path = Some(crate::workspace_panel::typed_path(path));
-                            close = true;
-                        }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
+                    let answer = submit_row(ui, tr().open(), !path.trim().is_empty(), enter);
+                    if answer == Some(Answer::Confirm) {
+                        open_path = Some(crate::workspace_panel::typed_path(path));
+                    }
+                    answer
                 }
                 AppDialog::Clone { url, parent } => {
                     ui.heading(tr().clone_title());
                     ui.label(tr().clone_url());
-                    let url_edit = ui
-                        .add(
-                            egui::TextEdit::singleline(url)
-                                .hint_text("git@github.com:acme/orders.git")
-                                .desired_width(470.0),
-                        )
-                        .text_menu();
+                    let url_edit = text_field(ui, url, "git@github.com:acme/orders.git", 470.0);
                     crate::text_menu::focus_on_open(&url_edit);
                     ui.label(tr().clone_parent());
                     let enter = crate::text_menu::submitted(&url_edit)
@@ -533,27 +520,20 @@ impl HarmoniaApp {
                         ui.label(RichText::new(tr().clone_into(t.display())).small());
                     }
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if (ui
-                            .add_enabled(target.is_some(), egui::Button::new(tr().clone_button()))
-                            .clicked()
-                            || enter)
-                            && let Some(t) = target
-                        {
-                            if busy {
-                                // Una sola operazione di rete alla volta: la finestra resta aperta per riprovare.
-                                busy_warning = true;
-                            } else {
-                                let mut entry = RepoEntry::new(t);
-                                entry.url = Some(url.trim().to_owned());
-                                clone = Some(entry);
-                                close = true;
-                            }
+                    let answer = submit_row(ui, tr().clone_button(), target.is_some(), enter);
+                    if answer == Some(Answer::Confirm)
+                        && let Some(t) = target
+                    {
+                        if busy {
+                            // Una sola operazione di rete alla volta: la finestra resta aperta per riprovare.
+                            busy_warning = true;
+                            return None;
                         }
-                        if ui.button(tr().cancel()).clicked() {
-                            close = true;
-                        }
-                    });
+                        let mut entry = RepoEntry::new(t);
+                        entry.url = Some(url.trim().to_owned());
+                        clone = Some(entry);
+                    }
+                    answer
                 }
                 AppDialog::About => {
                     ui.heading("Harmonia");
@@ -561,9 +541,7 @@ impl HarmoniaApp {
                     ui.label(tr().about_text());
                     ui.label(RichText::new(tr().about_license()).small());
                     ui.add_space(8.0);
-                    if ui.button(tr().report_close()).clicked() {
-                        close = true;
-                    }
+                    ui.button(tr().report_close()).clicked().then_some(Answer::Cancel)
                 }
             }
         });
@@ -573,10 +551,7 @@ impl HarmoniaApp {
             AppDialog::Clone { url, .. } => !url.trim().is_empty(),
             AppDialog::About => false,
         };
-        if modal.should_close() && !dirty {
-            close = true;
-        }
-        if close {
+        if modal.inner.is_some() || (modal.should_close() && !dirty) {
             self.app_dialog = None;
         }
         if busy_warning {

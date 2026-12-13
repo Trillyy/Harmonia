@@ -13,6 +13,7 @@ use harmonia_theme::Theme;
 
 use crate::list_nav;
 use crate::task::Task;
+use crate::widgets::busy_button;
 
 /// Voci lette: le più vecchie servono di rado e la lettura resta istantanea.
 const LIMIT: usize = 500;
@@ -187,17 +188,11 @@ impl ReflogView {
                         clicked = Some(index);
                     }
                     response.context_menu(|ui| {
-                        if ui
-                            .add_enabled(!busy, egui::Button::new(tr().repo_new_branch_here()))
-                            .on_disabled_hover_text(tr().wc_busy())
-                            .clicked()
-                        {
+                        if busy_button(ui, busy, tr().repo_new_branch_here()).clicked() {
                             action = Some(ReflogAction::NewBranch(entry.id));
                             ui.close();
                         }
-                        if ui
-                            .add_enabled(!busy, egui::Button::new(tr().hist_reset_here()))
-                            .on_disabled_hover_text(tr().wc_busy())
+                        if busy_button(ui, busy, tr().hist_reset_here())
                             .on_hover_text(tr().help_reset())
                             .clicked()
                         {

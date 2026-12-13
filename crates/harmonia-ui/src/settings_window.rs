@@ -14,7 +14,7 @@ use harmonia_theme::{Theme, ThemeKind, ThemeSet};
 use crate::browse::{self, Pick};
 use crate::shortcut_window::ShortcutWindow;
 use crate::task::Task;
-use crate::text_menu::TextMenuExt;
+use crate::widgets::{confirm_discard, text_field};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Section {
@@ -208,29 +208,6 @@ impl SettingsWindow {
         self.git.saving.is_none() && self.git.loaded.as_ref().is_some_and(|l| *l != self.git.edited)
     }
 
-    /// Conferma della chiusura con modifiche non salvate. `true` se va chiusa.
-    fn confirm_close_dialog(&mut self, ctx: &egui::Context) -> bool {
-        let mut discard = false;
-        let modal = egui::Modal::new(egui::Id::unique("settings-close")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.heading(tr().confirm());
-            ui.label(tr().set_git_unsaved());
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button(tr().te_close_without_saving()).clicked() {
-                    discard = true;
-                }
-                if ui.button(tr().back()).clicked() {
-                    self.confirm_close = false;
-                }
-            });
-        });
-        if modal.should_close() {
-            self.confirm_close = false;
-        }
-        discard
-    }
-
     /// In cattura di una scorciatoia: l'app non deve eseguire scorciatoie in questo frame.
     pub fn is_capturing(&self) -> bool {
         self.shortcuts.is_capturing()
@@ -287,7 +264,14 @@ impl SettingsWindow {
             self.shortcuts.cancel_capture();
             open = true;
         }
-        if self.confirm_close && self.confirm_close_dialog(ctx) {
+        if self.confirm_close
+            && confirm_discard(
+                ctx,
+                "settings-close",
+                tr().set_git_unsaved(),
+                &mut self.confirm_close,
+            )
+        {
             open = false;
         }
         open
@@ -564,12 +548,7 @@ impl SettingsWindow {
             let field = |ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str| {
                 ui.horizontal(|ui| {
                     ui.add_sized([70.0, 18.0], egui::Label::new(label));
-                    ui.add(
-                        egui::TextEdit::singleline(value)
-                            .hint_text(hint)
-                            .desired_width(360.0),
-                    )
-                    .text_menu();
+                    text_field(ui, value, hint, 360.0);
                 });
             };
             let e = &mut self.git.edited;
@@ -601,12 +580,7 @@ impl SettingsWindow {
             }
             ui.add_space(4.0);
             ui.label(tr().set_merge_tool());
-            ui.add(
-                egui::TextEdit::singleline(&mut e.merge_tool)
-                    .hint_text(tr().set_merge_tool_hint())
-                    .desired_width(430.0),
-            )
-            .text_menu();
+            text_field(ui, &mut e.merge_tool, tr().set_merge_tool_hint(), 430.0);
             let changed = self.git.loaded.as_ref() != Some(&self.git.edited);
             ui.horizontal(|ui| {
                 if ui

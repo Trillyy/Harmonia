@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::names::{self, NameKind};
 use crate::text_menu::{TextMenuExt, focus_on_open, submitted};
+use crate::widgets::{Answer, modal, submit_row, text_field};
 use egui::RichText;
 use egui_extras::{Column, TableBuilder};
 use harmonia_core::repo::{Head, PullMode};
@@ -472,13 +473,7 @@ impl BulkDialog {
         };
         match self.kind {
             BulkKind::CreateBranch => {
-                let edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .hint_text("feature/JIRA-123")
-                            .desired_width(400.0),
-                    )
-                    .text_menu();
+                let edit = text_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
                 focus_on_open(&edit);
                 enter = submitted(&edit);
                 names::check(ui, &self.name, self.name_kind(), None);
@@ -486,13 +481,7 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_branch_from_current()).small());
             }
             BulkKind::Checkout => {
-                let edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .hint_text("feature/JIRA-123")
-                            .desired_width(400.0),
-                    )
-                    .text_menu();
+                let edit = text_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
                 focus_on_open(&edit);
                 enter = submitted(&edit);
                 names::check(ui, &self.name, self.name_kind(), None);
@@ -506,13 +495,7 @@ impl BulkDialog {
                 ui.checkbox(&mut self.skip_dirty, tr().bulk_skip_dirty());
             }
             BulkKind::DeleteBranch => {
-                let edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .hint_text("feature/JIRA-123")
-                            .desired_width(400.0),
-                    )
-                    .text_menu();
+                let edit = text_field(ui, &mut self.name, "feature/JIRA-123", 400.0);
                 focus_on_open(&edit);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_delete_note()).small());
@@ -523,13 +506,7 @@ impl BulkDialog {
                 }
             }
             BulkKind::Merge => {
-                let edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .hint_text("develop")
-                            .desired_width(400.0),
-                    )
-                    .text_menu();
+                let edit = text_field(ui, &mut self.name, "develop", 400.0);
                 focus_on_open(&edit);
                 enter = submitted(&edit);
                 names::check(ui, &self.name, self.name_kind(), None);
@@ -587,13 +564,7 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_commit_note()).small());
             }
             BulkKind::Tag => {
-                let edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .hint_text("v1.4.0")
-                            .desired_width(400.0),
-                    )
-                    .text_menu();
+                let edit = text_field(ui, &mut self.name, "v1.4.0", 400.0);
                 focus_on_open(&edit);
                 enter = submitted(&edit);
                 names::check(ui, &self.name, self.name_kind(), None);
@@ -608,13 +579,7 @@ impl BulkDialog {
                 ui.checkbox(&mut self.push_tag, tr().bulk_push_tag());
             }
             BulkKind::DeleteTag => {
-                let edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .hint_text("v1.4.0")
-                            .desired_width(400.0),
-                    )
-                    .text_menu();
+                let edit = text_field(ui, &mut self.name, "v1.4.0", 400.0);
                 focus_on_open(&edit);
                 names::check(ui, &self.name, self.name_kind(), None);
                 ui.label(RichText::new(tr().bulk_delete_tag_note()).small());
@@ -627,13 +592,7 @@ impl BulkDialog {
                 ui.label(RichText::new(tr().bulk_clone_note()).small());
             }
             BulkKind::AddRemote => {
-                let edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .hint_text("upstream")
-                            .desired_width(400.0),
-                    )
-                    .text_menu();
+                let edit = text_field(ui, &mut self.name, "upstream", 400.0);
                 focus_on_open(&edit);
                 enter = submitted(&edit);
                 names::check(ui, &self.name, self.name_kind(), None);
@@ -652,24 +611,12 @@ impl BulkDialog {
             BulkKind::Identity => {
                 egui::Grid::new("bulk-identity").num_columns(2).show(ui, |ui| {
                     ui.label(tr().bulk_identity_name());
-                    let edit = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.identity_name)
-                                .hint_text("Ada Lovelace")
-                                .desired_width(320.0),
-                        )
-                        .text_menu();
+                    let edit = text_field(ui, &mut self.identity_name, "Ada Lovelace", 320.0);
                     focus_on_open(&edit);
                     enter |= submitted(&edit);
                     ui.end_row();
                     ui.label(tr().bulk_identity_email());
-                    let edit = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.identity_email)
-                                .hint_text("ada@example.com")
-                                .desired_width(320.0),
-                        )
-                        .text_menu();
+                    let edit = text_field(ui, &mut self.identity_email, "ada@example.com", 320.0);
                     enter |= submitted(&edit);
                     ui.end_row();
                 });
@@ -810,8 +757,7 @@ impl BulkDialog {
             self.initial = Some(self.texts().map(Clone::clone));
         }
         let mut result = None;
-        let modal = egui::Modal::new(egui::Id::unique("bulk-dialog")).show(ctx, |ui| {
-            ui.set_width(640.0);
+        let modal = modal(ctx, "bulk-dialog", 640.0, |ui| {
             ui.heading(self.kind.title());
             ui.label(RichText::new(&self.scope).color(theme.ui.text_muted));
             ui.add_space(4.0);
@@ -868,19 +814,17 @@ impl BulkDialog {
                     });
             });
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let go = tr().bulk_run_on(runs);
-                let ready = self.valid() && runs > 0 && unknown == 0;
-                if ui.add_enabled(ready, egui::Button::new(go)).clicked() || (ready && enter) {
+            let ready = self.valid() && runs > 0 && unknown == 0;
+            match submit_row(ui, &tr().bulk_run_on(runs), ready, enter) {
+                Some(Answer::Confirm) => {
                     // Tutti i repo, anche quelli che l'anteprima salta: il report li elenca con il motivo e
                     // l'operazione ricontrolla comunque lo stato reale (che può essere cambiato nel frattempo).
                     let repos = self.targets.clone();
                     result = Some(Some(self.launch(Arc::clone(backend), repos)));
                 }
-                if ui.button(tr().cancel()).clicked() {
-                    result = Some(None);
-                }
-            });
+                Some(Answer::Cancel) => result = Some(None),
+                None => {}
+            }
         });
         // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
         if modal.should_close() && result.is_none() && !self.dirty() {

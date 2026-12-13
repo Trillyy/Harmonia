@@ -44,6 +44,7 @@ mod theme_preview;
 mod toast;
 mod updater;
 mod welcome;
+mod widgets;
 mod working_copy_view;
 mod workspace_panel;
 
@@ -64,6 +65,7 @@ use harmonia_workspace::{JobRunner, RepoEntry, WorkspaceId, WorkspaceList};
 
 use crate::bulk_view::BulkRun;
 use crate::dashboard_view::{DashboardAction, DashboardView};
+use crate::widgets::{Answer, answer_row, ask};
 use crate::workspace_panel::{PanelAction, WorkspacePanel};
 
 /// Cosa mostra l'area centrale.
@@ -1115,22 +1117,17 @@ impl HarmoniaApp {
             return;
         }
         let lines = self.unsaved();
-        let (mut quit, mut back) = (false, false);
-        let modal = egui::Modal::new(egui::Id::unique("exit-confirm")).show(ctx, |ui| {
-            ui.set_width(440.0);
+        let answer = ask(ctx, "exit-confirm", 440.0, |ui| {
             ui.heading(tr().quit_title());
             ui.label(tr().quit_lost());
             for line in &lines {
                 ui.label(format!("• {line}"));
             }
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                quit = ui.button(tr().quit_anyway()).clicked();
-                back = ui.button(tr().back()).clicked();
-            });
+            answer_row(ui, tr().back(), |ui| ui.button(tr().quit_anyway()).clicked())
         });
         // Scritture finite intanto e niente altro in sospeso: non c'è più niente da chiedere.
-        if quit || lines.is_empty() {
+        if answer == Some(Answer::Confirm) || lines.is_empty() {
             match self.exit_request.take() {
                 Some(ExitRequest::Install(downloaded)) => self.install_update(*downloaded, ctx),
                 _ => {
@@ -1138,7 +1135,7 @@ impl HarmoniaApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
-        } else if (back || modal.should_close())
+        } else if answer == Some(Answer::Cancel)
             && let Some(ExitRequest::Install(downloaded)) = self.exit_request.take()
         {
             self.updater.postpone(*downloaded);

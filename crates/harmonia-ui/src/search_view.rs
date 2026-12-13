@@ -21,7 +21,7 @@ use harmonia_workspace::{Bulk, ItemState, JobRunner, Outcome, RepoEntry};
 use crate::history_view::{Column, header, place};
 use crate::list_nav;
 use crate::task::Task;
-use crate::text_menu::TextMenuExt;
+use crate::widgets::text_field;
 
 const MAX_HITS: usize = 1000;
 const MAX_BODY_HITS_PER_REPO: usize = 200;
@@ -467,13 +467,7 @@ impl SearchView {
         self.ensure_index(&ctx);
         let muted = theme.ui.text_muted;
         ui.horizontal_wrapped(|ui| {
-            let edit = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(tr().search_hint())
-                        .desired_width(360.0),
-                )
-                .text_menu()
+            let edit = text_field(ui, &mut self.query, tr().search_hint(), 360.0)
                 .on_hover_text(tr().search_syntax_help());
             if std::mem::take(&mut self.focus_query) {
                 edit.request_focus();

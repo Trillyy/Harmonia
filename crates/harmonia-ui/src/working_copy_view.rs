@@ -25,6 +25,9 @@ use crate::patch_colors::{self, RowColors};
 use crate::repo_view::why_disabled;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, submitted};
+use crate::widgets::{
+    Answer, answer_row, ask, busy_button, busy_small_button, modal, submit_row, text_field,
+};
 
 /// Patch del file selezionato con quello che serve a mostrarla (diff con le parole cambiate, posizione di ogni
 /// riga nella patch), calcolati una volta nel thread di caricamento invece che a ogni frame.
@@ -888,12 +891,7 @@ impl WorkingCopyView {
                 ui.set_min_width(HELPER_MENU_WIDTH);
                 let has_history = helpers.is_some_and(|h| !h.co_authors.is_empty());
                 if !saved.is_empty() || has_history {
-                    ui.add(
-                        egui::TextEdit::singleline(search)
-                            .hint_text(tr().wc_co_author_search())
-                            .desired_width(HELPER_MENU_WIDTH),
-                    )
-                    .text_menu();
+                    text_field(ui, search, tr().wc_co_author_search(), HELPER_MENU_WIDTH);
                 }
                 let needle = search.trim().to_lowercase();
                 let matches = |a: &str| needle.is_empty() || a.to_lowercase().contains(&needle);
@@ -974,10 +972,8 @@ impl WorkingCopyView {
         let Some((name, email)) = &mut self.co_author_dialog else {
             return;
         };
-        let mut close = false;
         let mut save: Option<String> = None;
-        let modal = egui::Modal::new(egui::Id::unique("co-author-dialog")).show(ctx, |ui| {
-            ui.set_width(380.0);
+        let modal = modal(ctx, "co-author-dialog", 380.0, |ui| {
             ui.heading(tr().wc_co_author_new_title());
             ui.label(
                 RichText::new(tr().wc_co_author_new_help())
@@ -990,17 +986,13 @@ impl WorkingCopyView {
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
                     ui.label(tr().wc_co_author_name());
-                    let first = ui
-                        .add(egui::TextEdit::singleline(name).desired_width(260.0))
-                        .text_menu();
+                    let first = text_field(ui, name, "", 260.0);
                     // Appena aperta, il cursore va nel nome.
                     crate::text_menu::focus_on_open(&first);
                     ui.end_row();
                     ui.label(tr().wc_co_author_email());
-                    let second = ui
-                        .add(egui::TextEdit::singleline(email).desired_width(260.0))
-                        .text_menu()
-                        .on_hover_text(tr().wc_co_author_email_help());
+                    let second =
+                        text_field(ui, email, "", 260.0).on_hover_text(tr().wc_co_author_email_help());
                     ui.end_row();
                     submitted(&first) || submitted(&second)
                 })
@@ -1023,32 +1015,22 @@ impl WorkingCopyView {
                 );
             }
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(author.is_some(), egui::Button::new(tr().wc_co_author_save()))
-                    .clicked()
-                    || (enter && author.is_some())
-                {
-                    save = author.clone();
-                }
-                if ui.button(tr().cancel()).clicked() {
-                    close = true;
-                }
-            });
+            let answer = submit_row(ui, tr().wc_co_author_save(), author.is_some(), enter);
+            if answer == Some(Answer::Confirm) {
+                save = author;
+            }
+            answer
         });
         // Esc o clic fuori: si chiude solo se non c'è niente da perdere.
-        if modal.should_close() && name.trim().is_empty() && email.trim().is_empty() {
-            close = true;
+        let blank = name.trim().is_empty() && email.trim().is_empty();
+        if modal.inner.is_some() || (modal.should_close() && blank) {
+            self.co_author_dialog = None;
         }
         if let Some(author) = save {
             if !is_saved(&crate::prefs::get().co_authors, &author) {
                 self.co_author_change = Some(CoAuthorChange::Save(author.clone()));
             }
             self.body = with_co_author(&self.body, &author);
-            close = true;
-        }
-        if close {
-            self.co_author_dialog = None;
         }
     }
 
@@ -1568,13 +1550,8 @@ impl WorkingCopyView {
             } else {
                 ("+", "Stage")
             };
-            if ui
-                .add_enabled(
-                    !busy,
-                    egui::Button::new(RichText::new(button).monospace()).small(),
-                )
+            if busy_small_button(ui, busy, RichText::new(button).monospace())
                 .on_hover_text(hint)
-                .on_disabled_hover_text(tr().wc_busy())
                 .clicked()
             {
                 action = Some(if staged {
@@ -1687,12 +1664,7 @@ impl WorkingCopyView {
             },
             |ui| self.message_helpers(ui, theme),
         );
-        ui.add(
-            egui::TextEdit::singleline(&mut self.subject)
-                .hint_text(tr().wc_subject_hint())
-                .desired_width(f32::INFINITY),
-        )
-        .text_menu();
+        text_field(ui, &mut self.subject, tr().wc_subject_hint(), f32::INFINITY);
         let len = self.subject.chars().count();
         if len > crate::prefs::get().subject_limit {
             ui.label(
@@ -1885,27 +1857,14 @@ impl WorkingCopyView {
                 ui.label(RichText::new(tr().wc_chosen_lines(self.lines.len())).small());
                 let selection = self.line_selection();
                 if sel.staged {
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(tr().wc_unstage_lines()))
-                        .on_disabled_hover_text(tr().wc_busy())
-                        .clicked()
-                    {
+                    if busy_button(ui, busy, tr().wc_unstage_lines()).clicked() {
                         self.apply(&patch, &selection, PatchTarget::Unstage, ctx);
                     }
                 } else {
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(tr().wc_stage_lines()))
-                        .on_disabled_hover_text(tr().wc_busy())
-                        .clicked()
-                    {
+                    if busy_button(ui, busy, tr().wc_stage_lines()).clicked() {
                         self.apply(&patch, &selection, PatchTarget::Stage, ctx);
                     }
-                    if !sel.untracked
-                        && ui
-                            .add_enabled(!busy, egui::Button::new(tr().wc_discard_lines()))
-                            .on_disabled_hover_text(tr().wc_busy())
-                            .clicked()
-                    {
+                    if !sel.untracked && busy_button(ui, busy, tr().wc_discard_lines()).clicked() {
                         self.ask_discard(&patch, &selection, &sel.path);
                     }
                 }
@@ -2172,35 +2131,15 @@ impl WorkingCopyView {
                                     ui.add_space(12.0);
                                     if !partial {
                                     } else if sel.staged {
-                                        if ui
-                                            .add_enabled(
-                                                !busy,
-                                                egui::Button::new(tr().wc_unstage_hunk()).small(),
-                                            )
-                                            .on_disabled_hover_text(tr().wc_busy())
-                                            .clicked()
-                                        {
+                                        if busy_small_button(ui, busy, tr().wc_unstage_hunk()).clicked() {
                                             hunk_action = Some((hunk, PatchTarget::Unstage));
                                         }
                                     } else {
-                                        if ui
-                                            .add_enabled(
-                                                !busy,
-                                                egui::Button::new(tr().wc_stage_hunk()).small(),
-                                            )
-                                            .on_disabled_hover_text(tr().wc_busy())
-                                            .clicked()
-                                        {
+                                        if busy_small_button(ui, busy, tr().wc_stage_hunk()).clicked() {
                                             hunk_action = Some((hunk, PatchTarget::Stage));
                                         }
                                         if !sel.untracked
-                                            && ui
-                                                .add_enabled(
-                                                    !busy,
-                                                    egui::Button::new(tr().wc_discard_hunk()).small(),
-                                                )
-                                                .on_disabled_hover_text(tr().wc_busy())
-                                                .clicked()
+                                            && busy_small_button(ui, busy, tr().wc_discard_hunk()).clicked()
                                         {
                                             hunk_action = Some((hunk, PatchTarget::Discard));
                                         }
@@ -2324,9 +2263,7 @@ impl WorkingCopyView {
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(confirm) = &self.confirm else { return };
         let busy = self.is_busy();
-        let mut decision: Option<bool> = None;
-        let modal = egui::Modal::new(egui::Id::unique("wc-confirm")).show(ctx, |ui| {
-            ui.set_width(460.0);
+        let answer = ask(ctx, "wc-confirm", 460.0, |ui| {
             ui.heading(tr().confirm());
             match confirm {
                 Confirm::DiscardFiles { tracked, untracked } => {
@@ -2345,27 +2282,15 @@ impl WorkingCopyView {
             }
             ui.label(RichText::new(tr().wc_cannot_undo()).strong());
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!busy, egui::Button::new(tr().wc_discard()))
-                    .on_disabled_hover_text(tr().wc_busy())
-                    .clicked()
-                {
-                    decision = Some(true);
-                }
-                if ui.button(tr().cancel()).clicked() {
-                    decision = Some(false);
-                }
-            });
+            answer_row(ui, tr().cancel(), |ui| {
+                busy_button(ui, busy, tr().wc_discard()).clicked()
+            })
         });
-        if modal.should_close() {
-            decision = Some(false);
-        }
-        let Some(go) = decision else { return };
+        let Some(answer) = answer else { return };
         let Some(confirm) = self.confirm.take() else {
             return;
         };
-        if !go {
+        if answer == Answer::Cancel {
             return;
         }
         match confirm {
@@ -2451,9 +2376,7 @@ impl WorkingCopyView {
             );
         });
         crate::layout::wrapped_header(ui, |ui| {
-            if ui
-                .add_enabled(!busy, egui::Button::new(tr().conflict_all_ours()))
-                .on_disabled_hover_text(tr().wc_busy())
+            if busy_button(ui, busy, tr().conflict_all_ours())
                 .on_hover_text(tr().conflict_all_ours_hint())
                 .clicked()
             {
@@ -2462,9 +2385,7 @@ impl WorkingCopyView {
                     b.take_side(r, &[p], true)
                 });
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new(tr().conflict_all_theirs()))
-                .on_disabled_hover_text(tr().wc_busy())
+            if busy_button(ui, busy, tr().conflict_all_theirs())
                 .on_hover_text(tr().conflict_all_theirs_hint())
                 .clicked()
             {
@@ -2473,9 +2394,7 @@ impl WorkingCopyView {
                     b.take_side(r, &[p], false)
                 });
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new(tr().conflict_open_tool()))
-                .on_disabled_hover_text(tr().wc_busy())
+            if busy_button(ui, busy, tr().conflict_open_tool())
                 .on_hover_text(tr().conflict_open_tool_hint())
                 .clicked()
             {
@@ -2484,9 +2403,7 @@ impl WorkingCopyView {
                     b.mergetool(r, &p, &harmonia_core::repo::Cancel::default())
                 });
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new(tr().conflict_mark_resolved()))
-                .on_disabled_hover_text(tr().wc_busy())
+            if busy_button(ui, busy, tr().conflict_mark_resolved())
                 .on_hover_text(tr().conflict_mark_resolved_hint())
                 .clicked()
             {

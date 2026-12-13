@@ -11,7 +11,7 @@ use harmonia_i18n::tr;
 use harmonia_theme::Theme;
 
 use crate::detail_view::{DetailView, Subject, pane_note};
-use crate::text_menu::TextMenuExt;
+use crate::widgets::text_field;
 
 /// Altezza massima dell'elenco dei ref nel menu di scelta.
 const PICKER_HEIGHT: f32 = 360.0;
@@ -160,13 +160,7 @@ pub(crate) fn short(rev: &str) -> &str {
 /// dal menu).
 fn rev_field(ui: &mut egui::Ui, theme: &Theme, value: &mut String, refs: Option<&Refs>) -> bool {
     let mut submit = false;
-    let response = ui
-        .add(
-            egui::TextEdit::singleline(value)
-                .hint_text(tr().compare_rev_hint())
-                .desired_width(180.0),
-        )
-        .text_menu();
+    let response = text_field(ui, value, tr().compare_rev_hint(), 180.0);
     if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
         submit = true;
     }

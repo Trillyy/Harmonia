@@ -20,7 +20,7 @@ use harmonia_theme::Theme;
 
 use crate::icons::Icon;
 use crate::task::Task;
-use crate::text_menu::TextMenuExt;
+use crate::widgets::text_field;
 
 /// Tempo massimo per frame dedicato al confronto delle righe.
 const FRAME_BUDGET: Duration = Duration::from_millis(4);
@@ -280,13 +280,8 @@ impl HistoryFilter {
             if Icon::Search.is_shown() {
                 ui.label(Icon::Search.rich().color(theme.ui.text_muted));
             }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.text)
-                    .hint_text(tr().hist_filter_text_hint())
-                    .desired_width(220.0),
-            )
-            .text_menu()
-            .on_hover_text(tr().hist_filter_text_help());
+            text_field(ui, &mut self.text, tr().hist_filter_text_hint(), 220.0)
+                .on_hover_text(tr().hist_filter_text_help());
 
             let author_text = self.author.as_deref().unwrap_or(tr().hist_filter_all_authors());
             egui::ComboBox::from_id_salt("hist_filter_author")
@@ -325,13 +320,7 @@ impl HistoryFilter {
                 self.branch_changed = true;
             }
 
-            let path = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.path_input)
-                        .hint_text(tr().hist_filter_path_hint())
-                        .desired_width(200.0),
-                )
-                .text_menu()
+            let path = text_field(ui, &mut self.path_input, tr().hist_filter_path_hint(), 200.0)
                 .on_hover_text(tr().hist_filter_path_help());
             let input = self
                 .path_input

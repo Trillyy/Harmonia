@@ -19,6 +19,7 @@ use harmonia_theme::{
 
 use crate::text_menu::TextMenuExt;
 use crate::theme_preview;
+use crate::widgets::{confirm_discard, text_field};
 
 /// Larghezza della colonna di anteprima.
 const PREVIEW_W: f32 = 300.0;
@@ -214,7 +215,14 @@ impl ThemeEditor {
             self.confirm_close = true;
             open = true;
         }
-        if self.confirm_close && self.confirm_close_dialog(ctx) {
+        if self.confirm_close
+            && confirm_discard(
+                ctx,
+                "theme-editor-close",
+                tr().te_unsaved(),
+                &mut self.confirm_close,
+            )
+        {
             open = false;
         }
         if !open {
@@ -222,29 +230,6 @@ impl ThemeEditor {
             return Some(EditorEvent::Closed);
         }
         event
-    }
-
-    /// Conferma della chiusura con modifiche non salvate. `true` se va chiuso.
-    fn confirm_close_dialog(&mut self, ctx: &egui::Context) -> bool {
-        let mut discard = false;
-        let modal = egui::Modal::new(egui::Id::unique("theme-editor-close")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.heading(tr().confirm());
-            ui.label(tr().te_unsaved());
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button(tr().te_close_without_saving()).clicked() {
-                    discard = true;
-                }
-                if ui.button(tr().back()).clicked() {
-                    self.confirm_close = false;
-                }
-            });
-        });
-        if modal.should_close() {
-            self.confirm_close = false;
-        }
-        discard
     }
 
     fn contents(&mut self, ui: &mut egui::Ui, set: &ThemeSet, theme: &Theme) -> Option<EditorEvent> {
@@ -369,11 +354,7 @@ impl ThemeEditor {
             Some(draft) => {
                 ui.label(tr().te_name());
                 let mut name = draft.name().to_owned();
-                if ui
-                    .add(egui::TextEdit::singleline(&mut name).desired_width(220.0))
-                    .text_menu()
-                    .changed()
-                {
+                if text_field(ui, &mut name, "", 220.0).changed() {
                     draft.set_name(&name);
                 }
                 ui.label(RichText::new(tr().te_file(&draft.id)).small().color(muted));

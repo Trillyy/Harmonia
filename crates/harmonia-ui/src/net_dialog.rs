@@ -11,7 +11,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::bulk::RepoOp;
 
 use crate::task::Task;
-use crate::text_menu::TextMenuExt;
+use crate::widgets::{Answer, modal, submit_row, text_field};
 
 const PICKER_HEIGHT: f32 = 300.0;
 const TABLE_HEIGHT: f32 = 260.0;
@@ -231,8 +231,7 @@ impl NetDialog {
     ) -> Response {
         self.update_divergence(backend, ctx);
         let mut response = Response::None;
-        let modal = egui::Modal::new(egui::Id::unique("net-dialog")).show(ctx, |ui| {
-            ui.set_width(640.0);
+        let modal = modal(ctx, "net-dialog", 640.0, |ui| {
             let is_pull = self.is_pull();
             ui.heading(if is_pull {
                 tr().pull_of(repo_name)
@@ -389,13 +388,8 @@ impl NetDialog {
                                 }
                                 ui.push_id(("remote", i), |ui| {
                                     ui.horizontal(|ui| {
-                                        let edit = ui
-                                            .add(
-                                                egui::TextEdit::singleline(&mut row.remote_branch)
-                                                    .hint_text(row.local.as_str())
-                                                    .desired_width(180.0),
-                                            )
-                                            .text_menu();
+                                        let edit =
+                                            text_field(ui, &mut row.remote_branch, row.local.as_str(), 180.0);
                                         if edit.changed() {
                                             row.edited = true;
                                         }
@@ -438,22 +432,17 @@ impl NetDialog {
     }
 
     fn buttons(&self, ui: &mut egui::Ui, enabled: bool, backend: &Arc<dyn GitBackend>) -> Response {
-        let mut response = Response::None;
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let label = match self.kind {
-                Kind::Pull(_) => "Pull",
-                Kind::Push { force: true } => tr().push_forced(),
-                Kind::Push { force: false } => "Push",
-            };
-            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                response = Response::Start(self.op(backend));
-            }
-            if ui.button(tr().cancel()).clicked() {
-                response = Response::Close;
-            }
-        });
-        response
+        let label = match self.kind {
+            Kind::Pull(_) => "Pull",
+            Kind::Push { force: true } => tr().push_forced(),
+            Kind::Push { force: false } => "Push",
+        };
+        match submit_row(ui, label, enabled, false) {
+            Some(Answer::Confirm) => Response::Start(self.op(backend)),
+            Some(Answer::Cancel) => Response::Close,
+            None => Response::None,
+        }
     }
 
     fn op(&self, backend: &Arc<dyn GitBackend>) -> Arc<RepoOp<String>> {
