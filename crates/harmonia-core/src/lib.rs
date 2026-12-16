@@ -2,6 +2,7 @@
 //!
 //! Questo crate non fa I/O.
 
+pub mod ansi;
 pub mod conflict;
 pub mod diff;
 pub mod graph;

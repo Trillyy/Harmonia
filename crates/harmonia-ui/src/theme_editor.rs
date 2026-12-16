@@ -13,8 +13,8 @@ use std::sync::Arc;
 use egui::{Color32, RichText};
 use harmonia_theme::edit::{ThemeDraft, contrast_report, to_hex, token_color};
 use harmonia_theme::{
-    Density, Diagnostic, DiffColors, RefTokens, ShapeTokens, StatusTokens, Theme, ThemeKind, ThemeSet,
-    UiTokens, parse_hex,
+    Density, Diagnostic, DiffColors, RefTokens, ShapeTokens, StatusTokens, TerminalTokens, Theme, ThemeKind,
+    ThemeSet, UiTokens, parse_hex,
 };
 
 use crate::text_menu::TextMenuExt;
@@ -33,6 +33,7 @@ enum Tab {
     StatusRefs,
     Diff,
     Graph,
+    Terminal,
     Text,
     Contrast,
 }
@@ -365,6 +366,7 @@ impl ThemeEditor {
                 (Tab::StatusRefs, tr().te_tab_status_refs()),
                 (Tab::Diff, "Diff"),
                 (Tab::Graph, tr().te_tab_graph()),
+                (Tab::Terminal, tr().te_tab_terminal()),
                 (Tab::Text, tr().te_tab_text()),
                 (Tab::Contrast, tr().te_tab_contrast()),
             ] {
@@ -519,6 +521,9 @@ impl ThemeEditor {
             Tab::Graph => {
                 self.color_rows(ui, theme, "graph", &["head"]);
                 self.lanes_row(ui, theme);
+            }
+            Tab::Terminal => {
+                self.color_rows(ui, theme, TerminalTokens::SECTION, TerminalTokens::KEYS);
             }
             Tab::Text => self.text_rows(ui, theme),
             Tab::Contrast => self.contrast(ui, theme),

@@ -381,10 +381,13 @@ pub fn command_op(command_line: String, env: Arc<EnvByRepo>) -> Arc<RepoOp<Strin
                 command: &command_line,
                 dir: &entry.path,
                 env: vars,
+                // L'esito si mostra come testo semplice: i colori non servono.
+                force_color: false,
             };
             match command::run(&spec, Some(COMMAND_TIMEOUT), cancel, &command::Output::default()) {
                 Ok(r) => {
-                    let out = r.output;
+                    // Alcuni programmi colorano comunque: le sequenze nel testo semplice sarebbero rumore.
+                    let out = harmonia_core::ansi::strip(&r.output);
                     match r.exit_code {
                         Some(0) => Outcome::Ok(out),
                         Some(code) => Outcome::Failed(format!("{out}\n{}", tr().out_exit_code(code))),

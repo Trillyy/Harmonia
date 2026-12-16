@@ -19,6 +19,8 @@ strings! {
     sec_advanced => "Avanzate", "Advanced";
 
     // Comandi
+    set_force_color => "Output dei comandi a colori", "Colored command output";
+    set_force_color_note => "Chiede ai programmi di colorare l'output anche se non scrivono in un terminale (FORCE_COLOR, CLICOLOR_FORCE, CARGO_TERM_COLOR; per Maven -Dstyle.color=always in MAVEN_OPTS). Altri strumenti possono avere un'opzione propria. I colori vengono dal tema.", "Asks programs to color their output even when not writing to a terminal (FORCE_COLOR, CLICOLOR_FORCE, CARGO_TERM_COLOR; for Maven -Dstyle.color=always in MAVEN_OPTS). Other tools may have their own option. Colors come from the theme.";
     set_global_env_note => "Passate a ogni comando personalizzato, prima di quelle del workspace e del repository, che possono sostituirle.", "Passed to every custom command, before those of the workspace and repository, which can replace them.";
     set_global_env_none => "Nessuna variabile globale.", "No global variables.";
     set_global_env_edit => "Modifica variabili…", "Edit variables…";

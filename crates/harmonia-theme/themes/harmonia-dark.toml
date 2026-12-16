@@ -64,6 +64,24 @@ remote_branch = "$purple"
 tag           = "$yellow"
 stash         = "$fg1"
 
+[terminal]
+black          = "$bg3"
+red            = "$red"
+green          = "$green"
+yellow         = "$yellow"
+blue           = "$blue"
+magenta        = "$purple"
+cyan           = "$cyan"
+white          = "$fg0"
+bright_black   = "$fg1"
+bright_red     = "$red"
+bright_green   = "$green"
+bright_yellow  = "$yellow"
+bright_blue    = "$blue"
+bright_magenta = "$purple"
+bright_cyan    = "$cyan"
+bright_white   = "$fg2"
+
 [graph]
 lanes = ["$blue", "$purple", "$green", "$yellow", "$red", "$cyan", "$orange"]
 head  = "$accent"

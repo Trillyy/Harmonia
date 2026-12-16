@@ -45,6 +45,38 @@ pub struct Spec<'a> {
     pub dir: &'a Path,
     /// Variabili aggiunte (o sostituite) all'ambiente di Harmonia.
     pub env: &'a [(String, String)],
+    /// Chiede ai programmi l'output colorato anche se non scrivono in un terminale ([`COLOR_ENV`]).
+    pub force_color: bool,
+}
+
+/// Variabili che chiedono l'output colorato ai programmi che le conoscono (Node e molti strumenti, `cargo`). Non
+/// compaiono nella traccia e quelle di [`Spec::env`] con lo stesso nome le sostituiscono. Per Maven si aggiungono
+/// opzioni a `MAVEN_OPTS` ([`maven_opts`]).
+pub const COLOR_ENV: [(&str, &str); 3] = [
+    ("FORCE_COLOR", "1"),
+    ("CLICOLOR_FORCE", "1"),
+    ("CARGO_TERM_COLOR", "always"),
+];
+
+/// Opzioni che chiedono a Maven l'output colorato: `style.color` lo accende anche senza terminale,
+/// `jansi.passthrough` impedisce alla libreria della console di toglierlo (su Windows, scrivendo in una pipe).
+const MAVEN_COLOR: &str = "-Dstyle.color=always -Djansi.passthrough=true";
+
+/// `MAVEN_OPTS` con le opzioni del colore aggiunte a quelle esistenti (da `env`, se no da `base`), così vale per
+/// ogni Maven lanciato dal comando, anche da `mvnw` o da uno script. `None` se `style.color` è già impostato: la
+/// scelta dell'utente resta.
+fn maven_opts(env: &[(String, String)], base: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let current = env
+        .iter()
+        .rev()
+        .find(|(name, _)| crate::tools::same_var(name, "MAVEN_OPTS"))
+        .map(|(_, value)| value.clone())
+        .or_else(|| base("MAVEN_OPTS"))
+        .unwrap_or_default();
+    if current.contains("style.color") {
+        return None;
+    }
+    Some(format!("{} {MAVEN_COLOR}", current.trim()).trim().to_owned())
 }
 
 #[cfg(windows)]
@@ -225,10 +257,20 @@ pub fn run(
     output: &Output,
 ) -> Result<CommandResult, CommandError> {
     output.set_header(trace(spec));
-    let mut child = shell(spec.command)
+    let mut shell = shell(spec.command);
+    if spec.force_color {
+        shell.envs(COLOR_ENV);
+    }
+    shell.envs(spec.env.iter().map(|(k, v)| (k, v)));
+    if spec.force_color
+        && let Some(opts) = maven_opts(spec.env, |name| std::env::var(name).ok())
+    {
+        // Dopo le variabili dell'utente: le completa invece di esserne sostituito.
+        shell.env("MAVEN_OPTS", opts);
+    }
+    let mut child = shell
         .current_dir(spec.dir)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -271,4 +313,29 @@ pub fn run(
         output: output.text(),
         truncated: sync::lock(&output.0.tail).truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAVEN_COLOR, maven_opts};
+
+    fn var(name: &str, value: &str) -> (String, String) {
+        (name.to_owned(), value.to_owned())
+    }
+
+    #[test]
+    fn maven_color_is_added_to_existing_options() {
+        assert_eq!(maven_opts(&[], |_| None).as_deref(), Some(MAVEN_COLOR));
+        let system = |_: &str| Some("-Xmx1g".to_owned());
+        assert_eq!(maven_opts(&[], system), Some(format!("-Xmx1g {MAVEN_COLOR}")));
+        // Le variabili di Harmonia vincono su quelle del sistema.
+        let env = [var("MAVEN_OPTS", "-Xmx2g")];
+        assert_eq!(maven_opts(&env, system), Some(format!("-Xmx2g {MAVEN_COLOR}")));
+    }
+
+    #[test]
+    fn a_style_color_chosen_by_the_user_is_kept() {
+        let env = [var("MAVEN_OPTS", "-Dstyle.color=never")];
+        assert_eq!(maven_opts(&env, |_| None), None);
+    }
 }

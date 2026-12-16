@@ -50,7 +50,7 @@ pub struct RepoTools {
 }
 
 /// Nomi di variabile confrontati senza maiuscole su Windows, dove l'ambiente non le distingue (`Path` = `PATH`).
-fn same_var(a: &str, b: &str) -> bool {
+pub(crate) fn same_var(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
     } else {

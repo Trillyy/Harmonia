@@ -9,6 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use egui::RichText;
+use egui::text::LayoutJob;
+use harmonia_core::ansi::{self, Parser, Span};
 use harmonia_core::repo::Cancel;
 use harmonia_i18n::tr;
 use harmonia_theme::Theme;
@@ -37,8 +39,8 @@ struct Run {
     result: Option<Result<CommandResult, CommandError>>,
     /// Il pannello è aperto (chiuso con ×, si riapre al prossimo lancio).
     visible: bool,
-    /// Righe da mostrare e generazione dell'output da cui sono state ricavate.
-    lines: Vec<String>,
+    /// Righe da mostrare, a pezzi con il loro stile, e generazione dell'output da cui sono state ricavate.
+    lines: Vec<Vec<Span>>,
     /// Quante delle prime righe sono traccia del comando e non output, mostrate attenuate.
     header_lines: usize,
     lines_of: Option<u64>,
@@ -50,6 +52,7 @@ impl Run {
         name: String,
         command: String,
         env: Vec<(String, String)>,
+        force_color: bool,
         ctx: &egui::Context,
     ) -> Self {
         let repaint = ctx.clone();
@@ -68,6 +71,7 @@ impl Run {
                     command: &line,
                     dir: &dir,
                     env: &vars,
+                    force_color,
                 };
                 command::run(&spec, None, &stop, &out)
             })
@@ -113,35 +117,23 @@ impl Run {
         if self.lines_of == Some(generation) {
             return;
         }
+        let mut parser = Parser::default();
         self.lines.clear();
-        self.lines.extend(self.output.text().lines().map(clean_line));
+        self.lines
+            .extend(self.output.text().lines().map(|l| line_spans(&mut parser, l)));
         self.header_lines = self.output.header_lines();
         self.lines_of = Some(generation);
     }
 }
 
-/// Riga da mostrare: di una riga riscritta con `\r` (barre di avanzamento) resta l'ultima versione, senza i codici
-/// di colore ANSI.
-fn clean_line(line: &str) -> String {
-    let line = line.trim_end_matches('\r');
-    let line = line.rsplit('\r').next().unwrap_or(line);
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' {
-            // CSI: ESC [ parametri lettera finale.
-            if chars.next() == Some('[') {
-                for c in chars.by_ref() {
-                    if c.is_ascii_alphabetic() {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        out.push(c);
+/// Riga da mostrare, a pezzi con il loro stile: di una riga riscritta con `\r` (barre di avanzamento) resta l'ultima
+/// versione. Anche le versioni scartate passano dal `parser`, perché i colori che impostano valgono dopo.
+fn line_spans(parser: &mut Parser, line: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for part in line.trim_end_matches('\r').split('\r') {
+        spans = parser.line(part);
     }
-    out
+    spans
 }
 
 /// Comandi lanciati sui repository: al più uno in corso per repository.
@@ -172,14 +164,15 @@ impl CommandRuns {
         name: String,
         command: String,
         env: Vec<(String, String)>,
+        force_color: bool,
         ctx: &egui::Context,
     ) {
         if self.is_running(repo) {
             return;
         }
         self.runs.retain(|r| !same_path(&r.repo, repo));
-        self.runs
-            .push(Run::start(repo.to_path_buf(), name, command, env, ctx));
+        let run = Run::start(repo.to_path_buf(), name, command, env, force_color, ctx);
+        self.runs.push(run);
     }
 
     /// Ritira gli esiti arrivati: notifiche da mostrare (tipo, titolo, dettaglio).
@@ -260,7 +253,7 @@ impl CommandRuns {
                             action = Some(PanelAction::Rerun);
                         }
                         if ui.button(tr().tools_copy_output()).clicked() {
-                            ui.ctx().copy_text(run.output.text());
+                            ui.ctx().copy_text(ansi::strip(&run.output.text()));
                         }
                     },
                 );
@@ -294,29 +287,55 @@ impl Drop for CommandRuns {
 
 /// Righe dell'output: monospazio, solo quelle visibili, in fondo finché l'utente non risale. Le prime `header`
 /// (traccia del comando) sono attenuate.
-fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[String], header: usize) {
+fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[Vec<Span>], header: usize) {
     if lines.is_empty() {
         small_label(ui, tr().tools_no_output(), theme.ui.text_muted);
         return;
     }
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
     egui::ScrollArea::both()
         .id_salt("command-output")
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show_rows(ui, row_height, lines.len(), |ui, range| {
-            for (i, line) in range.clone().zip(&lines[range]) {
-                let color = if i < header {
-                    theme.ui.text_muted
-                } else {
-                    theme.ui.text
-                };
-                ui.add(
-                    egui::Label::new(RichText::new(line).monospace().color(color))
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                );
+            for (i, spans) in range.clone().zip(&lines[range]) {
+                let mut job = LayoutJob::default();
+                for span in spans {
+                    let mut format = span_format(theme, span.style, font.clone());
+                    if i < header {
+                        format.color = theme.ui.text_muted;
+                    }
+                    job.append(&span.text, 0.0, format);
+                }
+                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
             }
         });
+}
+
+/// Aspetto di un pezzo di output colorato, con i colori del terminale del tema. Il grassetto non ha un font suo
+/// nel monospazio: schiarisce i colori 0–7 (come i terminali) e rende più forte il colore normale.
+fn span_format(theme: &Theme, style: ansi::Style, font_id: egui::FontId) -> egui::TextFormat {
+    let mut color = match style.fg {
+        Some(i) if style.bold && i < 8 => theme.terminal.ansi(i + 8),
+        Some(i) => theme.terminal.ansi(i),
+        None if style.bold => theme.ui.text_strong,
+        None => theme.ui.text,
+    };
+    if style.dim {
+        color = color.gamma_multiply(0.6);
+    }
+    egui::TextFormat {
+        font_id,
+        color,
+        italics: style.italic,
+        underline: if style.underline {
+            egui::Stroke::new(1.0, color)
+        } else {
+            egui::Stroke::NONE
+        },
+        ..Default::default()
+    }
 }
 
 /// Pulsante premuto nel pannello dell'output.
@@ -384,7 +403,8 @@ impl HarmoniaApp {
             return;
         }
         let env = self.command_env(self.context_workspace(&path), &path);
-        self.command_runs.start(&path, name, command, env, ctx);
+        let color = self.settings.commands.force_color;
+        self.command_runs.start(&path, name, command, env, color, ctx);
         self.center = Center::Repo;
     }
 
@@ -506,7 +526,8 @@ impl HarmoniaApp {
             Some(PanelAction::Rerun) => {
                 if let Some(run) = self.command_runs.find(&path) {
                     let (name, line, env) = (run.name.clone(), run.command.clone(), run.env.clone());
-                    self.command_runs.start(&path, name, line, env, ui.ctx());
+                    let color = self.settings.commands.force_color;
+                    self.command_runs.start(&path, name, line, env, color, ui.ctx());
                 }
             }
         }
@@ -545,12 +566,25 @@ impl HarmoniaApp {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_line;
+    use super::{Parser, line_spans};
+
+    fn text(line: &str) -> String {
+        line_spans(&mut Parser::default(), line)
+            .into_iter()
+            .map(|s| s.text)
+            .collect()
+    }
 
     #[test]
-    fn lines_keep_the_last_rewrite_and_drop_colors() {
-        assert_eq!(clean_line("10%\r50%\r100%"), "100%");
-        assert_eq!(clean_line("ok\r"), "ok");
-        assert_eq!(clean_line("\u{1b}[1;32mBUILD SUCCESS\u{1b}[0m"), "BUILD SUCCESS");
+    fn lines_keep_the_last_rewrite_and_drop_codes() {
+        assert_eq!(text("10%\r50%\r100%"), "100%");
+        assert_eq!(text("ok\r"), "ok");
+        assert_eq!(text("\u{1b}[1;32mBUILD SUCCESS\u{1b}[0m"), "BUILD SUCCESS");
+    }
+
+    #[test]
+    fn a_color_set_in_a_rewritten_part_still_applies() {
+        let spans = line_spans(&mut Parser::default(), "\u{1b}[32m10%\r100%");
+        assert_eq!(spans[0].style.fg, Some(2));
     }
 }

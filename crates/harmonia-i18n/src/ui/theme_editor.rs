@@ -26,6 +26,7 @@ strings! {
     te_tab_ui => "Interfaccia", "Interface";
     te_tab_status_refs => "Stato e ref", "Status and refs";
     te_tab_graph => "Grafo", "Graph";
+    te_tab_terminal => "Terminale", "Terminal";
     te_tab_text => "Testo", "Text";
     te_tab_contrast => "Contrasto", "Contrast";
     te_save_and_use => "Salva e usa", "Save and use";

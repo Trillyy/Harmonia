@@ -289,6 +289,20 @@ impl Default for BulkSettings {
     }
 }
 
+/// Comandi personalizzati lanciati sui repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CommandSettings {
+    /// Chiede ai programmi di colorare l'output anche se non scrivono in un terminale.
+    pub force_color: bool,
+}
+
+impl Default for CommandSettings {
+    fn default() -> Self {
+        Self { force_color: true }
+    }
+}
+
 /// Aggiornamenti dell'app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -328,6 +342,7 @@ pub struct Settings {
     pub diff: DiffSettings,
     pub network: NetworkSettings,
     pub bulk: BulkSettings,
+    pub commands: CommandSettings,
     pub jobs: JobSettings,
     pub updates: UpdateSettings,
     /// Workspace aperto all'ultima chiusura (id).

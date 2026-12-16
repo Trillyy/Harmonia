@@ -296,6 +296,7 @@ fn cancelling_a_command_kills_its_children() {
         command: &line,
         dir: &dir,
         env: &[],
+        force_color: false,
     };
     assert_eq!(
         command::run(&spec, None, &cancel, &output),

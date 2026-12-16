@@ -381,6 +381,9 @@ impl SettingsWindow {
                 }
             }
             Section::Commands => {
+                ui.checkbox(&mut settings.commands.force_color, tr().set_force_color());
+                note(ui, tr().set_force_color_note());
+                ui.add_space(12.0);
                 ui.label(RichText::new(tr().tools_global_title()).strong());
                 note(ui, tr().set_global_env_note());
                 ui.add_space(4.0);

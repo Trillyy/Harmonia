@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use egui::Color32;
 use toml::{Table, Value};
 
-use crate::model::{DiffColors, RefTokens, StatusTokens, Theme, UiTokens};
+use crate::model::{DiffColors, RefTokens, StatusTokens, TerminalTokens, Theme, UiTokens};
 use crate::set::{Origin, ThemeSet, ThemeSource};
 use crate::{Diagnostic, color::contrast_ratio};
 
@@ -221,6 +221,7 @@ pub fn token_color(theme: &Theme, section: &str, key: &str) -> Option<Color32> {
         StatusTokens::SECTION => theme.status.get(key),
         DiffColors::SECTION => theme.diff.colors.get(key),
         RefTokens::SECTION => theme.refs.get(key),
+        TerminalTokens::SECTION => theme.terminal.get(key),
         "graph" if key == "head" => Some(theme.graph.head),
         _ => None,
     }

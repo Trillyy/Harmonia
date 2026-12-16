@@ -151,6 +151,7 @@ file, ricerca nei messaggi.
 | Ti serve | Usa |
 |---|---|
 | Lock di `Mutex` e `RwLock` | `harmonia_core::sync::{lock, read, write}`, mai `.lock().unwrap()` |
+| Colori e stili ANSI nell'output di un comando | `harmonia_core::ansi` (`Parser`, `strip`); colori: `theme.terminal.ansi(i)` |
 | Percorso di un file nel repository | `GitPath` (`display`, `file_name`, `in_dir`), non `String` |
 | Nome di un repository | `RepoHandle::display_name` |
 | Leggere e salvare file TOML | `load_toml`, `save_toml`, `write_atomic` in `harmonia-store` |

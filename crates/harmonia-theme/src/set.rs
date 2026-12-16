@@ -8,7 +8,7 @@ use toml::Table;
 
 use crate::model::{
     Density, DiffColors, DiffTokens, GraphTokens, KNOWN_SECTIONS, RefTokens, ShapeTokens, StatusTokens,
-    Theme, ThemeKind, Typography, UiTokens,
+    TerminalTokens, Theme, ThemeKind, Typography, UiTokens,
 };
 use crate::resolve::Resolver;
 use crate::{BUILTIN, Diagnostic, Level};
@@ -379,6 +379,7 @@ impl ThemeSet {
                 syntax_theme: r.string("diff", "syntax_theme", "base16-ocean.dark"),
             },
             refs: RefTokens::resolve(&mut r),
+            terminal: TerminalTokens::resolve(&mut r),
             graph: GraphTokens {
                 lanes: r.color_list("graph", "lanes"),
                 head: r.color("graph", "head"),

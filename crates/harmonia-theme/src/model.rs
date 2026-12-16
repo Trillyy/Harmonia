@@ -73,6 +73,38 @@ color_group!(
     RefTokens, "refs" { head, local_branch, remote_branch, tag, stash }
 );
 
+color_group!(
+    /// Tavolozza a 16 colori del terminale, per l'output colorato dei comandi.
+    TerminalTokens, "terminal" {
+        black, red, green, yellow, blue, magenta, cyan, white,
+        bright_black, bright_red, bright_green, bright_yellow, bright_blue, bright_magenta, bright_cyan, bright_white,
+    }
+);
+
+impl TerminalTokens {
+    /// Colore ANSI `i` (0–7 normali, 8–15 chiari; oltre, si ricomincia).
+    pub fn ansi(&self, i: u8) -> Color32 {
+        match i % 16 {
+            0 => self.black,
+            1 => self.red,
+            2 => self.green,
+            3 => self.yellow,
+            4 => self.blue,
+            5 => self.magenta,
+            6 => self.cyan,
+            7 => self.white,
+            8 => self.bright_black,
+            9 => self.bright_red,
+            10 => self.bright_green,
+            11 => self.bright_yellow,
+            12 => self.bright_blue,
+            13 => self.bright_magenta,
+            14 => self.bright_cyan,
+            _ => self.bright_white,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiffTokens {
     pub colors: DiffColors,
@@ -196,6 +228,7 @@ pub struct Theme {
     pub status: StatusTokens,
     pub diff: DiffTokens,
     pub refs: RefTokens,
+    pub terminal: TerminalTokens,
     pub graph: GraphTokens,
     pub typography: Typography,
     pub shape: ShapeTokens,
@@ -220,6 +253,7 @@ pub(crate) const KNOWN_SECTIONS: &[(&str, &[&str])] = &[
         ],
     ),
     (RefTokens::SECTION, RefTokens::KEYS),
+    (TerminalTokens::SECTION, TerminalTokens::KEYS),
     ("graph", GraphTokens::KEYS),
     ("typography", Typography::KEYS),
     (ShapeTokens::SECTION, ShapeTokens::KEYS),
