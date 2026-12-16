@@ -2602,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2616,14 +2616,14 @@ dependencies = [
 
 [[package]]
 name = "harmonia-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "insta",
 ]
 
 [[package]]
 name = "harmonia-git"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "gix",
  "harmonia-core",
@@ -2635,7 +2635,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-i18n"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "jiff",
  "sys-locale",
@@ -2643,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-store"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "directories",
  "harmonia-i18n",
@@ -2656,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-syntax"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "egui",
  "harmonia-theme",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-theme"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "egui",
  "harmonia-i18n",
@@ -2679,7 +2679,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-ui"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-update"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cargo-packager-updater",
  "harmonia-i18n",
@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-watch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "notify-debouncer-full",
  "tracing",
@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "harmonia-workspace"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aho-corasick",
  "harmonia-core",
