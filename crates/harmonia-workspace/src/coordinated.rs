@@ -362,25 +362,43 @@ pub fn add_remote_op(
     })
 }
 
-/// Variabili d'ambiente di ogni repo per [`command_op`], già risolte con [`crate::tools::resolve_env`].
-pub type EnvByRepo = Vec<(std::path::PathBuf, Vec<(String, String)>)>;
+/// Dati di un repository per [`command_op`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoSetup {
+    /// Variabili d'ambiente già risolte con [`crate::tools::resolve_env`].
+    pub env: Vec<(String, String)>,
+    /// Comandi propri del repository: sostituiscono quello del workspace con lo stesso nome.
+    pub commands: Vec<crate::CustomCommand>,
+}
+
+/// [`RepoSetup`] di ogni repository, per percorso.
+pub type SetupByRepo = Vec<(std::path::PathBuf, RepoSetup)>;
 
 /// Comando personalizzato: esito `Ok` con l'output se termina con codice 0, altrimenti `Failed` con l'output.
-/// Ogni repo riceve le proprie variabili da `env` (nessuna se il suo percorso non c'è).
-pub fn command_op(command_line: String, env: Arc<EnvByRepo>) -> Arc<RepoOp<String>> {
+/// Ogni repo riceve le proprie variabili da `setup` (nessuna se il suo percorso non c'è). Se il comando è uno di
+/// quelli con nome del workspace (`name`), un repo che ha un comando proprio con lo stesso nome esegue il suo.
+pub fn command_op(
+    command_line: String,
+    name: Option<String>,
+    setup: Arc<SetupByRepo>,
+) -> Arc<RepoOp<String>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
             if let Err(skip) = rules::folder(entry, entry.path.is_dir()) {
                 return skip.into();
             }
-            let vars = env
+            let own = setup
                 .iter()
                 .find(|(path, _)| same_path(path, &entry.path))
-                .map_or(&[][..], |(_, vars)| vars.as_slice());
+                .map(|(_, s)| s);
+            let line = name
+                .as_deref()
+                .and_then(|n| own?.commands.iter().find(|c| c.name == n))
+                .map_or(command_line.as_str(), |c| c.command.as_str());
             let spec = command::Spec {
-                command: &command_line,
+                command: line,
                 dir: &entry.path,
-                env: vars,
+                env: own.map_or(&[][..], |s| s.env.as_slice()),
                 // L'esito si mostra come testo semplice: i colori non servono.
                 force_color: false,
             };

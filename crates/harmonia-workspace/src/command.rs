@@ -21,6 +21,10 @@ use harmonia_i18n::tr;
 /// Output conservato per esecuzione (la coda: di solito contiene l'esito).
 pub const MAX_OUTPUT: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(50);
+/// Attesa dell'output rimasto dopo l'uscita della shell. Un processo lasciato in background (`start /b`, `&`, il
+/// demone di Gradle) eredita stdout e stderr e li tiene aperti: aspettarlo bloccherebbe il comando, e il suo
+/// annullamento, finché vive.
+const DRAIN: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResult {
@@ -181,8 +185,13 @@ impl Output {
             let mut tail = sync::lock(&self.0.tail);
             tail.data.extend_from_slice(bytes);
             if tail.data.len() > MAX_OUTPUT {
+                // Si scarta fino alla fine della riga tagliata: niente mezzi caratteri né mezze sequenze ANSI.
                 let excess = tail.data.len() - MAX_OUTPUT;
-                tail.data.drain(..excess);
+                let cut = tail.data[excess..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(excess, |i| excess + i + 1);
+                tail.data.drain(..cut);
                 tail.truncated = true;
             }
             tail.generation += 1;
@@ -276,7 +285,7 @@ pub fn run(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| CommandError::Spawn(e.to_string()))?;
-    let readers: Vec<_> = [
+    let readers: Vec<std::thread::JoinHandle<()>> = [
         child.stdout.take().map(|s| reader(s, output.clone())),
         child.stderr.take().map(|s| reader(s, output.clone())),
     ]
@@ -305,9 +314,12 @@ pub fn run(
         }
         std::thread::sleep(POLL);
     };
-    for r in readers {
-        let _ = r.join();
+    let drained = Instant::now() + DRAIN;
+    while readers.iter().any(|r| !r.is_finished()) && Instant::now() < drained {
+        std::thread::sleep(Duration::from_millis(10));
     }
+    // I lettori ancora attivi restano staccati: aggiungono all'output quello che il processo in background scrive
+    // e finiscono quando chiude i canali.
     Ok(CommandResult {
         exit_code: status.code(),
         output: output.text(),
@@ -317,7 +329,23 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAVEN_COLOR, maven_opts};
+    use super::{MAVEN_COLOR, MAX_OUTPUT, Output, maven_opts};
+
+    #[test]
+    fn truncation_drops_whole_lines() {
+        let output = Output::default();
+        let line = "\u{1b}[32mriga di output\u{1b}[0m\n";
+        for _ in 0..(MAX_OUTPUT / line.len() + 10) {
+            output.push(line.as_bytes());
+        }
+        let text = output.text();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some(harmonia_i18n::tr().out_output_truncated()));
+        assert!(
+            lines.all(|l| l == line.trim_end()),
+            "nessuna riga tagliata a metà"
+        );
+    }
 
     fn var(name: &str, value: &str) -> (String, String) {
         (name.to_owned(), value.to_owned())

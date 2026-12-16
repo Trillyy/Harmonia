@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use egui::RichText;
 use harmonia_i18n::tr;
 use harmonia_theme::Theme;
-use harmonia_workspace::tools::{check_command_name, check_var_name};
+use harmonia_workspace::tools::{check_command_name, check_var_name, same_var};
 use harmonia_workspace::{CustomCommand, EnvVar, Tools, WorkspaceId};
 
 use crate::widgets::{
@@ -257,8 +257,11 @@ fn env_section(
         // Sostituita se la ridefinisce un livello successivo o quello che si sta modificando.
         let later = &inherited[i + 1..];
         let rows = tools.env.iter().map(|v| {
-            let overridden = env.iter().any(|own| own.name.trim() == v.name)
-                || later.iter().any(|(_, t)| t.env.iter().any(|o| o.name == v.name));
+            // Stesso confronto dell'esecuzione: su Windows `path` sostituisce `PATH`.
+            let overridden = env.iter().any(|own| same_var(own.name.trim(), &v.name))
+                || later
+                    .iter()
+                    .any(|(_, t)| t.env.iter().any(|o| same_var(&o.name, &v.name)));
             (v.name.as_str(), v.value.as_str(), overridden)
         });
         inherited_rows(ui, title, rows, muted);

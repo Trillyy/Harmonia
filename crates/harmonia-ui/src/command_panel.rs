@@ -32,7 +32,6 @@ struct Run {
     /// Nome del comando, o la riga stessa per un comando libero.
     name: String,
     command: String,
-    env: Vec<(String, String)>,
     output: Output,
     cancel: Cancel,
     task: Option<Task<Result<CommandResult, CommandError>>>,
@@ -59,18 +58,12 @@ impl Run {
         let output = Output::new(move || repaint.request_repaint());
         let cancel = Cancel::default();
         let task = {
-            let (dir, line, vars, out, stop) = (
-                repo.clone(),
-                command.clone(),
-                env.clone(),
-                output.clone(),
-                cancel.clone(),
-            );
+            let (dir, line, out, stop) = (repo.clone(), command.clone(), output.clone(), cancel.clone());
             Task::spawn("command", ctx, move || {
                 let spec = command::Spec {
                     command: &line,
                     dir: &dir,
-                    env: &vars,
+                    env: &env,
                     force_color,
                 };
                 command::run(&spec, None, &stop, &out)
@@ -80,7 +73,6 @@ impl Run {
             repo,
             name,
             command,
-            env,
             output,
             cancel,
             task: Some(task),
@@ -301,6 +293,10 @@ fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[Vec<Span>], header: u
         .show_rows(ui, row_height, lines.len(), |ui, range| {
             for (i, spans) in range.clone().zip(&lines[range]) {
                 let mut job = LayoutJob::default();
+                if spans.is_empty() {
+                    // Una riga vuota senza sezioni sarebbe alta zero: sparirebbe e sfaserebbe lo scorrimento.
+                    job.append("", 0.0, span_format(theme, ansi::Style::default(), font.clone()));
+                }
                 for span in spans {
                     let mut format = span_format(theme, span.style, font.clone());
                     if i < header {
@@ -354,12 +350,14 @@ pub enum Dialog {
 }
 
 impl HarmoniaApp {
-    /// Workspace che fa da contesto a `repo`: quello attivo, se lo contiene.
+    /// Workspace da cui `repo` eredita comandi e variabili: quello attivo se lo contiene, altrimenti il primo che
+    /// lo contiene. Lo stesso per la finestra, i menu e l'esecuzione.
     fn context_workspace(&self, repo: &Path) -> Option<&Workspace> {
         self.active_ws
             .as_ref()
             .and_then(|id| self.workspaces.get(id))
             .filter(|w| w.contains(repo))
+            .or_else(|| self.workspaces.workspaces.iter().find(|w| w.contains(repo)))
     }
 
     /// Variabili d'ambiente per un comando in `repo` dentro `workspace`: globali, del workspace, poi del repository.
@@ -443,11 +441,7 @@ impl HarmoniaApp {
             }
             Target::Repo(path) => {
                 let current = self.workspaces.repo_tools(path).cloned().unwrap_or_default();
-                // Il workspace da cui eredita: quello attivo se lo contiene, altrimenti il primo che lo contiene.
-                let ws = self
-                    .context_workspace(path)
-                    .or_else(|| self.workspaces.workspaces.iter().find(|w| w.contains(path)));
-                if let Some(w) = ws {
+                if let Some(w) = self.context_workspace(path) {
                     inherited.push((tr().tools_inherited(&w.name), w.tools.clone()));
                 }
                 let name = harmonia_workspace::RepoEntry::new(path.clone()).name();
@@ -525,7 +519,9 @@ impl HarmoniaApp {
             }
             Some(PanelAction::Rerun) => {
                 if let Some(run) = self.command_runs.find(&path) {
-                    let (name, line, env) = (run.name.clone(), run.command.clone(), run.env.clone());
+                    let (name, line) = (run.name.clone(), run.command.clone());
+                    // Variabili di adesso: possono essere cambiate dopo il primo lancio.
+                    let env = self.command_env(self.context_workspace(&path), &path);
                     let color = self.settings.commands.force_color;
                     self.command_runs.start(&path, name, line, env, color, ui.ctx());
                 }

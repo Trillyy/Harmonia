@@ -50,7 +50,7 @@ pub struct RepoTools {
 }
 
 /// Nomi di variabile confrontati senza maiuscole su Windows, dove l'ambiente non le distingue (`Path` = `PATH`).
-pub(crate) fn same_var(a: &str, b: &str) -> bool {
+pub fn same_var(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
     } else {
@@ -63,12 +63,13 @@ pub(crate) fn same_var(a: &str, b: &str) -> bool {
 /// Ogni `${NOME}` si espande con il valore già risolto della variabile o, se non è definita nei livelli, con
 /// `base` (di solito l'ambiente del processo); un nome sconosciuto diventa vuoto, come in una shell. Una variabile
 /// ridefinita in un livello successivo prende il nuovo valore, che può citare quello precedente
-/// (`PATH = "${JAVA_HOME}/bin:${PATH}"`). Le variabili con nome vuoto si ignorano.
+/// (`PATH = "${JAVA_HOME}/bin:${PATH}"`). Le variabili con un nome non valido ([`check_var_name`]: vuoto, con `=`
+/// o spazi, magari scritto a mano nel file) si ignorano: farebbero fallire l'avvio di ogni comando.
 pub fn resolve_env(levels: &[&[EnvVar]], base: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for var in levels.iter().flat_map(|l| l.iter()) {
         let name = var.name.trim();
-        if name.is_empty() {
+        if check_var_name(name).is_some() {
             continue;
         }
         let value = expand(&var.value, |key| {
@@ -207,8 +208,8 @@ mod tests {
     }
 
     #[test]
-    fn unclosed_reference_and_empty_names_are_kept_or_ignored() {
-        let vars = [var("A", "x${B"), var(" ", "ignored")];
+    fn unclosed_reference_and_invalid_names_are_kept_or_ignored() {
+        let vars = [var("A", "x${B"), var(" ", "ignored"), var("X=Y", "ignored")];
         assert_eq!(
             resolve_env(&[&vars], |_| None),
             [("A".to_owned(), "x${B".to_owned())]

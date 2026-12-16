@@ -701,14 +701,25 @@ impl HarmoniaApp {
         };
         let ws = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id));
         let identity = ws.and_then(|w| w.identity.clone());
-        // Variabili di ogni repo e comandi del workspace, risolti adesso: l'operazione riceve solo dati.
+        // Variabili e comandi propri di ogni repo e comandi del workspace, risolti adesso: l'operazione riceve solo
+        // dati.
         let commands = (kind == bulk_dialog::BulkKind::Command).then(|| {
-            let env = targets
+            let setup = targets
                 .iter()
-                .map(|t| (t.path.clone(), self.command_env(ws, &t.path)))
-                .filter(|(_, vars)| !vars.is_empty())
+                .map(|t| {
+                    let setup = harmonia_workspace::coordinated::RepoSetup {
+                        env: self.command_env(ws, &t.path),
+                        commands: self
+                            .workspaces
+                            .repo_tools(&t.path)
+                            .map(|tools| tools.commands.clone())
+                            .unwrap_or_default(),
+                    };
+                    (t.path.clone(), setup)
+                })
+                .filter(|(_, s)| !s.env.is_empty() || !s.commands.is_empty())
                 .collect();
-            (ws.map(|w| w.tools.commands.clone()).unwrap_or_default(), env)
+            (ws.map(|w| w.tools.commands.clone()).unwrap_or_default(), setup)
         });
         let mut dialog = bulk_dialog::BulkDialog::new(kind, targets, scope, recent)
             .with_remotes(remotes)

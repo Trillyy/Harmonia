@@ -221,12 +221,12 @@ fn custom_commands() {
     let fx = Fixture::new();
     fx.init("r");
     let entry = RepoEntry::new(fx.path("r"));
-    let ok = coordinated::command_op("echo ciao-harmonia".into(), Default::default());
+    let ok = coordinated::command_op("echo ciao-harmonia".into(), None, Default::default());
     assert!(
         matches!(ok(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out) if out.contains("ciao-harmonia"))
     );
 
-    let fail = coordinated::command_op("exit 3".into(), Default::default());
+    let fail = coordinated::command_op("exit 3".into(), None, Default::default());
     assert!(
         matches!(fail(&entry, &Cancel::default(), &mut |_| {}), Outcome::Failed(out) if out.contains("codice di uscita 3"))
     );
@@ -236,7 +236,7 @@ fn custom_commands() {
     } else {
         "sleep 30"
     };
-    let op = coordinated::command_op(long.into(), Default::default());
+    let op = coordinated::command_op(long.into(), None, Default::default());
     let cancel = Cancel::default();
     let c2 = cancel.clone();
     std::thread::spawn(move || {
@@ -258,16 +258,55 @@ fn custom_commands() {
     } else {
         "echo $HARMONIA_TEST_VAR"
     };
-    let env = vec![(
-        fx.path("r"),
-        vec![("HARMONIA_TEST_VAR".to_owned(), "valore-42".to_owned())],
-    )];
-    let with_env = coordinated::command_op(echo.into(), Arc::new(env));
+    let setup = coordinated::RepoSetup {
+        env: vec![("HARMONIA_TEST_VAR".to_owned(), "valore-42".to_owned())],
+        commands: vec![harmonia_workspace::CustomCommand {
+            name: "saluta".into(),
+            command: "echo dal-repo".into(),
+        }],
+    };
+    let setup = Arc::new(vec![(fx.path("r"), setup)]);
+    let with_env = coordinated::command_op(echo.into(), None, Arc::clone(&setup));
     assert!(
         matches!(with_env(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out)
             if out.starts_with(&format!("HARMONIA_TEST_VAR=valore-42\n> {echo}\n"))
                 && out.lines().nth(2).is_some_and(|l| l.trim() == "valore-42")),
         "traccia (variabili, comando) e poi l'output"
+    );
+
+    // Un comando del workspace con nome: il repo che ne ha uno proprio con lo stesso nome esegue il suo.
+    let named = coordinated::command_op("echo dal-workspace".into(), Some("saluta".into()), setup);
+    assert!(
+        matches!(named(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out)
+            if out.contains("dal-repo") && !out.contains("dal-workspace")),
+    );
+}
+
+/// Un processo lasciato in background tiene aperto l'output: il comando finisce lo stesso quando esce la shell.
+#[test]
+fn a_background_child_does_not_keep_the_command_running() {
+    use harmonia_workspace::command::{self, Output, Spec};
+    let fx = Fixture::new();
+    fx.init("r");
+    let dir = fx.path("r");
+    let line = if cfg!(windows) {
+        "start /b ping -n 6 127.0.0.1 > nul & echo fatto"
+    } else {
+        "sleep 5 & echo fatto"
+    };
+    let spec = Spec {
+        command: line,
+        dir: &dir,
+        env: &[],
+        force_color: false,
+    };
+    let started = Instant::now();
+    let result = command::run(&spec, None, &Cancel::default(), &Output::default());
+    assert!(matches!(result, Ok(r) if r.output.contains("fatto")));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
     );
 }
 

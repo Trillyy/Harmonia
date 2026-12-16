@@ -79,37 +79,88 @@ impl Parser {
         spans
     }
 
+    /// Applica i parametri di una sequenza SGR. Sono separati da `;`; un parametro con `:` porta i suoi
+    /// sottoparametri (`38:2::r:g:b`, `4:3`), da leggere a parte per non scambiarli per codici.
     fn sgr(&mut self, params: &str) {
-        let codes: Vec<u16> = params.split([';', ':']).map(|p| p.parse().unwrap_or(0)).collect();
-        let s = &mut self.style;
+        let groups: Vec<&str> = params.split(';').collect();
+        let number = |g: &str| g.parse::<u16>().unwrap_or(0);
         let mut i = 0;
-        while i < codes.len() {
-            match codes[i] {
-                0 => *s = Style::default(),
-                1 => s.bold = true,
-                2 => s.dim = true,
-                3 => s.italic = true,
-                4 => s.underline = true,
-                22 => {
-                    s.bold = false;
-                    s.dim = false;
-                }
-                23 => s.italic = false,
-                24 => s.underline = false,
-                n @ 30..=37 => s.fg = Some(n as u8 - 30),
-                39 => s.fg = None,
-                n @ 90..=97 => s.fg = Some(n as u8 - 90 + 8),
-                // Colore esteso: 38;5;n oppure 38;2;r;g;b. Per lo sfondo (48) si saltano solo i parametri.
-                code @ (38 | 48) => {
-                    let (color, used) = extended(&codes[i + 1..]);
-                    if code == 38 && color.is_some() {
-                        s.fg = color;
+        while i < groups.len() {
+            if groups[i].contains(':') {
+                self.sgr_colon(groups[i]);
+            } else {
+                match number(groups[i]) {
+                    // Colore esteso: 38;5;n oppure 38;2;r;g;b. Per lo sfondo (48) si saltano solo i parametri.
+                    code @ (38 | 48) => {
+                        let rest: Vec<u16> = groups[i + 1..].iter().map(|g| number(g)).collect();
+                        let (color, used) = extended(&rest);
+                        if code == 38 && color.is_some() {
+                            self.style.fg = color;
+                        }
+                        i += used;
                     }
-                    i += used;
+                    code => self.code(code),
                 }
-                _ => {}
             }
             i += 1;
+        }
+    }
+
+    /// Un parametro con sottoparametri: `38:5:n`, `38:2:[spazio colore]:r:g:b`, `4:n` (tipo di sottolineatura).
+    fn sgr_colon(&mut self, group: &str) {
+        let sub: Vec<Option<u16>> = group.split(':').map(|p| p.parse().ok()).collect();
+        let byte = |i: usize| {
+            sub.get(i)
+                .copied()
+                .flatten()
+                .map(|v| u8::try_from(v).unwrap_or(u8::MAX))
+        };
+        match sub.first().copied().flatten() {
+            Some(code @ (38 | 48)) => {
+                let color = match byte(1) {
+                    Some(5) => byte(2).map(from_256),
+                    // Con lo spazio colore (anche vuoto) r, g, b partono dal quarto.
+                    Some(2) if sub.len() >= 6 => Some(nearest(
+                        byte(3).unwrap_or(0),
+                        byte(4).unwrap_or(0),
+                        byte(5).unwrap_or(0),
+                    )),
+                    Some(2) => Some(nearest(
+                        byte(2).unwrap_or(0),
+                        byte(3).unwrap_or(0),
+                        byte(4).unwrap_or(0),
+                    )),
+                    _ => None,
+                };
+                if code == 38 && color.is_some() {
+                    self.style.fg = color;
+                }
+            }
+            Some(4) => self.style.underline = byte(1) != Some(0),
+            Some(code) => self.code(code),
+            None => {}
+        }
+    }
+
+    /// Un codice SGR semplice.
+    fn code(&mut self, code: u16) {
+        let s = &mut self.style;
+        match code {
+            0 => *s = Style::default(),
+            1 => s.bold = true,
+            2 => s.dim = true,
+            3 => s.italic = true,
+            4 => s.underline = true,
+            22 => {
+                s.bold = false;
+                s.dim = false;
+            }
+            23 => s.italic = false,
+            24 => s.underline = false,
+            n @ 30..=37 => s.fg = Some(n as u8 - 30),
+            39 => s.fg = None,
+            n @ 90..=97 => s.fg = Some(n as u8 - 90 + 8),
+            _ => {}
         }
     }
 }
@@ -241,6 +292,17 @@ mod tests {
                 ..Style::default()
             }
         );
+    }
+
+    #[test]
+    fn colon_subparameters_are_not_codes() {
+        let mut p = Parser::default();
+        // Spazio colore vuoto: r, g, b sono gli ultimi tre; l'1 finale non è un grassetto.
+        let style = p.line("\u{1b}[38:2::0:200:1mx")[0].style;
+        assert_eq!((style.fg, style.bold), (Some(2), false));
+        assert_eq!(p.line("\u{1b}[0;38:5:196mx")[0].style.fg, Some(9));
+        assert!(p.line("\u{1b}[4:3mx")[0].style.underline);
+        assert!(!p.line("\u{1b}[4:0mx")[0].style.underline);
     }
 
     #[test]

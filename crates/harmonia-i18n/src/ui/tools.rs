@@ -91,6 +91,14 @@ impl Tr {
     }
 
     /// Variabili impostate per un'operazione di massa: `Variabili: JAVA_HOME, PATH`.
+    pub fn tools_repo_overrides(self, name: &str, repos: usize) -> String {
+        choose!(
+            self,
+            format!("«{name}»: {repos} repo eseguono un loro comando con lo stesso nome"),
+            format!("\"{name}\": {repos} repos run their own command with the same name")
+        )
+    }
+
     pub fn tools_env_applied(self, names: &str) -> String {
         choose!(
             self,

@@ -17,7 +17,7 @@ use harmonia_theme::Theme;
 use harmonia_workspace::CustomCommand;
 use harmonia_workspace::RepoEntry;
 use harmonia_workspace::bulk::RepoOp;
-use harmonia_workspace::coordinated::{self, EnvByRepo};
+use harmonia_workspace::coordinated::{self, SetupByRepo};
 use harmonia_workspace::model::Identity;
 use harmonia_workspace::ops::RepoSnapshot;
 use harmonia_workspace::rules::{self, CheckoutFrom, MissingBranch, PushTo, Skip};
@@ -127,8 +127,8 @@ pub struct BulkDialog {
     recent_commands: Vec<String>,
     /// Comandi salvati del workspace, da scegliere al posto di scriverne uno.
     saved_commands: Vec<CustomCommand>,
-    /// Variabili d'ambiente di ogni repo per «Esegui comando».
-    env: Arc<EnvByRepo>,
+    /// Variabili d'ambiente e comandi propri di ogni repo per «Esegui comando».
+    setup: Arc<SetupByRepo>,
     url_template: String,
     fetch_after: bool,
     remote: Option<String>,
@@ -188,7 +188,7 @@ impl BulkDialog {
             command: recent_commands.first().cloned().unwrap_or_default(),
             recent_commands,
             saved_commands: Vec::new(),
-            env: Arc::default(),
+            setup: Arc::default(),
             url_template: String::new(),
             fetch_after: true,
             remote: None,
@@ -236,11 +236,20 @@ impl BulkDialog {
         }
     }
 
-    /// Comandi salvati del workspace e variabili d'ambiente di ogni repo, per «Esegui comando».
-    pub fn with_commands(mut self, saved: Vec<CustomCommand>, env: EnvByRepo) -> Self {
+    /// Comandi salvati del workspace e, per ogni repo, variabili d'ambiente e comandi propri, per «Esegui comando».
+    pub fn with_commands(mut self, saved: Vec<CustomCommand>, setup: SetupByRepo) -> Self {
         self.saved_commands = saved;
-        self.env = Arc::new(env);
+        self.setup = Arc::new(setup);
         self
+    }
+
+    /// Nome del comando salvato del workspace che si sta per eseguire, se il campo ne contiene uno.
+    fn saved_name(&self) -> Option<&str> {
+        let line = self.command.trim();
+        self.saved_commands
+            .iter()
+            .find(|c| c.command.trim() == line)
+            .map(|c| c.name.as_str())
     }
 
     /// Comando proposto nel campo (scelto da un menu).
@@ -583,14 +592,24 @@ impl BulkDialog {
                         });
                 }
                 let mut names: Vec<&str> = self
-                    .env
+                    .setup
                     .iter()
-                    .flat_map(|(_, vars)| vars.iter().map(|(n, _)| n.as_str()))
+                    .flat_map(|(_, s)| s.env.iter().map(|(n, _)| n.as_str()))
                     .collect();
                 names.sort_unstable();
                 names.dedup();
                 if !names.is_empty() {
                     ui.label(RichText::new(tr().tools_env_applied(&names.join(", "))).small());
+                }
+                if let Some(name) = self.saved_name() {
+                    let own = self
+                        .setup
+                        .iter()
+                        .filter(|(_, s)| s.commands.iter().any(|c| c.name == name))
+                        .count();
+                    if own > 0 {
+                        ui.label(RichText::new(tr().tools_repo_overrides(name, own)).small());
+                    }
                 }
                 warn(ui, tr().bulk_command_warning());
             }
@@ -679,7 +698,11 @@ impl BulkDialog {
                 let cmd = self.command.trim().to_owned();
                 (
                     tr().bulk_label_command(&cmd),
-                    coordinated::command_op(cmd.clone(), Arc::clone(&self.env)),
+                    coordinated::command_op(
+                        cmd.clone(),
+                        self.saved_name().map(str::to_owned),
+                        Arc::clone(&self.setup),
+                    ),
                     Some(cmd),
                 )
             }
