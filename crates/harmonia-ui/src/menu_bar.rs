@@ -84,6 +84,28 @@ fn fetch_from_menu(ui: &mut egui::Ui, chosen: &mut Option<C>, enabled: bool, rem
     });
 }
 
+/// Logo dell'applicazione per la finestra «Informazioni», o `None` se l'immagine non si decodifica.
+///
+/// Si decodifica alla prima apertura e la texture resta nella memoria di egui: le aperture successive non
+/// rifanno il lavoro.
+fn about_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("about-logo");
+    if let Some(logo) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(logo);
+    }
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../app/icons/128x128.png"))
+        .inspect_err(|e| tracing::warn!("logo non decodificabile: {e}"))
+        .ok()?;
+    let size = [
+        usize::try_from(icon.width).ok()?,
+        usize::try_from(icon.height).ok()?,
+    ];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+    let logo = ctx.load_texture("about-logo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, logo.clone()));
+    Some(logo)
+}
+
 impl HarmoniaApp {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -493,8 +515,18 @@ impl HarmoniaApp {
                     answer
                 }
                 AppDialog::About => {
-                    ui.heading("Harmonia");
-                    ui.label(tr().about_version(env!("CARGO_PKG_VERSION")));
+                    ui.horizontal(|ui| {
+                        if let Some(logo) = about_logo(ui.ctx()) {
+                            ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(64.0, 64.0)));
+                            ui.add_space(8.0);
+                        }
+                        ui.vertical(|ui| {
+                            ui.add_space(8.0);
+                            ui.heading("Harmonia");
+                            ui.label(tr().about_version(env!("CARGO_PKG_VERSION")));
+                        });
+                    });
+                    ui.add_space(4.0);
                     ui.label(tr().about_text());
                     ui.label(RichText::new(tr().about_license()).small());
                     ui.add_space(8.0);
