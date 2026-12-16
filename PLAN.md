@@ -56,7 +56,7 @@ N microservizi deve aprire N tab, fare N fetch, creare N branch con lo stesso no
 | **Ricerca cross-repo** | Cerca commit per messaggio/autore/SHA/ID ticket in tutti i repo del workspace |
 | **Timeline unificata** | Vista cronologica dei commit di tutti i repo del workspace (utile per capire "cosa è cambiato ieri") |
 | **Profili per workspace** | Identità git (nome/email), comandi custom |
-| **Comandi custom** | Script utente eseguibili su ogni repo (es. `cargo build`, `mvn test`) con output aggregato |
+| **Comandi custom** | Script utente eseguibili su ogni repo (es. `cargo build`, `mvn test`) con output aggregato. Comandi con nome e variabili d'ambiente (`JAVA_HOME`, `PATH = ${JAVA_HOME}/bin:${PATH}`) per workspace e per repo: il repo eredita dal workspace e sovrascrive. Su un repo l'output è in un pannello in tempo reale; sul workspace passano dal report di massa |
 | **Manifest** | File `harmonia.toml` versionabile che descrive il workspace (repo, URL, branch di default), così un team può condividerlo |
 
 Ogni operazione di massa produce un **report per repo** (✅ ok, ⚠️ skip con motivo, ❌ errore con dettaglio) e non si
@@ -275,6 +275,10 @@ path   = "services/orders"
 branch = "develop"
 tags   = ["core"]
 ```
+
+Comandi personalizzati e variabili d'ambiente **non** stanno nel manifest: dipendono dalla macchina (percorsi del JDK,
+di Maven…) e si salvano in `workspaces.toml`, dentro ogni `[[workspace]]` (`env`, `commands`) e, per i repo, in
+`[[repo_tools]]` con il percorso.
 
 ---
 

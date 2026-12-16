@@ -8,12 +8,13 @@ use std::path::PathBuf;
 use egui::RichText;
 use harmonia_i18n::tr;
 use harmonia_store::ThemeMode;
-use harmonia_workspace::{RepoEntry, manifest};
+use harmonia_workspace::{CustomCommand, RepoEntry, manifest};
 
 use crate::HarmoniaApp;
 use crate::browse::{self, Pick};
 use crate::command_palette::Command as C;
 use crate::shortcuts::Action;
+use crate::tools_window::Target;
 use crate::widgets::{Answer, closes, first_field, menu_item, modal, submit_row};
 use crate::workspace_panel::{IdentityChoice, PanelRequest, identity_menu, theme_menu};
 
@@ -84,6 +85,64 @@ fn fetch_from_menu(ui: &mut egui::Ui, chosen: &mut Option<C>, enabled: bool, rem
     });
 }
 
+/// Di chi sono i comandi offerti da [`command_items`].
+pub(crate) enum CommandScope {
+    /// Repository aperto: i comandi si lanciano lì; `running` se uno è già in corso.
+    Repo {
+        path: PathBuf,
+        commands: Vec<CustomCommand>,
+        running: bool,
+    },
+    /// Workspace attivo: i comandi si lanciano su tutti i repo, passando dalla finestra di massa.
+    Workspace {
+        id: harmonia_workspace::WorkspaceId,
+        commands: Vec<CustomCommand>,
+    },
+}
+
+/// Voci per lanciare i comandi configurati, un comando scritto al momento e la gestione di comandi e variabili.
+/// Per un repository con un comando in corso, quelle che lanciano sono spente con il motivo. Usate dal menu
+/// Repository e dal pulsante «Comandi» della toolbar.
+pub(crate) fn command_items(ui: &mut egui::Ui, chosen: &mut Option<C>, scope: CommandScope) {
+    let (commands, busy) = match &scope {
+        CommandScope::Repo {
+            commands, running, ..
+        } => (commands.as_slice(), running.then(|| tr().tools_busy())),
+        CommandScope::Workspace { commands, .. } => (commands.as_slice(), None),
+    };
+    if commands.is_empty() {
+        ui.label(RichText::new(tr().tools_none()).small());
+    }
+    for command in commands {
+        if menu_item(ui, &command.name, busy, Some(&command.command)) {
+            *chosen = Some(match scope {
+                CommandScope::Repo { .. } => C::Run(command.clone()),
+                CommandScope::Workspace { .. } => C::RunOnAll(command.command.clone()),
+            });
+        }
+    }
+    ui.separator();
+    match scope {
+        CommandScope::Repo { path, .. } => {
+            if menu_item(ui, tr().tools_free_command(), busy, None) {
+                *chosen = Some(C::RunFree);
+            }
+            if menu_item(ui, tr().tools_menu(), None, None) {
+                *chosen = Some(C::EditTools(Target::Repo(path)));
+            }
+        }
+        CommandScope::Workspace { id, .. } => {
+            let free = format!("{}…", crate::bulk_dialog::BulkKind::Command.title());
+            if menu_item(ui, free, None, None) {
+                *chosen = Some(C::Bulk(crate::bulk_dialog::BulkKind::Command));
+            }
+            if menu_item(ui, tr().tools_menu(), None, None) {
+                *chosen = Some(C::EditTools(Target::Workspace(id)));
+            }
+        }
+    }
+}
+
 /// Logo dell'applicazione per la finestra «Informazioni», o `None` se l'immagine non si decodifica.
 ///
 /// Si decodifica alla prima apertura e la texture resta nella memoria di egui: le aperture successive non
@@ -114,11 +173,20 @@ impl HarmoniaApp {
         let state = self.command_state();
         let ws = self.active_ws.clone();
         let mut chosen: Option<C> = None;
-        let remote_choices = if egui::Popup::is_any_open(&ctx) {
+        // Solo a menu aperto: con i menu chiusi non servono.
+        let menu_open = egui::Popup::is_any_open(&ctx);
+        let remote_choices = if menu_open {
             self.fetch_remote_choices()
         } else {
             Vec::new()
         };
+        let repo_commands = if menu_open {
+            self.repo_commands()
+        } else {
+            Vec::new()
+        };
+        let command_running = self.repo_command_running();
+        let open_repo = self.repo.as_ref().map(|r| r.path().to_path_buf());
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(tr().menu_file(), |ui| {
                 let c = &mut chosen;
@@ -345,6 +413,17 @@ impl HarmoniaApp {
                     self.repo.is_some(),
                     C::OpenRepoFolder,
                 );
+                if let Some(path) = open_repo {
+                    ui.separator();
+                    ui.menu_button(tr().tools_run_menu(), |ui| {
+                        let scope = CommandScope::Repo {
+                            path,
+                            commands: repo_commands,
+                            running: command_running,
+                        };
+                        command_items(ui, c, scope);
+                    });
+                }
             });
             ui.menu_button(tr().menu_workspace(), |ui| {
                 let Some(id) = ws.clone() else {
@@ -377,11 +456,25 @@ impl HarmoniaApp {
                     state.can_bulk,
                     C::Action(Action::Push),
                 );
+                let saved = self
+                    .workspaces
+                    .get(&id)
+                    .map(|w| w.tools.commands.as_slice())
+                    .unwrap_or_default();
                 ui.add_enabled_ui(state.can_bulk, |ui| {
                     ui.menu_button(tr().menu_bulk(), |ui| {
                         for kind in crate::bulk_dialog::BulkKind::MENU {
                             if menu_item(ui, kind.title(), None, None) {
                                 chosen = Some(C::Bulk(kind));
+                            }
+                        }
+                        if !saved.is_empty() {
+                            ui.separator();
+                        }
+                        for command in saved {
+                            let label = tr().tools_palette_run_all(&command.name);
+                            if menu_item(ui, label, None, Some(&command.command)) {
+                                chosen = Some(C::RunOnAll(command.command.clone()));
                             }
                         }
                     });
@@ -419,6 +512,14 @@ impl HarmoniaApp {
                     "",
                     true,
                     C::Panel(PanelRequest::Rename(id.clone())),
+                );
+                item(
+                    ui,
+                    c,
+                    tr().tools_menu(),
+                    "",
+                    true,
+                    C::EditTools(Target::Workspace(id.clone())),
                 );
                 let shown = self.workspaces.get(&id);
                 let theme = shown.and_then(|w| w.theme.as_deref());

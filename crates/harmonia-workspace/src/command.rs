@@ -1,19 +1,20 @@
-//! Comandi personalizzati eseguiti in ogni repo (`cargo build`, `mvn test`, `npm ci`…), con output raccolto.
+//! Comandi personalizzati eseguiti in un repo (`cargo build`, `mvn test`, `npm ci`…), con output raccolto.
 //!
 //! Il comando passa dalla shell del sistema (`cmd /C` su Windows, `sh -c` altrove) con la cartella del repo come
-//! cartella di lavoro. Output (stdout e stderr insieme) limitato alle ultime [`MAX_OUTPUT`] byte; annullabile;
-//! su Windows senza finestra di console.
+//! cartella di lavoro e le variabili d'ambiente risolte da [`crate::tools::resolve_env`]. Output (stdout e stderr
+//! insieme) limitato alle ultime [`MAX_OUTPUT`] byte e leggibile mentre il comando gira ([`Output`]); annullabile,
+//! terminando anche i processi avviati dal comando; su Windows senza finestra di console.
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use harmonia_core::repo::Cancel;
 use harmonia_core::sync;
 
-/// Output conservato per repo (la coda: di solito contiene l'esito).
+/// Output conservato per esecuzione (la coda: di solito contiene l'esito).
 pub const MAX_OUTPUT: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(50);
 
@@ -32,73 +33,168 @@ pub enum CommandError {
     Timeout(u64),
 }
 
+/// Cosa eseguire e dove.
+#[derive(Debug, Clone, Copy)]
+pub struct Spec<'a> {
+    pub command: &'a str,
+    pub dir: &'a Path,
+    /// Variabili aggiunte (o sostituite) all'ambiente di Harmonia.
+    pub env: &'a [(String, String)],
+}
+
+#[cfg(windows)]
+fn no_window(c: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    c.creation_flags(CREATE_NO_WINDOW);
+}
+
 fn shell(command: &str) -> Command {
     if cfg!(windows) {
         let mut c = Command::new("cmd");
         c.args(["/D", "/S", "/C", command]);
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            c.creation_flags(CREATE_NO_WINDOW);
-        }
+        no_window(&mut c);
         c
     } else {
         let mut c = Command::new("sh");
         c.args(["-c", command]);
+        // Un gruppo di processi proprio: annullando si termina il gruppo intero, non solo `sh`.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            c.process_group(0);
+        }
         c
     }
 }
 
-/// Coda limitata dell'output, condivisa tra i lettori di stdout e stderr.
+/// Termina il processo e quelli che ha avviato (`mvn` → `java`), poi lo attende.
+fn kill_tree(child: &mut Child) {
+    let pid = child.id().to_string();
+    let mut killer = if cfg!(windows) {
+        let mut c = Command::new("taskkill");
+        c.args(["/T", "/F", "/PID", &pid]);
+        #[cfg(windows)]
+        no_window(&mut c);
+        c
+    } else {
+        let mut c = Command::new("kill");
+        c.args(["-KILL", "--", &format!("-{pid}")]);
+        c
+    };
+    let killed = killer
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !killed {
+        // Ripiego: almeno la shell.
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
 #[derive(Default)]
 struct Tail {
     data: Vec<u8>,
     truncated: bool,
+    /// Cresce a ogni blocco ricevuto: chi mostra l'output rilegge il testo solo quando cambia.
+    generation: u64,
 }
 
-impl Tail {
-    fn push(&mut self, bytes: &[u8]) {
-        self.data.extend_from_slice(bytes);
-        if self.data.len() > MAX_OUTPUT {
-            let excess = self.data.len() - MAX_OUTPUT;
-            self.data.drain(..excess);
-            self.truncated = true;
-        }
+struct Shared {
+    tail: Mutex<Tail>,
+    on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+/// Coda limitata dell'output di un comando, scritta dai lettori di stdout e stderr e leggibile mentre il comando
+/// gira. Le copie condividono lo stesso contenuto.
+#[derive(Clone)]
+pub struct Output(Arc<Shared>);
+
+impl std::fmt::Debug for Output {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Output")
+            .field("generation", &self.generation())
+            .finish_non_exhaustive()
     }
 }
 
-fn reader(mut source: impl Read + Send + 'static, tail: Arc<Mutex<Tail>>) -> std::thread::JoinHandle<()> {
+impl Default for Output {
+    fn default() -> Self {
+        Self::new(|| {})
+    }
+}
+
+impl Output {
+    /// Output vuoto; `on_change` è chiamata (dal thread di lettura) a ogni blocco ricevuto, per ridisegnare.
+    pub fn new(on_change: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Arc::new(Shared {
+            tail: Mutex::new(Tail::default()),
+            on_change: Box::new(on_change),
+        }))
+    }
+
+    fn push(&self, bytes: &[u8]) {
+        {
+            let mut tail = sync::lock(&self.0.tail);
+            tail.data.extend_from_slice(bytes);
+            if tail.data.len() > MAX_OUTPUT {
+                let excess = tail.data.len() - MAX_OUTPUT;
+                tail.data.drain(..excess);
+                tail.truncated = true;
+            }
+            tail.generation += 1;
+        }
+        (self.0.on_change)();
+    }
+
+    /// Numero di blocchi ricevuti finora: se non cambia, il testo è lo stesso.
+    pub fn generation(&self) -> u64 {
+        sync::lock(&self.0.tail).generation
+    }
+
+    /// Testo ricevuto finora (UTF-8 non valido sostituito) e se l'inizio è stato scartato.
+    pub fn text(&self) -> (String, bool) {
+        let tail = sync::lock(&self.0.tail);
+        (String::from_utf8_lossy(&tail.data).into_owned(), tail.truncated)
+    }
+}
+
+fn reader(mut source: impl Read + Send + 'static, output: Output) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
         while let Ok(n) = source.read(&mut buf) {
             if n == 0 {
                 break;
             }
-            sync::lock(&tail).push(&buf[..n]);
+            output.push(&buf[..n]);
         }
     })
 }
 
-/// Esegue `command` in `dir`. Termina il processo se `cancel` scatta o dopo `timeout`.
+/// Esegue il comando di `spec` scrivendo l'output in `output`. Termina il comando e i processi che ha avviato se
+/// `cancel` scatta o dopo `timeout` (`None`: nessun limite, solo l'annullamento).
 pub fn run(
-    command: &str,
-    dir: &Path,
-    timeout: Duration,
+    spec: &Spec<'_>,
+    timeout: Option<Duration>,
     cancel: &Cancel,
+    output: &Output,
 ) -> Result<CommandResult, CommandError> {
-    let mut child = shell(command)
-        .current_dir(dir)
+    let mut child = shell(spec.command)
+        .current_dir(spec.dir)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| CommandError::Spawn(e.to_string()))?;
-    let tail = Arc::new(Mutex::new(Tail::default()));
     let readers: Vec<_> = [
-        child.stdout.take().map(|s| reader(s, Arc::clone(&tail))),
-        child.stderr.take().map(|s| reader(s, Arc::clone(&tail))),
+        child.stdout.take().map(|s| reader(s, output.clone())),
+        child.stderr.take().map(|s| reader(s, output.clone())),
     ]
     .into_iter()
     .flatten()
@@ -106,17 +202,21 @@ pub fn run(
 
     let started = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| CommandError::Spawn(e.to_string()))? {
-            break status;
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                kill_tree(&mut child);
+                return Err(CommandError::Spawn(e.to_string()));
+            }
         }
-        if cancel.is_cancelled() || started.elapsed() > timeout {
-            // Nota: su Windows `kill` termina `cmd`, non sempre i processi che ha avviato.
-            let _ = child.kill();
-            let _ = child.wait();
+        let expired = timeout.is_some_and(|t| started.elapsed() > t);
+        if cancel.is_cancelled() || expired {
+            kill_tree(&mut child);
             return Err(if cancel.is_cancelled() {
                 CommandError::Cancelled
             } else {
-                CommandError::Timeout(timeout.as_secs())
+                CommandError::Timeout(timeout.map_or(0, |t| t.as_secs()))
             });
         }
         std::thread::sleep(POLL);
@@ -124,10 +224,10 @@ pub fn run(
     for r in readers {
         let _ = r.join();
     }
-    let tail = std::mem::take(&mut *sync::lock(&tail));
+    let (text, truncated) = output.text();
     Ok(CommandResult {
         exit_code: status.code(),
-        output: String::from_utf8_lossy(&tail.data).into_owned(),
-        truncated: tail.truncated,
+        output: text,
+        truncated,
     })
 }

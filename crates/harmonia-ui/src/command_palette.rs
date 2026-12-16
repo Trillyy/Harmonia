@@ -51,6 +51,14 @@ pub enum Command {
     EditGitignore,
     ApplyPatch,
     OpenRepoFolder,
+    /// Comando personalizzato da lanciare nel repository aperto.
+    Run(harmonia_workspace::CustomCommand),
+    /// Finestra per lanciare un comando scritto al momento nel repository aperto.
+    RunFree,
+    /// Finestra di comandi e variabili di un workspace o di un repository.
+    EditTools(crate::tools_window::Target),
+    /// «Esegui comando» di massa con questo comando già scritto.
+    RunOnAll(String),
     OpenLogs,
     CheckUpdates,
     About,

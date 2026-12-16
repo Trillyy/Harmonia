@@ -16,6 +16,7 @@ use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manif
 use crate::browse::Pick;
 use crate::task::Task;
 use crate::text_menu::TextMenuExt;
+use crate::tools_window;
 use crate::widgets::{Answer, answer_row, closes, first_field, menu_item, modal, small_label, submit_row};
 
 /// Esito dell'ultima ricerca o rimozione. Sparisce da solo: più tardi non dice più niente di attuale.
@@ -61,6 +62,8 @@ pub enum PanelAction {
     Identity(WorkspaceId),
     /// Togliere l'identità ricordata dal workspace.
     ForgetIdentity(WorkspaceId),
+    /// Aprire comandi e variabili di un workspace o di un repository.
+    EditTools(tools_window::Target),
 }
 
 #[derive(Debug)]
@@ -464,6 +467,11 @@ impl WorkspacePanel {
                                 if menu_item(ui, tr().ws_rename_menu(), None, None) {
                                     self.request(PanelRequest::Rename(ws.id.clone()), list);
                                 }
+                                if menu_item(ui, tr().tools_menu(), None, None) {
+                                    actions.push(PanelAction::EditTools(tools_window::Target::Workspace(
+                                        ws.id.clone(),
+                                    )));
+                                }
                                 if let Some(t) = theme_menu(ui, themes, ws.theme.as_deref()) {
                                     actions.push(PanelAction::SetTheme(ws.id.clone(), t));
                                 }
@@ -496,6 +504,11 @@ impl WorkspacePanel {
                                     actions.push(PanelAction::OpenRepo(ws.id.clone(), repo.clone()));
                                 }
                                 response.context_menu(|ui| {
+                                    if menu_item(ui, tr().tools_menu(), None, None) {
+                                        actions.push(PanelAction::EditTools(tools_window::Target::Repo(
+                                            repo.path.clone(),
+                                        )));
+                                    }
                                     if menu_item(ui, tr().ws_remove_repo(), None, None) {
                                         remove = Some((ws.id.clone(), repo.path.clone()));
                                     }
@@ -570,6 +583,11 @@ impl WorkspacePanel {
                             });
                             if menu_item(ui, tr().single_convert(), None, None) {
                                 edit = Some(SingleEdit::Convert(single.path.clone()));
+                            }
+                            if menu_item(ui, tr().tools_menu(), None, None) {
+                                actions.push(PanelAction::EditTools(tools_window::Target::Repo(
+                                    single.path.clone(),
+                                )));
                             }
                             ui.separator();
                             if menu_item(ui, tr().single_remove(), None, None) {

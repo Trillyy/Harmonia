@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::tools::Tools;
+
 /// Identificativo stabile di un workspace (non cambia rinominandolo).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -106,6 +108,9 @@ pub struct Workspace {
     /// di massa e in quelli clonati nel workspace. Personale: non va nel manifest condiviso.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<Identity>,
+    /// Comandi e variabili d'ambiente che valgono per tutti i repo del workspace.
+    #[serde(default, flatten)]
+    pub tools: Tools,
     #[serde(default, rename = "repo")]
     pub repos: Vec<RepoEntry>,
 }
@@ -117,6 +122,7 @@ impl Workspace {
             name: name.into(),
             theme: None,
             identity: None,
+            tools: Tools::default(),
             repos: Vec::new(),
         }
     }

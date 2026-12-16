@@ -7,6 +7,9 @@ use crate::{Tr, choose, strings};
 strings! {
     err_no_home_dir => "impossibile determinare la cartella dell'utente", "cannot determine the user's home folder";
     out_cancelled => "annullato", "cancelled";
+    tools_name_empty => "il nome è vuoto", "the name is empty";
+    tools_var_name_invalid => "il nome di una variabile non può contenere spazi né «=»", "a variable name cannot contain spaces or \"=\"";
+    tools_command_duplicate => "c'è già un comando con questo nome", "a command with this name already exists";
     out_missing_folder => "cartella mancante", "folder missing";
     out_missing_to_clone => "da clonare (cartella mancante)", "to clone (folder missing)";
     out_no_remote => "nessun remote configurato", "no remote configured";

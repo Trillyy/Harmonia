@@ -221,12 +221,12 @@ fn custom_commands() {
     let fx = Fixture::new();
     fx.init("r");
     let entry = RepoEntry::new(fx.path("r"));
-    let ok = coordinated::command_op("echo ciao-harmonia".into());
+    let ok = coordinated::command_op("echo ciao-harmonia".into(), Default::default());
     assert!(
         matches!(ok(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out) if out.contains("ciao-harmonia"))
     );
 
-    let fail = coordinated::command_op("exit 3".into());
+    let fail = coordinated::command_op("exit 3".into(), Default::default());
     assert!(
         matches!(fail(&entry, &Cancel::default(), &mut |_| {}), Outcome::Failed(out) if out.contains("codice di uscita 3"))
     );
@@ -236,7 +236,7 @@ fn custom_commands() {
     } else {
         "sleep 30"
     };
-    let op = coordinated::command_op(long.into());
+    let op = coordinated::command_op(long.into(), Default::default());
     let cancel = Cancel::default();
     let c2 = cancel.clone();
     std::thread::spawn(move || {
@@ -251,6 +251,55 @@ fn custom_commands() {
         &ok(&RepoEntry::new(fx.path("manca")), &Cancel::default(), &mut |_| {}),
         "mancante"
     ));
+
+    // Variabili del repo: arrivano al processo.
+    let echo = if cfg!(windows) {
+        "echo %HARMONIA_TEST_VAR%"
+    } else {
+        "echo $HARMONIA_TEST_VAR"
+    };
+    let env = vec![(
+        fx.path("r"),
+        vec![("HARMONIA_TEST_VAR".to_owned(), "valore-42".to_owned())],
+    )];
+    let with_env = coordinated::command_op(echo.into(), Arc::new(env));
+    assert!(
+        matches!(with_env(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out) if out.contains("valore-42"))
+    );
+}
+
+/// Annullare termina anche i processi avviati dal comando, non solo la shell.
+#[test]
+fn cancelling_a_command_kills_its_children() {
+    use harmonia_workspace::command::{self, Output, Spec};
+    let fx = Fixture::new();
+    fx.init("r");
+    let dir = fx.path("r");
+    // Il figlio scrive un file dopo ~3 s: se sopravvive all'annullamento, il file compare.
+    let marker = dir.join("marker.txt");
+    let line = if cfg!(windows) {
+        "ping -n 4 127.0.0.1 > nul & echo x > marker.txt".to_owned()
+    } else {
+        "sh -c 'sleep 3; echo x > marker.txt'".to_owned()
+    };
+    let output = Output::default();
+    let cancel = Cancel::default();
+    let c2 = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        c2.cancel();
+    });
+    let spec = Spec {
+        command: &line,
+        dir: &dir,
+        env: &[],
+    };
+    assert_eq!(
+        command::run(&spec, None, &cancel, &output),
+        Err(command::CommandError::Cancelled)
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!marker.exists(), "il processo figlio è stato terminato");
 }
 
 /// M7: «Aggiungi remote» su più repo con esiti diversi; nessun errore ferma gli altri repo.

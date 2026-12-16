@@ -161,10 +161,27 @@ fn workspace_list_roundtrip_and_corrupt_file_backup() {
     entry.alias = Some("ordini".into());
     entry.tags = vec!["core".into()];
     ws.add_repos([entry]);
+    ws.tools.env.push(harmonia_workspace::EnvVar {
+        name: "JAVA_HOME".into(),
+        value: "C:/jdk21".into(),
+    });
+    ws.tools.commands.push(harmonia_workspace::CustomCommand {
+        name: "build".into(),
+        command: "mvn -q package".into(),
+    });
     let mut list = WorkspaceList {
         workspaces: vec![ws.clone()],
-        singles: Vec::new(),
+        ..WorkspaceList::default()
     };
+    let repo_tools = harmonia_workspace::Tools {
+        env: vec![harmonia_workspace::EnvVar {
+            name: "PATH".into(),
+            value: "${JAVA_HOME}/bin;${PATH}".into(),
+        }],
+        ..Default::default()
+    };
+    list.set_repo_tools(&dir.path().join("orders"), repo_tools.clone());
+    assert_eq!(list.repo_tools(&dir.path().join("orders")), Some(&repo_tools));
     assert!(list.add_single(dir.path().join("dotfiles")));
     assert!(!list.add_single(dir.path().join("dotfiles")), "niente doppioni");
     list.save(&path).unwrap();
@@ -183,6 +200,7 @@ name = \"vecchio\"
     let old = WorkspaceList::load(&path).0;
     assert_eq!(old.workspaces[0].name, "vecchio");
     assert_eq!(old.workspaces[0].identity, None);
+    assert!(old.workspaces[0].tools.is_empty() && old.repo_tools.is_empty());
 
     std::fs::write(&path, "[[workspace]]\nid = 42\n").unwrap();
     assert_eq!(

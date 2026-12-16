@@ -63,6 +63,7 @@ pub enum Icon {
     Next,
     Close,
     Joins,
+    Terminal,
 }
 
 impl Icon {
@@ -100,6 +101,7 @@ impl Icon {
             Self::Next => "\u{E13A}",       // CARET_RIGHT
             Self::Close => "\u{E4F6}",      // X
             Self::Joins => "\u{E046}",      // ARROW_ELBOW_DOWN_RIGHT
+            Self::Terminal => "\u{EAE8}",   // TERMINAL_WINDOW
         }
     }
 

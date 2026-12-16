@@ -8,6 +8,7 @@ mod browse;
 mod bulk_dialog;
 mod bulk_view;
 mod command_palette;
+mod command_panel;
 mod command_state;
 mod compare_view;
 mod dashboard_view;
@@ -44,6 +45,7 @@ mod text_menu;
 mod theme_editor;
 mod theme_preview;
 mod toast;
+mod tools_window;
 mod updater;
 mod welcome;
 mod widgets;
@@ -165,6 +167,9 @@ pub struct HarmoniaApp {
     pending_report: Option<BulkRun>,
     net_dialog: Option<net_dialog::NetDialog>,
     bulk_dialog: Option<bulk_dialog::BulkDialog>,
+    /// Comandi personalizzati lanciati sui repository e la finestra aperta per gestirli.
+    command_runs: command_panel::CommandRuns,
+    command_dialog: Option<command_panel::Dialog>,
     toasts: toast::Toasts,
     updater: updater::Updater,
     welcome: welcome::Welcome,
@@ -271,6 +276,8 @@ impl HarmoniaApp {
             pending_report: None,
             net_dialog: None,
             bulk_dialog: None,
+            command_runs: command_panel::CommandRuns::default(),
+            command_dialog: None,
             toasts: toast::Toasts::default(),
             updater: updater::Updater::default(),
             welcome: welcome::Welcome::new(),
@@ -565,6 +572,7 @@ impl HarmoniaApp {
                     self.select_workspace(&id, ctx);
                     self.open_bulk(bulk_dialog::BulkKind::Identity);
                 }
+                PanelAction::EditTools(target) => self.open_tools(target),
                 PanelAction::ForgetIdentity(id) => {
                     if let Some(ws) = self.workspaces.get_mut(&id) {
                         ws.identity = None;
@@ -672,6 +680,11 @@ impl HarmoniaApp {
     }
 
     fn open_bulk(&mut self, kind: bulk_dialog::BulkKind) {
+        self.open_bulk_with(kind, None);
+    }
+
+    /// Come [`Self::open_bulk`], con `command` già scritto nel campo di «Esegui comando».
+    fn open_bulk_with(&mut self, kind: bulk_dialog::BulkKind, command: Option<String>) {
         let Some(d) = &self.dashboard else { return };
         let (targets, scope) = if kind == bulk_dialog::BulkKind::Clone {
             (d.missing_entries(), tr().clone_missing_scope().to_owned())
@@ -686,16 +699,27 @@ impl HarmoniaApp {
             bulk_dialog::BulkKind::PullAll | bulk_dialog::BulkKind::PushAll => d.remote_names(),
             _ => Vec::new(),
         };
-        let identity = self
-            .active_ws
-            .as_ref()
-            .and_then(|id| self.workspaces.get(id))
-            .and_then(|w| w.identity.clone());
-        self.bulk_dialog = Some(
-            bulk_dialog::BulkDialog::new(kind, targets, scope, recent)
-                .with_remotes(remotes)
-                .with_identity(identity),
-        );
+        let ws = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id));
+        let identity = ws.and_then(|w| w.identity.clone());
+        // Variabili di ogni repo e comandi del workspace, risolti adesso: l'operazione riceve solo dati.
+        let commands = (kind == bulk_dialog::BulkKind::Command).then(|| {
+            let env = targets
+                .iter()
+                .map(|t| (t.path.clone(), self.command_env(ws, &t.path)))
+                .filter(|(_, vars)| !vars.is_empty())
+                .collect();
+            (ws.map(|w| w.tools.commands.clone()).unwrap_or_default(), env)
+        });
+        let mut dialog = bulk_dialog::BulkDialog::new(kind, targets, scope, recent)
+            .with_remotes(remotes)
+            .with_identity(identity);
+        if let Some((saved, env)) = commands {
+            dialog = dialog.with_commands(saved, env);
+        }
+        if let Some(line) = command {
+            dialog = dialog.with_command(line);
+        }
+        self.bulk_dialog = Some(dialog);
     }
 
     fn show_bulk_dialog(&mut self, ctx: &egui::Context, theme: &harmonia_theme::Theme) {
@@ -1090,6 +1114,7 @@ impl HarmoniaApp {
         {
             lines.push(tr().quit_git_settings().to_owned());
         }
+        lines.extend(self.command_runs.quit_lines());
         lines
     }
 
@@ -1318,6 +1343,7 @@ impl HarmoniaApp {
             {
                 repo.open_stash_dialog();
             }
+            self.commands_button(ui, &state);
             ui.separator();
             ui.add_enabled_ui(state.can_bulk, |ui| {
                 ui.menu_button(icons::label(icons::Icon::Bulk, tr().bulk_ops()), |ui| {
@@ -1360,6 +1386,50 @@ impl HarmoniaApp {
                 }
             }
         });
+    }
+
+    /// Pulsante «Comandi» della toolbar: i comandi configurati del repository in vista o, in dashboard, quelli del
+    /// workspace da lanciare su tutti i repo. Le voci sono le stesse del menu Repository.
+    fn commands_button(&mut self, ui: &mut egui::Ui, state: &command_state::CommandState) {
+        let (enabled, why_not) = if state.in_dashboard {
+            let reason = self.dashboard.as_ref().and_then(DashboardView::no_targets);
+            let why = if state.net_busy {
+                tr().network_busy()
+            } else {
+                reason.unwrap_or(tr().tools_toolbar_hint())
+            };
+            (state.can_bulk, why)
+        } else {
+            (state.in_repo, tr().tools_toolbar_hint())
+        };
+        let mut chosen = None;
+        ui.add_enabled_ui(enabled, |ui| {
+            ui.menu_button(icons::label(icons::Icon::Terminal, tr().tools_run_menu()), |ui| {
+                // Le voci si costruiscono solo a menu aperto.
+                let scope = if state.in_dashboard {
+                    let ws = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id));
+                    ws.map(|w| menu_bar::CommandScope::Workspace {
+                        id: w.id.clone(),
+                        commands: w.tools.commands.clone(),
+                    })
+                } else {
+                    self.repo.as_ref().map(|r| menu_bar::CommandScope::Repo {
+                        path: r.path().to_path_buf(),
+                        commands: self.repo_commands(),
+                        running: self.repo_command_running(),
+                    })
+                };
+                if let Some(scope) = scope {
+                    menu_bar::command_items(ui, &mut chosen, scope);
+                }
+            })
+            .response
+            .on_hover_text(tr().tools_toolbar_hint())
+            .on_disabled_hover_text(why_not);
+        });
+        if let Some(command) = chosen {
+            self.run_palette_command(command, &ui.ctx().clone());
+        }
     }
 
     /// Layout dei pannelli: carica quello del workspace attivo quando cambia; salva le modifiche a mouse
@@ -1642,8 +1712,19 @@ impl HarmoniaApp {
         if let Some(ws) = self.active_ws.as_ref().and_then(|id| self.workspaces.get(id)) {
             self.palette_workspace_items(ws, &mut items);
         }
-        if self.repo.is_some() {
+        if let Some(repo) = &self.repo {
             items.push(Item::new(C::OpenRepoFolder, tr().menu_open_folder(), ""));
+            if !self.repo_command_running() {
+                for command in self.repo_commands() {
+                    let label = tr().tools_palette_run(&command.name);
+                    let hint = command.command.clone();
+                    items.push(Item::new(C::Run(command), label, hint));
+                }
+                items.push(Item::new(C::RunFree, tr().tools_free_command(), ""));
+            }
+            let target = tools_window::Target::Repo(repo.path().to_path_buf());
+            let name = RepoEntry::new(repo.path().to_path_buf()).name();
+            items.push(Item::new(C::EditTools(target), tr().tools_menu(), name));
         }
         for (mode, label) in menu_bar::theme_modes() {
             items.push(Item::new(
@@ -1690,6 +1771,18 @@ impl HarmoniaApp {
         add(C::Panel(P::AddUrls(id())), tr().ws_add_url());
         add(C::Panel(P::Import(id())), tr().ws_import_manifest());
         add(C::Panel(P::Rename(id())), tr().ws_rename_menu());
+        add(
+            C::EditTools(tools_window::Target::Workspace(id())),
+            tr().tools_menu(),
+        );
+        if self.command_state().can_bulk {
+            for command in &ws.tools.commands {
+                add(
+                    C::RunOnAll(command.command.clone()),
+                    &tr().tools_palette_run_all(&command.name),
+                );
+            }
+        }
         let identity = tr().ws_identity();
         add(
             C::WorkspaceIdentity(id()),
@@ -1823,6 +1916,10 @@ impl HarmoniaApp {
                     open_in_file_manager(repo.path());
                 }
             }
+            C::Run(c) => self.run_repo_command(c.name, c.command, ctx),
+            C::RunFree => self.open_free_command(),
+            C::EditTools(target) => self.open_tools(target),
+            C::RunOnAll(line) => self.open_bulk_with(bulk_dialog::BulkKind::Command, Some(line)),
             C::OpenLogs => open_in_file_manager(&self.dirs.logs),
             C::About => self.app_dialog = Some(menu_bar::AppDialog::About),
             C::CheckUpdates => self.updater.check_now(ctx),
@@ -2119,6 +2216,7 @@ impl eframe::App for HarmoniaApp {
             }
         }
         self.poll_parked();
+        self.poll_command_runs();
         let mut actions = self.panel.poll(&mut self.workspaces);
         // Una ricerca di repository può finire mentre si lavora in un repo: non lo si lascia. L'esito è nel pannello.
         if self.center == Center::Repo {
@@ -2186,6 +2284,7 @@ impl eframe::App for HarmoniaApp {
         let bulk_theme = harmonia_theme::current(ui.ctx());
         self.net_dialog(&ui.ctx().clone(), &bulk_theme);
         self.show_bulk_dialog(&ui.ctx().clone(), &bulk_theme);
+        self.show_command_dialog(&ui.ctx().clone(), &bulk_theme);
         self.show_theme_editor(&ui.ctx().clone());
         self.show_shortcut_window(&ui.ctx().clone());
         self.show_settings_window(&ui.ctx().clone());
@@ -2241,6 +2340,7 @@ impl eframe::App for HarmoniaApp {
                         }
                         ui.separator();
                     }
+                    self.command_status(ui, &theme);
                     match (self.center, &self.repo, &self.dashboard) {
                         (Center::Repo, Some(repo), _) => repo.status_bar(ui, &theme),
                         (Center::Dashboard, _, Some(d)) => {
@@ -2346,6 +2446,7 @@ impl eframe::App for HarmoniaApp {
                         });
                     crate::layout::remember_height(ui.ctx(), "bulk_report", &bulk_report_panel);
                 }
+                self.show_command_output(ui, &theme);
                 if self.center == Center::Repo
                     && let Some(repo) = &mut self.repo
                 {

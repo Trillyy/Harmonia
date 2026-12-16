@@ -18,7 +18,7 @@ use harmonia_git::{ConfigScope, GitBackend, GitError, Net};
 
 use crate::bulk::{Outcome, RepoOp};
 use crate::command::{self, CommandError};
-use crate::model::{Identity, RepoEntry};
+use crate::model::{Identity, RepoEntry, same_path};
 use crate::ops::{Stop, names, network_timeout, outcome, with_repo};
 use crate::rules::{self, CheckoutFrom, MissingBranch, PushTo};
 
@@ -362,14 +362,27 @@ pub fn add_remote_op(
     })
 }
 
+/// Variabili d'ambiente di ogni repo per [`command_op`], già risolte con [`crate::tools::resolve_env`].
+pub type EnvByRepo = Vec<(std::path::PathBuf, Vec<(String, String)>)>;
+
 /// Comando personalizzato: esito `Ok` con l'output se termina con codice 0, altrimenti `Failed` con l'output.
-pub fn command_op(command_line: String) -> Arc<RepoOp<String>> {
+/// Ogni repo riceve le proprie variabili da `env` (nessuna se il suo percorso non c'è).
+pub fn command_op(command_line: String, env: Arc<EnvByRepo>) -> Arc<RepoOp<String>> {
     Arc::new(
         move |entry: &RepoEntry, cancel: &Cancel, _: &mut dyn FnMut(Progress)| {
             if let Err(skip) = rules::folder(entry, entry.path.is_dir()) {
                 return skip.into();
             }
-            match command::run(&command_line, &entry.path, COMMAND_TIMEOUT, cancel) {
+            let vars = env
+                .iter()
+                .find(|(path, _)| same_path(path, &entry.path))
+                .map_or(&[][..], |(_, vars)| vars.as_slice());
+            let spec = command::Spec {
+                command: &command_line,
+                dir: &entry.path,
+                env: vars,
+            };
+            match command::run(&spec, Some(COMMAND_TIMEOUT), cancel, &command::Output::default()) {
                 Ok(r) => {
                     let mut out = r.output;
                     if r.truncated {

@@ -14,8 +14,10 @@ pub mod rules;
 pub mod scan;
 pub mod search;
 pub mod store;
+pub mod tools;
 
 pub use bulk::{Bulk, BulkItem, BulkState, Counts, ItemState, Outcome};
 pub use jobs::{JobRunner, RunnerHandle};
 pub use model::{RepoEntry, SingleRepo, Workspace, WorkspaceId};
 pub use store::WorkspaceList;
+pub use tools::{CustomCommand, EnvVar, RepoTools, Tools};

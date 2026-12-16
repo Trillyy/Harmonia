@@ -41,6 +41,7 @@ funzione condivisa ha un commento `///` in italiano che dice cosa fa, cosa resti
 | Pulsante spento durante una scrittura nel repo | `widgets::busy_button`, `busy_small_button` |
 | Voce di menu, anche spenta con il motivo | `widgets::menu_item`; il motivo «scrittura in corso» è `while_writing(busy)` |
 | Voce della barra dei menu con scorciatoia | `item` in `menu_bar.rs` |
+| Voci per lanciare i comandi configurati (repo o workspace) | `menu_bar::command_items` con `CommandScope` |
 | Motivo di un comando spento: scrittura in corso o altro | `repo_view::why_disabled` |
 | × che chiude una scheda o un riquadro | `widgets::close_button` |
 | Icona, o icona e testo | `icons::Icon::rich`, `icons::label` (pulsanti, menu), `icons::text` (etichette) |
@@ -66,6 +67,7 @@ funzione condivisa ha un commento `///` in italiano che dice cosa fa, cosa resti
 | Pulsanti in fondo a una finestra | `widgets::answer_row`, `submit_row` |
 | Chiusura con modifiche non salvate | `widgets::confirm_discard` |
 | Lista dentro una finestra | `layout::modal_list_height` |
+| Comandi e variabili di un workspace o di un repo | `tools_window::ToolsWindow`, aperta con `HarmoniaApp::open_tools` |
 
 Esc e un clic fuori chiudono una finestra solo se non si perde testo scritto dall'utente: se ne occupa `closes`.
 
@@ -104,6 +106,8 @@ Esc e un clic fuori chiudono una finestra solo se non si perde testo scritto dal
   d'esito): garantiscono una scrittura alla volta per repository, l'esito nella vista e gli errori raccolti.
   Per un checkout c'è `submit_checkout`, per la rete dentro una scrittura `with_net` (`repo_view.rs`).
 - Un avviso per un comando non partito è `HarmoniaApp::warn`.
+- Un comando personalizzato sul repo aperto (non git) parte con `HarmoniaApp::run_repo_command` (`command_panel.rs`),
+  non con `submit`: non blocca le scritture e il suo output resta nel pannello anche cambiando repo.
 
 ## Git (`crates/harmonia-git/src`)
 
@@ -136,6 +140,9 @@ file, ricerca nei messaggi.
 - Le operazioni girano con `Bulk::start` e restituiscono `Outcome`. Dentro un'operazione: `ops::with_repo` per aprire il
   repository, `ops::outcome` per tradurre il risultato di git.
 - Il tempo massimo della rete è `ops::network_timeout()`, mai una costante.
+- Un comando della shell (non git) si lancia con `command::run` e `command::Spec`; l'output si legge mentre gira con
+  `command::Output`, l'annullamento termina anche i processi figli. Le variabili si risolvono con
+  `tools::resolve_env` (nella UI: `HarmoniaApp::command_env`), i comandi di un repo con `tools::commands_for`.
 - Due percorsi si confrontano con `model::same_path` (maiuscole e minuscole su Windows e macOS), non con `==`.
 
 ## Tipi comuni, file, testi
