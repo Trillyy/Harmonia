@@ -39,6 +39,8 @@ struct Run {
     visible: bool,
     /// Righe da mostrare e generazione dell'output da cui sono state ricavate.
     lines: Vec<String>,
+    /// Quante delle prime righe sono traccia del comando e non output, mostrate attenuate.
+    header_lines: usize,
     lines_of: Option<u64>,
 }
 
@@ -81,6 +83,7 @@ impl Run {
             result: None,
             visible: true,
             lines: Vec::new(),
+            header_lines: 0,
             lines_of: None,
         }
     }
@@ -110,12 +113,9 @@ impl Run {
         if self.lines_of == Some(generation) {
             return;
         }
-        let (text, truncated) = self.output.text();
         self.lines.clear();
-        if truncated {
-            self.lines.push(tr().out_output_truncated().to_owned());
-        }
-        self.lines.extend(text.lines().map(clean_line));
+        self.lines.extend(self.output.text().lines().map(clean_line));
+        self.header_lines = self.output.header_lines();
         self.lines_of = Some(generation);
     }
 }
@@ -260,12 +260,12 @@ impl CommandRuns {
                             action = Some(PanelAction::Rerun);
                         }
                         if ui.button(tr().tools_copy_output()).clicked() {
-                            ui.ctx().copy_text(run.output.text().0);
+                            ui.ctx().copy_text(run.output.text());
                         }
                     },
                 );
                 ui.separator();
-                output_lines(ui, theme, &run.lines);
+                output_lines(ui, theme, &run.lines, run.header_lines);
             });
         crate::layout::remember_height(ui.ctx(), "command_output", &panel);
         action
@@ -292,8 +292,9 @@ impl Drop for CommandRuns {
     }
 }
 
-/// Righe dell'output: monospazio, solo quelle visibili, in fondo finché l'utente non risale.
-fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[String]) {
+/// Righe dell'output: monospazio, solo quelle visibili, in fondo finché l'utente non risale. Le prime `header`
+/// (traccia del comando) sono attenuate.
+fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[String], header: usize) {
     if lines.is_empty() {
         small_label(ui, tr().tools_no_output(), theme.ui.text_muted);
         return;
@@ -304,9 +305,14 @@ fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[String]) {
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show_rows(ui, row_height, lines.len(), |ui, range| {
-            for line in &lines[range] {
+            for (i, line) in range.clone().zip(&lines[range]) {
+                let color = if i < header {
+                    theme.ui.text_muted
+                } else {
+                    theme.ui.text
+                };
                 ui.add(
-                    egui::Label::new(RichText::new(line).monospace().color(theme.ui.text))
+                    egui::Label::new(RichText::new(line).monospace().color(color))
                         .wrap_mode(egui::TextWrapMode::Extend),
                 );
             }
@@ -337,14 +343,15 @@ impl HarmoniaApp {
             .filter(|w| w.contains(repo))
     }
 
-    /// Variabili d'ambiente per un comando in `repo` dentro `workspace`: del workspace, poi del repository.
+    /// Variabili d'ambiente per un comando in `repo` dentro `workspace`: globali, del workspace, poi del repository.
     pub(crate) fn command_env(&self, workspace: Option<&Workspace>, repo: &Path) -> Vec<(String, String)> {
+        let global = self.workspaces.global_env.as_slice();
         let ws = workspace.map_or(&[][..], |w| w.tools.env.as_slice());
         let own = self
             .workspaces
             .repo_tools(repo)
             .map_or(&[][..], |t| t.env.as_slice());
-        resolve_env(&[ws, own], |name| std::env::var(name).ok())
+        resolve_env(&[global, ws, own], |name| std::env::var(name).ok())
     }
 
     /// Comandi disponibili nel repository aperto (propri, poi del workspace attivo che lo contiene).
@@ -388,12 +395,31 @@ impl HarmoniaApp {
         }
     }
 
-    /// Apre la finestra di comandi e variabili di un workspace o di un repository.
+    /// Apre la finestra di comandi e variabili di un workspace o di un repository, o delle variabili globali.
     pub(crate) fn open_tools(&mut self, target: Target) {
+        let global = Tools {
+            env: self.workspaces.global_env.clone(),
+            ..Tools::default()
+        };
+        let mut inherited = Vec::new();
+        if !global.is_empty() && target != Target::Global {
+            inherited.push((tr().tools_global_level().to_owned(), global.clone()));
+        }
         let window = match &target {
+            Target::Global => ToolsWindow::new(
+                target.clone(),
+                tr().tools_global_title().to_owned(),
+                global,
+                inherited,
+            ),
             Target::Workspace(id) => {
                 let Some(ws) = self.workspaces.get(id) else { return };
-                ToolsWindow::new(target.clone(), &ws.name, ws.tools.clone(), None)
+                ToolsWindow::new(
+                    target.clone(),
+                    tr().tools_title_of(&ws.name),
+                    ws.tools.clone(),
+                    inherited,
+                )
             }
             Target::Repo(path) => {
                 let current = self.workspaces.repo_tools(path).cloned().unwrap_or_default();
@@ -401,9 +427,11 @@ impl HarmoniaApp {
                 let ws = self
                     .context_workspace(path)
                     .or_else(|| self.workspaces.workspaces.iter().find(|w| w.contains(path)));
-                let inherited = ws.map(|w| (w.name.clone(), w.tools.clone()));
+                if let Some(w) = ws {
+                    inherited.push((tr().tools_inherited(&w.name), w.tools.clone()));
+                }
                 let name = harmonia_workspace::RepoEntry::new(path.clone()).name();
-                ToolsWindow::new(target.clone(), &name, current, inherited)
+                ToolsWindow::new(target.clone(), tr().tools_title_of(&name), current, inherited)
             }
         };
         self.command_dialog = Some(Dialog::Tools(Box::new(window)));
@@ -411,6 +439,7 @@ impl HarmoniaApp {
 
     fn save_tools(&mut self, target: Target, tools: Tools) {
         match target {
+            Target::Global => self.workspaces.global_env = tools.env,
             Target::Workspace(id) => {
                 if let Some(ws) = self.workspaces.get_mut(&id) {
                     ws.tools = tools;

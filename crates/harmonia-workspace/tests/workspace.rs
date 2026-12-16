@@ -182,6 +182,10 @@ fn workspace_list_roundtrip_and_corrupt_file_backup() {
     };
     list.set_repo_tools(&dir.path().join("orders"), repo_tools.clone());
     assert_eq!(list.repo_tools(&dir.path().join("orders")), Some(&repo_tools));
+    list.global_env.push(harmonia_workspace::EnvVar {
+        name: "TOKEN".into(),
+        value: "abc".into(),
+    });
     assert!(list.add_single(dir.path().join("dotfiles")));
     assert!(!list.add_single(dir.path().join("dotfiles")), "niente doppioni");
     list.save(&path).unwrap();
@@ -200,7 +204,7 @@ name = \"vecchio\"
     let old = WorkspaceList::load(&path).0;
     assert_eq!(old.workspaces[0].name, "vecchio");
     assert_eq!(old.workspaces[0].identity, None);
-    assert!(old.workspaces[0].tools.is_empty() && old.repo_tools.is_empty());
+    assert!(old.workspaces[0].tools.is_empty() && old.repo_tools.is_empty() && old.global_env.is_empty());
 
     std::fs::write(&path, "[[workspace]]\nid = 42\n").unwrap();
     assert_eq!(

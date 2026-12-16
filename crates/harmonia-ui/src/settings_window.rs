@@ -10,6 +10,7 @@ use harmonia_git::{ConfigScope, GitBackend};
 use harmonia_i18n::tr;
 use harmonia_store::{AppDirs, IconSet, Settings};
 use harmonia_theme::{Theme, ThemeKind, ThemeSet};
+use harmonia_workspace::EnvVar;
 
 use crate::browse::{self, Pick};
 use crate::shortcut_window::ShortcutWindow;
@@ -25,18 +26,20 @@ pub enum Section {
     Diff,
     Network,
     Bulk,
+    Commands,
     Shortcuts,
     Advanced,
 }
 
 impl Section {
-    const ALL: [Section; 8] = [
+    const ALL: [Section; 9] = [
         Self::General,
         Self::Appearance,
         Self::Git,
         Self::Diff,
         Self::Network,
         Self::Bulk,
+        Self::Commands,
         Self::Shortcuts,
         Self::Advanced,
     ];
@@ -49,6 +52,7 @@ impl Section {
             Self::Diff => tr().sec_diff(),
             Self::Network => tr().sec_network(),
             Self::Bulk => tr().sec_bulk(),
+            Self::Commands => tr().sec_commands(),
             Self::Shortcuts => tr().sec_shortcuts(),
             Self::Advanced => tr().sec_advanced(),
         }
@@ -62,6 +66,7 @@ impl Section {
             "diff" => Self::Diff,
             "network" => Self::Network,
             "bulk" => Self::Bulk,
+            "commands" => Self::Commands,
             "shortcuts" => Self::Shortcuts,
             "advanced" => Self::Advanced,
             _ => return None,
@@ -166,6 +171,8 @@ pub struct Env<'a> {
     pub backend: &'a Arc<dyn GitBackend>,
     /// Repository aperto, per l'identità locale.
     pub repo: Option<RepoHandle>,
+    /// Variabili d'ambiente globali dei comandi, mostrate in sola lettura (si modificano in un'altra finestra).
+    pub global_env: &'a [EnvVar],
 }
 
 /// Cosa l'app deve fare dopo il frame.
@@ -173,6 +180,8 @@ pub struct Env<'a> {
 pub enum Event {
     OpenThemeEditor,
     CheckUpdates,
+    /// Aprire la finestra delle variabili d'ambiente globali.
+    EditGlobalEnv,
 }
 
 #[derive(Debug, Default)]
@@ -369,6 +378,24 @@ impl SettingsWindow {
                 let mut dir = b.clone_dir.clone().unwrap_or_default();
                 if browse::path_row(ui, &mut dir, tr().ws_destination_hint(), Pick::Folder, 520.0).changed {
                     b.clone_dir = (!dir.trim().is_empty()).then(|| dir.trim().to_owned());
+                }
+            }
+            Section::Commands => {
+                ui.label(RichText::new(tr().tools_global_title()).strong());
+                note(ui, tr().set_global_env_note());
+                ui.add_space(4.0);
+                if env.global_env.is_empty() {
+                    note(ui, tr().set_global_env_none());
+                }
+                for var in env.global_env {
+                    let text = RichText::new(format!("{} = {}", var.name, var.value))
+                        .monospace()
+                        .color(theme.ui.text_muted);
+                    ui.add(egui::Label::new(text).truncate());
+                }
+                ui.add_space(6.0);
+                if ui.button(tr().set_global_env_edit()).clicked() {
+                    events.push(Event::EditGlobalEnv);
                 }
             }
             Section::Shortcuts => self.shortcuts.contents(ui, theme, &mut settings.shortcuts),

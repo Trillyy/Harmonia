@@ -1,9 +1,10 @@
-//! Comandi personalizzati e variabili d'ambiente di un workspace o di un repository.
+//! Comandi personalizzati e variabili d'ambiente globali, di un workspace o di un repository.
 //!
 //! Sono personali (in `workspaces.toml`, non nel manifest condiviso): percorsi come `JAVA_HOME` dipendono dalla
-//! macchina. Il workspace definisce la base, il repository aggiunge comandi e sovrascrive variabili con lo stesso
-//! nome. I valori possono citare altre variabili con `${NOME}`: quelle già definite prima (prima il workspace, poi
-//! il repo, nell'ordine scritto) o, se mancano, quelle dell'ambiente di Harmonia.
+//! macchina. Le variabili globali (solo variabili, dalle Impostazioni) valgono per ogni comando; il workspace
+//! aggiunge comandi e variabili, il repository aggiunge comandi e sovrascrive variabili con lo stesso nome. I valori
+//! possono citare altre variabili con `${NOME}`: quelle già definite prima (globali, workspace, repo, nell'ordine
+//! scritto) o, se mancano, quelle dell'ambiente di Harmonia.
 
 use std::path::PathBuf;
 
@@ -185,6 +186,22 @@ mod tests {
             [
                 ("OPTS".to_owned(), "-Xmx1g -ea".to_owned()),
                 ("JAVA_HOME".to_owned(), "/opt/jdk21".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn global_variables_come_first_and_can_be_overridden() {
+        let global = [var("JAVA_HOME", "/opt/jdk17"), var("TOKEN", "abc")];
+        let ws = [var("JAVA_BIN", "${JAVA_HOME}/bin")];
+        let repo = [var("JAVA_HOME", "/opt/jdk21")];
+        let out = resolve_env(&[&global, &ws, &repo], |_| None);
+        assert_eq!(
+            out,
+            [
+                ("JAVA_HOME".to_owned(), "/opt/jdk21".to_owned()),
+                ("TOKEN".to_owned(), "abc".to_owned()),
+                ("JAVA_BIN".to_owned(), "/opt/jdk17/bin".to_owned()),
             ]
         );
     }

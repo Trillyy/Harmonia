@@ -993,6 +993,7 @@ impl HarmoniaApp {
             font_problems: &self.font_problems,
             backend: &self.backend,
             repo: self.repo.as_ref().and_then(repo_view::RepoView::handle),
+            global_env: &self.workspaces.global_env,
         };
         let mut events = Vec::new();
         let open = window.show(ctx, &theme, &mut self.settings, &env, &mut events);
@@ -1013,6 +1014,7 @@ impl HarmoniaApp {
             match event {
                 settings_window::Event::OpenThemeEditor => self.open_theme_editor(ctx),
                 settings_window::Event::CheckUpdates => self.updater.check_now(ctx),
+                settings_window::Event::EditGlobalEnv => self.open_tools(tools_window::Target::Global),
             }
         }
     }

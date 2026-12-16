@@ -337,22 +337,9 @@ fn row_ui(
 ) {
     let muted = theme.ui.text_muted;
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(i > 0, egui::Button::new(crate::icons::Icon::Ahead.rich()).small())
-            .on_hover_text(tr().rebase_i_move_up())
-            .clicked()
-        {
-            *swap = Some(i);
-        }
-        if ui
-            .add_enabled(
-                i + 1 < count,
-                egui::Button::new(crate::icons::Icon::Behind.rich()).small(),
-            )
-            .on_hover_text(tr().rebase_i_move_down())
-            .clicked()
-        {
-            *swap = Some(i + 1);
+        let hints = [tr().rebase_i_move_up(), tr().rebase_i_move_down()];
+        if let Some(j) = crate::widgets::move_buttons(ui, i, count, hints) {
+            *swap = Some(j);
         }
         egui::ComboBox::from_id_salt(("rebase-kind", row.commit.summary.id))
             .width(90.0)

@@ -44,6 +44,7 @@ funzione condivisa ha un commento `///` in italiano che dice cosa fa, cosa resti
 | Voci per lanciare i comandi configurati (repo o workspace) | `menu_bar::command_items` con `CommandScope` |
 | Motivo di un comando spento: scrittura in corso o altro | `repo_view::why_disabled` |
 | × che chiude una scheda o un riquadro | `widgets::close_button` |
+| Frecce ▲▼ per riordinare le righe di una lista | `widgets::move_buttons` |
 | Icona, o icona e testo | `icons::Icon::rich`, `icons::label` (pulsanti, menu), `icons::text` (etichette) |
 | Nota, avviso, esito in piccolo | `widgets::small_label` |
 | Più stili nella stessa etichetta | `widgets::append_text`; riga cliccabile: `widgets::row_label` |
@@ -67,7 +68,7 @@ funzione condivisa ha un commento `///` in italiano che dice cosa fa, cosa resti
 | Pulsanti in fondo a una finestra | `widgets::answer_row`, `submit_row` |
 | Chiusura con modifiche non salvate | `widgets::confirm_discard` |
 | Lista dentro una finestra | `layout::modal_list_height` |
-| Comandi e variabili di un workspace o di un repo | `tools_window::ToolsWindow`, aperta con `HarmoniaApp::open_tools` |
+| Comandi e variabili di un workspace o di un repo, variabili globali | `tools_window::ToolsWindow`, aperta con `HarmoniaApp::open_tools` |
 
 Esc e un clic fuori chiudono una finestra solo se non si perde testo scritto dall'utente: se ne occupa `closes`.
 
@@ -142,7 +143,7 @@ file, ricerca nei messaggi.
 - Il tempo massimo della rete è `ops::network_timeout()`, mai una costante.
 - Un comando della shell (non git) si lancia con `command::run` e `command::Spec`; l'output si legge mentre gira con
   `command::Output`, l'annullamento termina anche i processi figli. Le variabili si risolvono con
-  `tools::resolve_env` (nella UI: `HarmoniaApp::command_env`), i comandi di un repo con `tools::commands_for`.
+  `tools::resolve_env`, nell'ordine globali, workspace, repo (nella UI: `HarmoniaApp::command_env`), i comandi di un repo con `tools::commands_for`.
 - Due percorsi si confrontano con `model::same_path` (maiuscole e minuscole su Windows e macOS), non con `==`.
 
 ## Tipi comuni, file, testi

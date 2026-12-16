@@ -264,7 +264,10 @@ fn custom_commands() {
     )];
     let with_env = coordinated::command_op(echo.into(), Arc::new(env));
     assert!(
-        matches!(with_env(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out) if out.contains("valore-42"))
+        matches!(with_env(&entry, &Cancel::default(), &mut |_| {}), Outcome::Ok(out)
+            if out.starts_with(&format!("HARMONIA_TEST_VAR=valore-42\n> {echo}\n"))
+                && out.lines().nth(2).is_some_and(|l| l.trim() == "valore-42")),
+        "traccia (variabili, comando) e poi l'output"
     );
 }
 

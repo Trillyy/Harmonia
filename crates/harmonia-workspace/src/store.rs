@@ -7,7 +7,7 @@ use harmonia_store::{InvalidFile, StoreError};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{SingleRepo, Workspace, same_path};
-use crate::tools::{RepoTools, Tools};
+use crate::tools::{EnvVar, RepoTools, Tools};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceList {
@@ -19,6 +19,9 @@ pub struct WorkspaceList {
     /// Comandi e variabili dei singoli repository, per percorso (valgono in ogni workspace che li contiene).
     #[serde(default, rename = "repo_tools", skip_serializing_if = "Vec::is_empty")]
     pub repo_tools: Vec<RepoTools>,
+    /// Variabili d'ambiente globali, passate a ogni comando prima di quelle del workspace e del repository.
+    #[serde(default, rename = "global_env", skip_serializing_if = "Vec::is_empty")]
+    pub global_env: Vec<EnvVar>,
 }
 
 impl WorkspaceList {

@@ -384,10 +384,7 @@ pub fn command_op(command_line: String, env: Arc<EnvByRepo>) -> Arc<RepoOp<Strin
             };
             match command::run(&spec, Some(COMMAND_TIMEOUT), cancel, &command::Output::default()) {
                 Ok(r) => {
-                    let mut out = r.output;
-                    if r.truncated {
-                        out.insert_str(0, &format!("{}\n", tr().out_output_truncated()));
-                    }
+                    let out = r.output;
                     match r.exit_code {
                         Some(0) => Outcome::Ok(out),
                         Some(code) => Outcome::Failed(format!("{out}\n{}", tr().out_exit_code(code))),

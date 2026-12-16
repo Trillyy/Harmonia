@@ -1,7 +1,7 @@
-//! Finestra «Comandi e variabili» di un workspace o di un repository.
+//! Finestra «Comandi e variabili» di un workspace o di un repository, e delle variabili globali.
 //!
-//! Modifica una copia degli strumenti e la restituisce solo con «Salva»; per un repository in un workspace mostra
-//! anche, non modificabili, comandi e variabili ereditati dal workspace e quali il repo sostituisce.
+//! Modifica una copia degli strumenti e la restituisce solo con «Salva»; mostra anche, non modificabili, comandi e
+//! variabili ereditati dai livelli più generali (variabili globali, workspace) e quali vengono sostituiti.
 
 use std::path::PathBuf;
 
@@ -11,11 +11,15 @@ use harmonia_theme::Theme;
 use harmonia_workspace::tools::{check_command_name, check_var_name};
 use harmonia_workspace::{CustomCommand, EnvVar, Tools, WorkspaceId};
 
-use crate::widgets::{close_button, closes, confirm_discard, modal, small_label, submit_row, text_field};
+use crate::widgets::{
+    close_button, closes, confirm_discard, modal, move_buttons, small_label, submit_row, text_field,
+};
 
 /// Di chi sono comandi e variabili.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
+    /// Variabili globali, valide per ogni comando: la finestra non mostra i comandi.
+    Global,
     Workspace(WorkspaceId),
     Repo(PathBuf),
 }
@@ -34,8 +38,8 @@ pub struct ToolsWindow {
     title: String,
     original: Tools,
     draft: Tools,
-    /// Nome del workspace e i suoi strumenti, per un repository che ne fa parte.
-    inherited: Option<(String, Tools)>,
+    /// Livelli ereditati, dal più generale: intestazione da mostrare e strumenti.
+    inherited: Vec<(String, Tools)>,
     asking_discard: bool,
 }
 
@@ -43,11 +47,12 @@ const NAME_WIDTH: f32 = 150.0;
 const WIDTH: f32 = 620.0;
 
 impl ToolsWindow {
-    /// `name` è quello del workspace o del repository; `inherited` gli strumenti del workspace che contiene il repo.
-    pub fn new(target: Target, name: &str, current: Tools, inherited: Option<(String, Tools)>) -> Self {
+    /// `title` è il titolo della finestra; `inherited` i livelli più generali (intestazione e strumenti), dal primo
+    /// all'ultimo, mostrati in sola lettura.
+    pub fn new(target: Target, title: String, current: Tools, inherited: Vec<(String, Tools)>) -> Self {
         Self {
             target,
-            title: tr().tools_title_of(name),
+            title,
             draft: current.clone(),
             original: current,
             inherited,
@@ -61,9 +66,15 @@ impl ToolsWindow {
         let dirty = cleaned(&self.draft) != self.original;
         let modal = modal(ctx, "tools-window", WIDTH, |ui| {
             ui.heading(&self.title);
-            if matches!(self.target, Target::Repo(_)) {
-                small_label(ui, tr().tools_repo_note(), muted);
+            let note = match self.target {
+                Target::Repo(_) => Some(tr().tools_repo_note()),
+                Target::Global => Some(tr().tools_global_note()),
+                Target::Workspace(_) => None,
+            };
+            if let Some(note) = note {
+                small_label(ui, note, muted);
             }
+            let global = self.target == Target::Global;
             ui.add_space(6.0);
             let height = crate::layout::modal_list_height(ui, 460.0, 48.0);
             let mut valid = true;
@@ -71,10 +82,12 @@ impl ToolsWindow {
                 .max_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    let inherited = self.inherited.as_ref();
+                    let inherited = &self.inherited;
                     valid &= env_section(ui, &mut self.draft.env, inherited, error, muted);
-                    ui.add_space(10.0);
-                    valid &= commands_section(ui, &mut self.draft.commands, inherited, error, muted);
+                    if !global {
+                        ui.add_space(10.0);
+                        valid &= commands_section(ui, &mut self.draft.commands, inherited, error, muted);
+                    }
                 });
             ui.add_space(8.0);
             submit_row(ui, tr().tools_save(), valid && dirty, false)
@@ -136,10 +149,10 @@ fn heading(ui: &mut egui::Ui, title: &str, note: &str, muted: egui::Color32) {
     ui.add_space(4.0);
 }
 
-/// Voci ereditate dal workspace, in grigio; quelle che il repo sostituisce lo dicono.
+/// Voci ereditate da un livello più generale, in grigio; quelle sostituite più avanti lo dicono.
 fn inherited_rows<'a>(
     ui: &mut egui::Ui,
-    workspace: &str,
+    heading: &str,
     rows: impl Iterator<Item = (&'a str, &'a str, bool)>,
     muted: egui::Color32,
 ) {
@@ -147,7 +160,7 @@ fn inherited_rows<'a>(
     if rows.is_empty() {
         return;
     }
-    small_label(ui, tr().tools_inherited(workspace), muted);
+    small_label(ui, heading, muted);
     for (name, value, overridden) in rows {
         let mut text = RichText::new(format!("{name} = {value}"))
             .monospace()
@@ -165,53 +178,99 @@ fn inherited_rows<'a>(
 
 /// Spazio per la × in fondo a ogni riga.
 const CLOSE_WIDTH: f32 = 28.0;
+/// Spazio per le frecce ▲▼ in testa a ogni riga.
+const MOVE_WIDTH: f32 = 52.0;
 
 /// Larghezza del campo del valore: la stessa per tutte le righe, ricavata dalla larghezza della finestra. Calcolata
 /// dallo spazio rimasto in ogni riga, una riga che sborda anche di poco allargherebbe la successiva e le × non
 /// sarebbero più in colonna.
 fn value_width(ui: &egui::Ui) -> f32 {
     let spacing = ui.spacing();
-    let used = NAME_WIDTH + CLOSE_WIDTH + 2.0 * spacing.item_spacing.x + spacing.scroll.allocated_width();
+    let used = MOVE_WIDTH
+        + NAME_WIDTH
+        + CLOSE_WIDTH
+        + 3.0 * spacing.item_spacing.x
+        + spacing.scroll.allocated_width();
     (WIDTH - used).max(120.0)
 }
 
-/// Una riga modificabile: nome, valore e ×. `true` se va rimossa.
-fn edit_row(ui: &mut egui::Ui, name: &mut String, value: &mut String, hints: [&str; 2]) -> bool {
+/// Cosa fare di una riga dopo il frame.
+enum RowAction {
+    Remove(usize),
+    /// Scambiare le righe `j - 1` e `j`.
+    Swap(usize),
+}
+
+/// Una riga modificabile, la `i` di `count`: frecce per spostarla, nome, valore e ×.
+fn edit_row(
+    ui: &mut egui::Ui,
+    (i, count): (usize, usize),
+    name: &mut String,
+    value: &mut String,
+    hints: [&str; 2],
+) -> Option<RowAction> {
     ui.horizontal(|ui| {
+        // Larghezza fissa: i campi restano in colonna anche se i pulsanti misurano un po' meno.
+        let swap = ui
+            .allocate_ui_with_layout(
+                egui::vec2(MOVE_WIDTH, ui.spacing().interact_size.y),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(MOVE_WIDTH);
+                    move_buttons(ui, i, count, [tr().tools_move_up(), tr().tools_move_down()])
+                },
+            )
+            .inner;
         text_field(ui, name, hints[0], NAME_WIDTH);
         text_field(ui, value, hints[1], value_width(ui));
-        close_button(ui, tr().tools_remove())
+        let remove = close_button(ui, tr().tools_remove());
+        if remove {
+            Some(RowAction::Remove(i))
+        } else {
+            swap.map(RowAction::Swap)
+        }
     })
     .inner
+}
+
+/// Applica l'azione di una riga a `list`.
+fn apply<T>(list: &mut Vec<T>, action: Option<RowAction>) {
+    match action {
+        Some(RowAction::Remove(i)) => {
+            list.remove(i);
+        }
+        Some(RowAction::Swap(j)) => list.swap(j - 1, j),
+        None => {}
+    }
 }
 
 /// Sezione delle variabili; `false` se qualcuna non è valida.
 fn env_section(
     ui: &mut egui::Ui,
     env: &mut Vec<EnvVar>,
-    inherited: Option<&(String, Tools)>,
+    inherited: &[(String, Tools)],
     error: egui::Color32,
     muted: egui::Color32,
 ) -> bool {
     heading(ui, tr().tools_env_heading(), tr().tools_env_note(), muted);
-    if let Some((ws, tools)) = inherited {
+    for (i, (title, tools)) in inherited.iter().enumerate() {
+        // Sostituita se la ridefinisce un livello successivo o quello che si sta modificando.
+        let later = &inherited[i + 1..];
         let rows = tools.env.iter().map(|v| {
-            let overridden = env.iter().any(|own| own.name.trim() == v.name);
+            let overridden = env.iter().any(|own| own.name.trim() == v.name)
+                || later.iter().any(|(_, t)| t.env.iter().any(|o| o.name == v.name));
             (v.name.as_str(), v.value.as_str(), overridden)
         });
-        inherited_rows(ui, ws, rows, muted);
+        inherited_rows(ui, title, rows, muted);
     }
     let mut valid = true;
-    let mut remove = None;
+    let mut action = None;
+    let count = env.len();
     for (i, var) in env.iter_mut().enumerate() {
         ui.push_id(("env", i), |ui| {
-            if edit_row(
-                ui,
-                &mut var.name,
-                &mut var.value,
-                [tr().tools_var_name_hint(), tr().tools_value_hint()],
-            ) {
-                remove = Some(i);
+            let hints = [tr().tools_var_name_hint(), tr().tools_value_hint()];
+            if let Some(a) = edit_row(ui, (i, count), &mut var.name, &mut var.value, hints) {
+                action = Some(a);
             }
             let empty = var.name.trim().is_empty() && var.value.is_empty();
             if !empty && let Some(why) = check_var_name(&var.name) {
@@ -220,9 +279,7 @@ fn env_section(
             }
         });
     }
-    if let Some(i) = remove {
-        env.remove(i);
-    }
+    apply(env, action);
     if ui
         .button(crate::icons::label(crate::icons::Icon::Add, tr().tools_add_var()))
         .clicked()
@@ -236,7 +293,7 @@ fn env_section(
 fn commands_section(
     ui: &mut egui::Ui,
     commands: &mut Vec<CustomCommand>,
-    inherited: Option<&(String, Tools)>,
+    inherited: &[(String, Tools)],
     error: egui::Color32,
     muted: egui::Color32,
 ) -> bool {
@@ -246,21 +303,26 @@ fn commands_section(
         tr().tools_commands_note(),
         muted,
     );
-    if let Some((ws, tools)) = inherited {
+    for (i, (title, tools)) in inherited.iter().enumerate() {
+        let later = &inherited[i + 1..];
         let rows = tools.commands.iter().map(|c| {
-            let overridden = commands.iter().any(|own| own.name.trim() == c.name);
+            let overridden = commands.iter().any(|own| own.name.trim() == c.name)
+                || later
+                    .iter()
+                    .any(|(_, t)| t.commands.iter().any(|o| o.name == c.name));
             (c.name.as_str(), c.command.as_str(), overridden)
         });
-        inherited_rows(ui, ws, rows, muted);
+        inherited_rows(ui, title, rows, muted);
     }
     let names: Vec<String> = commands.iter().map(|c| c.name.clone()).collect();
     let mut valid = true;
-    let mut remove = None;
+    let mut action = None;
+    let count = commands.len();
     for (i, command) in commands.iter_mut().enumerate() {
         ui.push_id(("command", i), |ui| {
             let hints = [tr().tools_command_name_hint(), tr().bulk_command_hint()];
-            if edit_row(ui, &mut command.name, &mut command.command, hints) {
-                remove = Some(i);
+            if let Some(a) = edit_row(ui, (i, count), &mut command.name, &mut command.command, hints) {
+                action = Some(a);
             }
             if command.name.trim().is_empty() && command.command.trim().is_empty() {
                 return;
@@ -283,9 +345,7 @@ fn commands_section(
             }
         });
     }
-    if let Some(i) = remove {
-        commands.remove(i);
-    }
+    apply(commands, action);
     if ui
         .button(crate::icons::label(
             crate::icons::Icon::Add,

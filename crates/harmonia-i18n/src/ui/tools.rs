@@ -11,7 +11,7 @@ strings! {
     tools_free_title => "Esegui un comando nel repository", "Run a command in the repository";
     tools_run => "Esegui", "Run";
     tools_env_heading => "Variabili d'ambiente", "Environment variables";
-    tools_env_note => "Valgono per i comandi lanciati da Harmonia, non per git. Un valore può citare un'altra variabile con ${NOME}, es. PATH = ${JAVA_HOME}\\bin;${PATH}.", "They apply to commands run from Harmonia, not to git. A value can refer to another variable with ${NAME}, e.g. PATH = ${JAVA_HOME}/bin:${PATH}.";
+    tools_env_note => "Valgono per i comandi lanciati da Harmonia, non per git. Un valore può citare con ${NOME} una variabile definita più sopra (l'ordine conta) o del sistema, es. PATH = ${JAVA_HOME}\\bin;${PATH}.", "They apply to commands run from Harmonia, not to git. A value can refer with ${NAME} to a variable defined above it (order matters) or to a system one, e.g. PATH = ${JAVA_HOME}/bin:${PATH}.";
     tools_commands_heading => "Comandi", "Commands";
     tools_commands_note => "Girano con la shell del sistema nella cartella del repository.", "They run with the system shell in the repository folder.";
     tools_repo_note => "Valgono per questo repository, da solo e in ogni workspace che lo contiene. Un comando o una variabile con lo stesso nome di uno del workspace lo sostituisce.", "They apply to this repository, on its own and in every workspace that contains it. A command or variable with the same name as one of the workspace replaces it.";
@@ -22,7 +22,12 @@ strings! {
     tools_command_name_hint => "nome", "name";
     tools_command_empty => "manca il comando", "the command is missing";
     tools_remove => "Rimuovi", "Remove";
-    tools_overridden => "sostituito dal repository", "replaced by the repository";
+    tools_move_up => "Sposta su", "Move up";
+    tools_move_down => "Sposta giù", "Move down";
+    tools_overridden => "sostituito da una definizione più specifica", "replaced by a more specific definition";
+    tools_global_title => "Variabili d'ambiente globali", "Global environment variables";
+    tools_global_note => "Valgono per ogni comando lanciato da Harmonia, in ogni repository e workspace. Una variabile con lo stesso nome in un workspace o in un repository la sostituisce.", "They apply to every command run from Harmonia, in every repository and workspace. A variable with the same name in a workspace or repository replaces it.";
+    tools_global_level => "Variabili globali (Impostazioni)", "Global variables (Settings)";
     tools_save => "Salva", "Save";
     tools_discard => "Le modifiche a comandi e variabili non sono salvate. Chiudere comunque?", "Changes to commands and variables are not saved. Close anyway?";
     tools_running => "in corso…", "running…";

@@ -73,6 +73,25 @@ pub fn close_button(ui: &mut Ui, help: &str) -> bool {
         .clicked()
 }
 
+/// Frecce ▲▼ per spostare la riga `i` di una lista di `count` righe; `hints` sono i suggerimenti (su, giù).
+/// Restituisce `Some(j)` se le righe `j - 1` e `j` vanno scambiate (`list.swap(j - 1, j)`).
+pub fn move_buttons(ui: &mut Ui, i: usize, count: usize, hints: [&str; 2]) -> Option<usize> {
+    let mut swap = None;
+    let up = Button::new(crate::icons::Icon::Ahead.rich()).small();
+    if ui.add_enabled(i > 0, up).on_hover_text(hints[0]).clicked() {
+        swap = Some(i);
+    }
+    let down = Button::new(crate::icons::Icon::Behind.rich()).small();
+    if ui
+        .add_enabled(i + 1 < count, down)
+        .on_hover_text(hints[1])
+        .clicked()
+    {
+        swap = Some(i + 1);
+    }
+    swap
+}
+
 /// Campo di testo a riga singola, con il menu contestuale.
 pub fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Response {
     ui.add(TextEdit::singleline(value).hint_text(hint).desired_width(width))

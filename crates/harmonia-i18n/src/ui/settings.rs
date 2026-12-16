@@ -14,8 +14,14 @@ strings! {
     sec_diff => "Diff", "Diff";
     sec_network => "Rete e job", "Network and jobs";
     sec_bulk => "Operazioni di massa", "Bulk operations";
+    sec_commands => "Comandi", "Commands";
     sec_shortcuts => "Scorciatoie", "Shortcuts";
     sec_advanced => "Avanzate", "Advanced";
+
+    // Comandi
+    set_global_env_note => "Passate a ogni comando personalizzato, prima di quelle del workspace e del repository, che possono sostituirle.", "Passed to every custom command, before those of the workspace and repository, which can replace them.";
+    set_global_env_none => "Nessuna variabile globale.", "No global variables.";
+    set_global_env_edit => "Modifica variabili…", "Edit variables…";
 
     // Generale
     set_startup => "All'avvio", "On startup";

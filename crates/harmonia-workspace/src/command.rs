@@ -4,6 +4,9 @@
 //! cartella di lavoro e le variabili d'ambiente risolte da [`crate::tools::resolve_env`]. Output (stdout e stderr
 //! insieme) limitato alle ultime [`MAX_OUTPUT`] byte e leggibile mentre il comando gira ([`Output`]); annullabile,
 //! terminando anche i processi avviati dal comando; su Windows senza finestra di console.
+//!
+//! In testa all'output, fuori dal limite, c'è la traccia di cosa si esegue ([`trace`]): le variabili impostate da
+//! Harmonia con il loro valore, poi la riga del comando.
 
 use std::io::Read;
 use std::path::Path;
@@ -13,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use harmonia_core::repo::Cancel;
 use harmonia_core::sync;
+use harmonia_i18n::tr;
 
 /// Output conservato per esecuzione (la coda: di solito contiene l'esito).
 pub const MAX_OUTPUT: usize = 64 * 1024;
@@ -22,6 +26,7 @@ const POLL: Duration = Duration::from_millis(50);
 pub struct CommandResult {
     /// `None` se terminato da un segnale.
     pub exit_code: Option<i32>,
+    /// Testo di [`Output::text`]: traccia, eventuale avviso di troncamento, output.
     pub output: String,
     pub truncated: bool,
 }
@@ -98,6 +103,8 @@ fn kill_tree(child: &mut Child) {
 
 #[derive(Default)]
 struct Tail {
+    /// Traccia del comando ([`trace`]): non conta nel limite e non si scarta.
+    header: String,
     data: Vec<u8>,
     truncated: bool,
     /// Cresce a ogni blocco ricevuto: chi mostra l'output rilegge il testo solo quando cambia.
@@ -151,15 +158,38 @@ impl Output {
         (self.0.on_change)();
     }
 
+    fn set_header(&self, header: String) {
+        {
+            let mut tail = sync::lock(&self.0.tail);
+            tail.header = header;
+            tail.generation += 1;
+        }
+        (self.0.on_change)();
+    }
+
     /// Numero di blocchi ricevuti finora: se non cambia, il testo è lo stesso.
     pub fn generation(&self) -> u64 {
         sync::lock(&self.0.tail).generation
     }
 
-    /// Testo ricevuto finora (UTF-8 non valido sostituito) e se l'inizio è stato scartato.
-    pub fn text(&self) -> (String, bool) {
+    /// Testo da mostrare: la traccia del comando, l'avviso se l'inizio dell'output è stato scartato, poi l'output
+    /// ricevuto finora (UTF-8 non valido sostituito).
+    pub fn text(&self) -> String {
         let tail = sync::lock(&self.0.tail);
-        (String::from_utf8_lossy(&tail.data).into_owned(), tail.truncated)
+        let mut out = tail.header.clone();
+        if tail.truncated {
+            out.push_str(tr().out_output_truncated());
+            out.push('\n');
+        }
+        out.push_str(&String::from_utf8_lossy(&tail.data));
+        out
+    }
+
+    /// Righe in testa a [`Self::text`] che non vengono dal comando (traccia e avviso di output troncato), da
+    /// mostrare in modo diverso.
+    pub fn header_lines(&self) -> usize {
+        let tail = sync::lock(&self.0.tail);
+        tail.header.lines().count() + usize::from(tail.truncated)
     }
 }
 
@@ -175,7 +205,18 @@ fn reader(mut source: impl Read + Send + 'static, output: Output) -> std::thread
     })
 }
 
-/// Esegue il comando di `spec` scrivendo l'output in `output`. Termina il comando e i processi che ha avviato se
+/// Traccia di `spec` da mostrare prima dell'output: una riga `NOME=valore` per ogni variabile impostata da
+/// Harmonia (non tutto l'ambiente), poi `> comando`.
+pub fn trace(spec: &Spec<'_>) -> String {
+    let mut out = String::new();
+    for (name, value) in spec.env {
+        out.push_str(&format!("{name}={value}\n"));
+    }
+    out.push_str(&format!("> {}\n", spec.command));
+    out
+}
+
+/// Esegue il comando di `spec` scrivendo l'output in `output`, preceduto dalla sua traccia ([`trace`]). Termina il comando e i processi che ha avviato se
 /// `cancel` scatta o dopo `timeout` (`None`: nessun limite, solo l'annullamento).
 pub fn run(
     spec: &Spec<'_>,
@@ -183,6 +224,7 @@ pub fn run(
     cancel: &Cancel,
     output: &Output,
 ) -> Result<CommandResult, CommandError> {
+    output.set_header(trace(spec));
     let mut child = shell(spec.command)
         .current_dir(spec.dir)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -224,10 +266,9 @@ pub fn run(
     for r in readers {
         let _ = r.join();
     }
-    let (text, truncated) = output.text();
     Ok(CommandResult {
         exit_code: status.code(),
-        output: text,
-        truncated,
+        output: output.text(),
+        truncated: sync::lock(&output.0.tail).truncated,
     })
 }
