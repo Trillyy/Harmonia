@@ -16,8 +16,8 @@ use harmonia_i18n::tr;
 use harmonia_syntax::Highlighted;
 use harmonia_theme::Theme;
 
-use crate::detail_view::{diff_view, pane_note};
-use crate::image_preview::{self, ImagePreview};
+use crate::detail_view::{diff_view, pane_note, path_title};
+use crate::preview::{FilePreview, Kind};
 use crate::task::Task;
 
 /// Risultati di highlighting tenuti in memoria (blob × nome del file × tema di sintassi).
@@ -51,8 +51,8 @@ pub struct DiffPane<K> {
     options: DiffOptions,
     /// Diff chiesto nonostante la dimensione del file.
     show_large: Option<K>,
-    /// Anteprima del file mostrato, se è un'immagine.
-    image: ImagePreview<Blobs>,
+    /// Anteprima del file mostrato, se non è testo e [`Kind::of`] lo riconosce.
+    preview: FilePreview<Blobs>,
 }
 
 impl<K: Copy + PartialEq> DiffPane<K> {
@@ -70,7 +70,7 @@ impl<K: Copy + PartialEq> DiffPane<K> {
             cache: VecDeque::new(),
             options: crate::prefs::get().diff_options(),
             show_large: None,
-            image: ImagePreview::default(),
+            preview: FilePreview::default(),
         }
     }
 
@@ -81,7 +81,7 @@ impl<K: Copy + PartialEq> DiffPane<K> {
         self.diff_task = None;
         self.highlights = (None, None);
         self.highlight_task = None;
-        self.image.clear();
+        self.preview.clear();
     }
 
     /// Mostra il diff `key`, calcolato da `compute` in background.
@@ -221,12 +221,21 @@ impl<K: Copy + PartialEq> DiffPane<K> {
                 None => note(ui, empty, muted),
                 Some(Err(e)) => note(ui, e, theme.ui.error),
                 Some(Ok(diff)) => {
-                    let show_large = diff_view(ui, theme, source, diff, &self.highlights);
-                    if matches!(diff.content, DiffContent::Binary { .. })
-                        && let Some(format) = image_preview::format_of(&diff.path)
-                    {
+                    let kind = Kind::of(&diff.path);
+                    let text = matches!(diff.content, DiffContent::Text { .. });
+                    let show_large = if text && kind.is_some_and(Kind::replaces_text) {
+                        ui.horizontal(|ui| {
+                            ui.add_space(8.0);
+                            path_title(ui, theme, &diff.path, 8.0);
+                        });
+                        false
+                    } else {
+                        diff_view(ui, theme, source, diff, &self.highlights)
+                    };
+                    let binary = matches!(diff.content, DiffContent::Binary { .. });
+                    if let Some(kind) = kind.filter(|k| binary || (text && k.replaces_text())) {
                         let (backend, repo, blobs) = (&self.backend, &self.repo, self.blobs);
-                        self.image.show(ui, theme, blobs, format, || {
+                        self.preview.show(ui, theme, blobs, kind, || {
                             let (backend, repo) = (Arc::clone(backend), repo.clone());
                             move |max| {
                                 let read = |id: Option<Oid>| match id {

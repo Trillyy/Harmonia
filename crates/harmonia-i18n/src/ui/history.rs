@@ -93,7 +93,13 @@ strings! {
     detail_show_large_help => "Calcola il diff di questo file anche se è grande: può richiedere tempo e memoria", "Compute this file's diff even though it is large: it may take time and memory";
     detail_before => "Prima", "Before";
     detail_after => "Dopo", "After";
-    detail_image_loading => "Caricamento dell'immagine…", "Loading the image…";
+    preview_loading => "Caricamento dell'anteprima…", "Loading the preview…";
+    preview_previous_page => "Pagina precedente", "Previous page";
+    preview_next_page => "Pagina successiva", "Next page";
+    preview_no_such_page => "Questa versione non ha questa pagina.", "This version does not have this page.";
+    preview_font_empty => "Il font non contiene caratteri che si possano disegnare.", "The font has no characters that can be drawn.";
+    preview_pdf_password => "il PDF è protetto da password", "the PDF is password-protected";
+    preview_decoder_failed => "contenuto non valido", "invalid content";
     detail_no_content_diff => "Nessuna differenza di contenuto (solo modalità o rename)", "No content differences (mode or rename only)";
 
     // Ricerca e timeline
@@ -214,25 +220,28 @@ impl Tr {
         )
     }
 
-    /// Lato di un'immagine (prima o dopo) con misure in pixel e peso.
-    pub fn detail_image_info(self, side: &str, (w, h): (u32, u32), bytes: u64) -> String {
-        format!("{side} · {w} × {h} px · {}", self.detail_bytes(bytes))
-    }
-
-    pub fn detail_image_failed(self, side: &str, e: impl Display) -> String {
+    pub fn preview_page(self, page: usize, pages: usize) -> String {
         choose!(
             self,
-            format!("{side}: immagine non leggibile ({e})"),
-            format!("{side}: unreadable image ({e})")
+            format!("Pagina {page} di {pages}"),
+            format!("Page {page} of {pages}")
         )
     }
 
-    pub fn detail_image_too_large(self, side: &str, bytes: u64) -> String {
+    pub fn preview_failed(self, side: &str, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("{side}: file non leggibile ({e})"),
+            format!("{side}: unreadable file ({e})")
+        )
+    }
+
+    pub fn preview_too_large(self, side: &str, bytes: u64) -> String {
         let size = self.detail_bytes(bytes);
         choose!(
             self,
-            format!("{side}: immagine troppo grande per l'anteprima ({size})"),
-            format!("{side}: image too large to preview ({size})")
+            format!("{side}: file troppo grande per l'anteprima ({size})"),
+            format!("{side}: file too large to preview ({size})")
         )
     }
 

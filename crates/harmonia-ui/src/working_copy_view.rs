@@ -23,8 +23,8 @@ use harmonia_workspace::JobRunner;
 
 use crate::detail_view::{DiffLinePainter, line_style, pane_note};
 use crate::file_view::FileTab;
-use crate::image_preview::{self, ImagePreview};
 use crate::patch_colors::{self, RowColors};
+use crate::preview::{FilePreview, Kind};
 use crate::repo_view::why_disabled;
 use crate::task::Task;
 use crate::text_menu::{TextMenuExt, submitted};
@@ -295,10 +295,10 @@ pub struct WorkingCopyView {
     /// Tema di sintassi di `colors`; `None` se vanno (ri)calcolati per la patch mostrata.
     colors_theme: Option<String>,
     color_task: Option<ColorTask>,
-    /// Anteprima del file mostrato, se è un'immagine.
-    image: ImagePreview<u64>,
-    /// Chiave di `image`: cresce quando il contenuto può essere cambiato.
-    image_version: u64,
+    /// Anteprima del file mostrato, se non è testo e [`Kind::of`] lo riconosce.
+    preview: FilePreview<u64>,
+    /// Chiave di `preview`: cresce quando il contenuto può essere cambiato.
+    preview_version: u64,
     conflict: Option<ConflictState>,
     /// Altri file in conflitto con delle scelte già fatte: si ritrovano riaprendoli.
     conflicts_aside: Vec<ConflictState>,
@@ -362,8 +362,8 @@ impl WorkingCopyView {
             colors: Arc::default(),
             colors_theme: None,
             color_task: None,
-            image: ImagePreview::default(),
-            image_version: 0,
+            preview: FilePreview::default(),
+            preview_version: 0,
             conflict: None,
             conflicts_aside: Vec::new(),
             conflict_task: None,
@@ -463,7 +463,7 @@ impl WorkingCopyView {
         self.colors = Arc::default();
         self.colors_theme = None;
         self.color_task = None;
-        self.image.clear();
+        self.preview.clear();
         self.clear_lines();
         self.helpers = None;
         self.helpers_task = None;
@@ -672,14 +672,14 @@ impl WorkingCopyView {
                 };
                 // Di un binario non tracciato la patch è sempre uguale: non dice se il contenuto è cambiato.
                 if !same_patch || sel.untracked {
-                    self.image_version += 1;
+                    self.preview_version += 1;
                 }
                 if !same_lines {
                     self.clear_lines();
                 }
                 // Patch identica (cambiava altro nel repo): si tiene quella mostrata, con i colori già calcolati.
                 if !same_patch {
-                    self.image.clear();
+                    self.preview.clear();
                     self.colors_theme = None;
                     self.patch = Some(result.map(|(patch, colors)| {
                         self.colors = Arc::new(colors);
@@ -1802,12 +1802,8 @@ impl WorkingCopyView {
             None => {}
             Some(Whole::Binary) => {
                 pane_note(ui, RichText::new(tr().wc_whole_binary()).color(muted));
-                if let Some(format) = image_preview::format_of(&sel.path) {
-                    let (backend, repo) = (&self.backend, &self.repo);
-                    self.image.show(ui, theme, self.image_version, format, || {
-                        let (backend, repo) = (Arc::clone(backend), repo.clone());
-                        move |max| backend.working_bytes(&repo, &sel.path, sel.from.as_ref(), sel.staged, max)
-                    });
+                if let Some(kind) = Kind::of(&sel.path) {
+                    self.show_preview(ui, theme, &sel, kind);
                 }
                 return;
             }
@@ -1833,6 +1829,11 @@ impl WorkingCopyView {
             pane_note(ui, RichText::new(tr().wc_no_content_diff()).color(muted));
             return;
         }
+        if let Some(kind) = Kind::of(&sel.path).filter(|k| k.replaces_text()) {
+            pane_note(ui, RichText::new(tr().wc_whole_binary()).color(muted));
+            self.show_preview(ui, theme, &sel, kind);
+            return;
+        }
         if self.diff_options.ignore_whitespace {
             // La patch senza spazi non corrisponde al file: niente staging per blocchi o righe.
             help_line(
@@ -1845,6 +1846,15 @@ impl WorkingCopyView {
             help_line(ui, RichText::new(tr().wc_line_help()).small().color(muted));
         }
         self.patch_rows(ui, theme, &patch, &sel, busy, ctx);
+    }
+
+    /// Anteprima delle due versioni del file scelto, nello spazio rimasto.
+    fn show_preview(&mut self, ui: &mut egui::Ui, theme: &Theme, sel: &Selected, kind: Kind) {
+        let (backend, repo) = (&self.backend, &self.repo);
+        self.preview.show(ui, theme, self.preview_version, kind, || {
+            let (backend, repo, sel) = (Arc::clone(backend), repo.clone(), sel.clone());
+            move |max| backend.working_bytes(&repo, &sel.path, sel.from.as_ref(), sel.staged, max)
+        });
     }
 
     /// Cartella non tracciata: i file che `git add` aggiungerebbe, ognuno apribile per vederne il contenuto.

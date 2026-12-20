@@ -38,14 +38,20 @@ Un clic su un commit ne mostra il dettaglio nel pannello sotto: autore, data, ge
 file cambiati. Scegli un file per vederne il diff, con l'evidenziazione della sintassi e le parole cambiate
 messe in risalto. Per i commit di merge i file sono confrontati con il primo genitore.
 
-#### Anteprima delle immagini
+#### Anteprima dei file binari
 
-Se il file scelto è un'immagine, al posto del diff si vedono le versioni **Prima** e **Dopo** affiancate, con misure
-e peso (una sola se il file è stato aggiunto o eliminato). Vale per i commit, i confronti, gli stash, la history di
-un file e la working copy.
+Per immagini, PDF, font e audio, al posto del diff si vedono le versioni **Prima** e **Dopo** affiancate (una sola se
+il file è stato aggiunto o eliminato). Vale per i commit, i confronti, gli stash, la history di un file e la working
+copy, per file fino a 64 MB.
 
-Formati: PNG, JPEG, GIF (primo fotogramma), WebP, BMP, ICO, TIFF (prima pagina), TGA e PNM (PBM, PGM, PPM, PAM),
-fino a 64 MB. Le immagini grandi sono mostrate rimpicciolite. I file SVG sono testo: se ne vede il diff.
+| Tipo | Formati | Cosa si vede |
+|---|---|---|
+| Immagini | PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, TGA, PNM (PBM, PGM, PPM, PAM) | L'immagine, rimpicciolita se è grande, con le misure. Di GIF e TIFF il primo fotogramma o la prima pagina |
+| PDF | PDF senza password | Una pagina alla volta, la stessa per le due versioni: si cambia con le frecce in alto |
+| Font | TTF, OTF, TTC, OTC | Un testo di esempio a più grandezze (o i primi caratteri, per i font di icone e simboli), nome, stile e numero di glifi |
+| Audio | MP3, WAV, FLAC, OGG, Opus, M4A, AAC, AIFF, WavPack, APE, Musepack, Speex, DSD | Formato, durata e qualità (bitrate, frequenza, canali) |
+
+I file SVG sono testo: se ne vede il diff.
 
 #### Azioni su un commit
 

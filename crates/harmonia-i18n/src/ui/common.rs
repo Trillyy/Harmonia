@@ -32,6 +32,10 @@ counts! {
     n_staged_files => ("file in stage", "file in stage"), ("staged file", "staged files");
     n_files_to_stage => ("file da mettere in stage", "file da mettere in stage"), ("file to stage", "files to stage");
     n_repos_run => ("repo eseguito", "repo eseguiti"), ("repo will run", "repos will run");
+    n_pages => ("pagina", "pagine"), ("page", "pages");
+    n_glyphs => ("glifo", "glifi"), ("glyph", "glyphs");
+    n_fonts => ("font nel file", "font nel file"), ("font in the file", "fonts in the file");
+    n_channels => ("canale", "canali"), ("channel", "channels");
     n_skipped => ("saltato", "saltati"), ("skipped", "skipped");
 }
 

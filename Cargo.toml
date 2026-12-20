@@ -36,6 +36,11 @@ eframe = { version = "0.37", default-features = false, features = [
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
 # Fuso orario del computer (ora legale compresa); la stessa versione che usa già gix.
 jiff = "1"
+# Anteprima dei PDF (hayro, che disegna anche i font), dei font (skrifa, la stessa versione che usa egui) e dati dei file
+# audio (lofty, solo lettura delle intestazioni). Tutte in puro Rust.
+hayro = "0.10"
+lofty = { version = "0.26", default-features = false }
+skrifa = "0.44"
 # Anteprima dei file immagine. La usa già egui per gli appunti: qui si aggiungono solo i decoder, tutti in puro Rust.
 image = { version = "0.25", default-features = false, features = [
     "bmp",
