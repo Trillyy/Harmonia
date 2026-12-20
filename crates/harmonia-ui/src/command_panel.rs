@@ -22,7 +22,7 @@ use harmonia_workspace::{CustomCommand, Tools, Workspace};
 use crate::task::Task;
 use crate::toast::Kind;
 use crate::tools_window::{self, Target, ToolsWindow};
-use crate::widgets::{close_button, closes, first_field, modal, small_label, submit_row};
+use crate::widgets::{close_button, closes, first_field, menu_item, modal, small_label, submit_row};
 use crate::{Center, HarmoniaApp};
 
 /// Un comando lanciato su un repository, in corso o finito.
@@ -43,6 +43,8 @@ struct Run {
     /// Quante delle prime righe sono traccia del comando e non output, mostrate attenuate.
     header_lines: usize,
     lines_of: Option<u64>,
+    /// L'utente sta selezionando o copiando: l'output non scorre da solo.
+    held: bool,
 }
 
 impl Run {
@@ -81,6 +83,7 @@ impl Run {
             lines: Vec::new(),
             header_lines: 0,
             lines_of: None,
+            held: false,
         }
     }
 
@@ -250,7 +253,7 @@ impl CommandRuns {
                     },
                 );
                 ui.separator();
-                output_lines(ui, theme, &run.lines, run.header_lines);
+                run.held = output_lines(ui, theme, &run.lines, run.header_lines, run.held);
             });
         crate::layout::remember_height(ui.ctx(), "command_output", &panel);
         action
@@ -278,18 +281,22 @@ impl Drop for CommandRuns {
 }
 
 /// Righe dell'output: monospazio, solo quelle visibili, in fondo finché l'utente non risale. Le prime `header`
-/// (traccia del comando) sono attenuate.
-fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[Vec<Span>], header: usize) {
+/// (traccia del comando) sono attenuate. Il testo si seleziona col mouse e ogni riga si copia dal menu contestuale.
+///
+/// Con `held` non segue le righe nuove: egui annulla la selezione appena un suo estremo esce dalla vista, e il menu
+/// sparirebbe con la sua riga. Restituisce il valore di `held` per il prossimo frame.
+fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[Vec<Span>], header: usize, held: bool) -> bool {
     if lines.is_empty() {
         small_label(ui, tr().tools_no_output(), theme.ui.text_muted);
-        return;
+        return false;
     }
+    let mut in_use = false;
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
     egui::ScrollArea::both()
         .id_salt("command-output")
         .auto_shrink([false, false])
-        .stick_to_bottom(true)
+        .stick_to_bottom(!held)
         .show_rows(ui, row_height, lines.len(), |ui, range| {
             for (i, spans) in range.clone().zip(&lines[range]) {
                 let mut job = LayoutJob::default();
@@ -304,9 +311,27 @@ fn output_lines(ui: &mut egui::Ui, theme: &Theme, lines: &[Vec<Span>], header: u
                     }
                     job.append(&span.text, 0.0, format);
                 }
-                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+                let label = ui.add(
+                    egui::Label::new(job)
+                        .selectable(true)
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
+                let menu = label.context_menu(|ui| {
+                    if menu_item(ui, tr().tools_copy_line(), None, None) {
+                        ui.ctx()
+                            .copy_text(spans.iter().map(|s| s.text.as_str()).collect());
+                    }
+                });
+                in_use |= label.is_pointer_button_down_on() || menu.is_some();
             }
         });
+    // La selezione può essere di un'altra etichetta dell'app: conta solo se è cominciata qui.
+    let selecting = ui
+        .ctx()
+        .plugin::<egui::text_selection::LabelSelectionState>()
+        .lock()
+        .has_selection();
+    in_use || (held && selecting)
 }
 
 /// Aspetto di un pezzo di output colorato, con i colori del terminale del tema. Il grassetto non ha un font suo

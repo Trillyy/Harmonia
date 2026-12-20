@@ -34,6 +34,7 @@ strings! {
     tools_succeeded => "completato", "completed";
     tools_cancelled => "annullato", "cancelled";
     tools_rerun => "Rilancia", "Run again";
+    tools_copy_line => "Copia riga", "Copy line";
     tools_copy_output => "Copia l'output", "Copy output";
     tools_close_output => "Chiudi l'output", "Close output";
     tools_busy => "un comando è già in corso in questo repository", "a command is already running in this repository";
