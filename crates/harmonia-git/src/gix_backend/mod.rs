@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use harmonia_core::Oid;
+use harmonia_core::diff::FileBytes;
 use harmonia_core::sync;
 use std::collections::HashMap;
 
@@ -135,6 +136,63 @@ impl GixBackend {
         repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
         Ok(repo)
     }
+}
+
+/// Contenuto di `path` nell'index; [`FileBytes::Missing`] se non c'è o non è un file normale.
+fn index_bytes(repo: &gix::Repository, path: &GitPath, max_bytes: u64) -> Result<FileBytes, GitError> {
+    let index = repo.index_or_empty().map_err(GitError::status)?;
+    let entry = index.entry_by_path(path.as_bytes().into()).filter(|e| {
+        // Con `git add -N` la voce c'è ma è vuota: il contenuto non è ancora in stage.
+        e.mode.contains(gix::index::entry::Mode::FILE)
+            && !e.flags.contains(gix::index::entry::Flags::INTENT_TO_ADD)
+    });
+    match entry {
+        Some(entry) => diff::blob_bytes(repo, entry.id, max_bytes),
+        None => Ok(FileBytes::Missing),
+    }
+}
+
+/// Contenuto di `path` in HEAD; [`FileBytes::Missing`] se non c'è, non è un file normale o non ci sono commit.
+fn head_bytes(repo: &gix::Repository, path: &GitPath, max_bytes: u64) -> Result<FileBytes, GitError> {
+    let Some(commit) = repo.head().map_err(GitError::refs)?.id() else {
+        return Ok(FileBytes::Missing);
+    };
+    let tree = repo
+        .find_commit(commit)
+        .map_err(GitError::walk)?
+        .tree()
+        .map_err(GitError::walk)?;
+    let entry = tree
+        .lookup_entry(path.as_bytes().split(|&b| b == b'/'))
+        .map_err(GitError::walk)?
+        .filter(|e| e.mode().is_blob());
+    match entry {
+        Some(entry) => diff::blob_bytes(repo, entry.object_id(), max_bytes),
+        None => Ok(FileBytes::Missing),
+    }
+}
+
+/// Contenuto di `path` sul disco; [`FileBytes::Missing`] se non c'è o non è un file normale.
+fn disk_bytes(handle: &RepoHandle, path: &GitPath, max_bytes: u64) -> Result<FileBytes, GitError> {
+    let Some(dir) = &handle.work_dir else {
+        return Ok(FileBytes::Missing);
+    };
+    let full = path.in_dir(dir);
+    // Senza seguire i collegamenti simbolici: di quelli git confronta la destinazione, non il contenuto.
+    let meta = match std::fs::symlink_metadata(&full) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(FileBytes::Missing),
+        Err(e) => return Err(GitError::status(e)),
+    };
+    if !meta.is_file() {
+        return Ok(FileBytes::Missing);
+    }
+    if meta.len() > max_bytes {
+        return Ok(FileBytes::TooLarge(meta.len()));
+    }
+    std::fs::read(&full)
+        .map(FileBytes::Data)
+        .map_err(GitError::status)
 }
 
 /// Commit in checkout nel submodule: `None` se non è inizializzato (repo assente o working tree vuota).
@@ -423,35 +481,36 @@ impl GitBackend for GixBackend {
         staged: bool,
         max_bytes: u64,
     ) -> Result<Option<String>, GitError> {
-        let data = if staged {
-            let repo = Self::repo(handle)?;
-            let index = repo.index_or_empty().map_err(GitError::status)?;
-            let Some(entry) = index
-                .entry_by_path(path.as_bytes().into())
-                .filter(|e| e.mode.contains(gix::index::entry::Mode::FILE))
-            else {
-                return Ok(None);
-            };
-            if repo.find_header(entry.id).map_err(GitError::status)?.size() > max_bytes {
-                return Ok(None);
-            }
-            repo.find_object(entry.id)
-                .map_err(GitError::status)?
-                .detach()
-                .data
+        let bytes = if staged {
+            index_bytes(&Self::repo(handle)?, path, max_bytes)?
         } else {
-            let Some(dir) = &handle.work_dir else {
-                return Ok(None);
-            };
-            let full = path.in_dir(dir);
-            // Senza seguire i collegamenti simbolici: di quelli git confronta la destinazione, non il contenuto.
-            let meta = std::fs::symlink_metadata(&full).map_err(GitError::status)?;
-            if !meta.is_file() || meta.len() > max_bytes {
-                return Ok(None);
-            }
-            std::fs::read(&full).map_err(GitError::status)?
+            disk_bytes(handle, path, max_bytes)?
         };
-        Ok(Some(String::from_utf8_lossy(&data).into_owned()))
+        Ok(match bytes {
+            FileBytes::Data(data) => Some(String::from_utf8_lossy(&data).into_owned()),
+            FileBytes::Missing | FileBytes::TooLarge(_) => None,
+        })
+    }
+
+    fn working_bytes(
+        &self,
+        handle: &RepoHandle,
+        path: &GitPath,
+        from: Option<&GitPath>,
+        staged: bool,
+        max_bytes: u64,
+    ) -> Result<[FileBytes; 2], GitError> {
+        let repo = Self::repo(handle)?;
+        let index = index_bytes(&repo, path, max_bytes)?;
+        Ok(if staged {
+            [head_bytes(&repo, from.unwrap_or(path), max_bytes)?, index]
+        } else {
+            [index, disk_bytes(handle, path, max_bytes)?]
+        })
+    }
+
+    fn blob_bytes(&self, handle: &RepoHandle, id: &Oid, max_bytes: u64) -> Result<FileBytes, GitError> {
+        diff::blob_bytes(&Self::repo(handle)?, gix_id(id)?, max_bytes)
     }
 
     fn stage(&self, handle: &RepoHandle, paths: &[harmonia_core::repo::GitPath]) -> Result<(), GitError> {

@@ -105,6 +105,16 @@ pub enum DiffContent {
     Submodule { old: Option<Oid>, new: Option<Oid> },
 }
 
+/// Contenuto grezzo di un lato di un diff, per mostrare un file che non è testo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileBytes {
+    /// Il file non esiste da questo lato (aggiunto o eliminato).
+    Missing,
+    /// Oltre il limite chiesto: non è stato letto.
+    TooLarge(u64),
+    Data(Vec<u8>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {
     pub path: GitPath,

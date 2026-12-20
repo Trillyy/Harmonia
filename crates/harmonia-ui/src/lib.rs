@@ -23,6 +23,7 @@ mod gitignore;
 mod history_filter;
 mod history_view;
 mod icons;
+mod image_preview;
 mod layout;
 mod list_nav;
 mod menu_bar;

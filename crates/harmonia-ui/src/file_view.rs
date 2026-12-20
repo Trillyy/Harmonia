@@ -93,6 +93,7 @@ impl FileView {
     pub fn new(backend: Arc<dyn GitBackend>, repo: RepoHandle, request: FileRequest) -> Self {
         let FileRequest { path, at, tab } = request;
         Self {
+            diff: DiffPane::new(Arc::clone(&backend), repo.clone()),
             backend,
             repo,
             path,
@@ -102,7 +103,6 @@ impl FileView {
             history_task: None,
             selected: None,
             view: list_nav::View::default(),
-            diff: DiffPane::new(),
             blame: None,
             blame_task: None,
             history_stale: false,

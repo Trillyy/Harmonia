@@ -84,6 +84,7 @@ pub struct DetailView {
 impl DetailView {
     pub fn new(backend: Arc<dyn GitBackend>, repo: RepoHandle) -> Self {
         Self {
+            diff: DiffPane::new(Arc::clone(&backend), repo.clone()),
             backend,
             repo,
             subject: None,
@@ -94,7 +95,6 @@ impl DetailView {
             reveal_request: None,
             file: None,
             files_view: list_nav::View::default(),
-            diff: DiffPane::new(),
             file_request: None,
         }
     }

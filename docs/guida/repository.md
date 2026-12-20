@@ -38,6 +38,17 @@ Un clic su un commit ne mostra il dettaglio nel pannello sotto: autore, data, ge
 file cambiati. Scegli un file per vederne il diff, con l'evidenziazione della sintassi e le parole cambiate
 messe in risalto. Per i commit di merge i file sono confrontati con il primo genitore.
 
+#### Anteprima delle immagini
+
+Se il file scelto è un'immagine, al posto del diff si vedono le versioni **Prima** e **Dopo** affiancate, con misure
+e peso (una sola se il file è stato aggiunto o eliminato). Vale per i commit, i confronti, gli stash, la history di
+un file e la working copy.
+
+Formati: PNG, JPEG, GIF (primo fotogramma), WebP, BMP, ICO, TIFF (prima pagina), TGA e PNM (PBM, PGM, PPM, PAM),
+fino a 64 MB. Le immagini grandi sono mostrate rimpicciolite. I file SVG sono testo: se ne vede il diff.
+
+#### Azioni su un commit
+
 Tasto destro su un commit:
 
 - **Nuovo branch da qui…**

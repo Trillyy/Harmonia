@@ -31,7 +31,7 @@ Alla fine resta un report per repository.
 ### Repository
 
 - **History** con grafo, caricata mentre scorri, e filtri per messaggio, autore, branch e percorso.
-- **Diff** con evidenziazione della sintassi e delle parole cambiate.
+- **Diff** con evidenziazione della sintassi e delle parole cambiate, e anteprima prima/dopo delle immagini.
 - **Branch, remote, tag, stash e submodule** dalla barra laterale.
 - **Merge, rebase, cherry-pick, revert e bisect**, da continuare o annullare se si fermano.
 - **Confronto** tra branch, tag o commit, **history di un file**, **blame**, **reflog** e **patch** da salvare o

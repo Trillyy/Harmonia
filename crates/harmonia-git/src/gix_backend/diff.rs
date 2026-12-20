@@ -11,7 +11,7 @@ use gix::diff::blob::{Algorithm, Diff, InternedInput};
 use gix::traverse::commit::simple::CommitTimeOrder;
 use harmonia_core::Oid;
 use harmonia_core::diff::{
-    CommitDetail, Comparison, DiffContent, DiffOptions, Edit, FileChange, FileDiff, Signature,
+    CommitDetail, Comparison, DiffContent, DiffOptions, Edit, FileBytes, FileChange, FileDiff, Signature,
     unified_rows_with,
 };
 use harmonia_core::repo::{Change, GitPath};
@@ -245,6 +245,20 @@ fn blob_size(repo: &gix::Repository, id: Option<&Oid>) -> Result<Option<u64>, Gi
     Ok(Some(
         repo.find_header(gix_id(id)?).map_err(GitError::walk)?.size(),
     ))
+}
+
+/// Contenuto del blob `id`, se non supera `max_bytes`.
+pub(super) fn blob_bytes(
+    repo: &gix::Repository,
+    id: gix::ObjectId,
+    max_bytes: u64,
+) -> Result<FileBytes, GitError> {
+    let size = repo.find_header(id).map_err(GitError::walk)?.size();
+    if size > max_bytes {
+        return Ok(FileBytes::TooLarge(size));
+    }
+    let object = repo.find_object(id).map_err(GitError::walk)?;
+    Ok(FileBytes::Data(object.detach().data))
 }
 
 fn is_binary(data: &[u8]) -> bool {

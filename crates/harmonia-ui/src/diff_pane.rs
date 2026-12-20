@@ -9,12 +9,15 @@ use std::sync::Arc;
 
 use egui::RichText;
 use harmonia_core::Oid;
-use harmonia_core::diff::{DiffOptions, FileDiff};
+use harmonia_core::diff::{DiffContent, DiffOptions, FileBytes, FileDiff};
+use harmonia_core::repo::RepoHandle;
+use harmonia_git::GitBackend;
 use harmonia_i18n::tr;
 use harmonia_syntax::Highlighted;
 use harmonia_theme::Theme;
 
 use crate::detail_view::{diff_view, pane_note};
+use crate::image_preview::{self, ImagePreview};
 use crate::task::Task;
 
 /// Risultati di highlighting tenuti in memoria (blob × nome del file × tema di sintassi).
@@ -33,6 +36,8 @@ type Computed = Result<(FileDiff, Blobs), String>;
 /// `K` identifica il diff mostrato: un risultato con una chiave diversa da quella corrente si scarta.
 #[derive(Debug)]
 pub struct DiffPane<K> {
+    backend: Arc<dyn GitBackend>,
+    repo: RepoHandle,
     current: Option<K>,
     diff: Option<Result<Arc<FileDiff>, String>>,
     /// Blob di `diff`.
@@ -46,11 +51,15 @@ pub struct DiffPane<K> {
     options: DiffOptions,
     /// Diff chiesto nonostante la dimensione del file.
     show_large: Option<K>,
+    /// Anteprima del file mostrato, se è un'immagine.
+    image: ImagePreview<Blobs>,
 }
 
 impl<K: Copy + PartialEq> DiffPane<K> {
-    pub fn new() -> Self {
+    pub fn new(backend: Arc<dyn GitBackend>, repo: RepoHandle) -> Self {
         Self {
+            backend,
+            repo,
             current: None,
             diff: None,
             blobs: [None, None],
@@ -61,6 +70,7 @@ impl<K: Copy + PartialEq> DiffPane<K> {
             cache: VecDeque::new(),
             options: crate::prefs::get().diff_options(),
             show_large: None,
+            image: ImagePreview::default(),
         }
     }
 
@@ -71,6 +81,7 @@ impl<K: Copy + PartialEq> DiffPane<K> {
         self.diff_task = None;
         self.highlights = (None, None);
         self.highlight_task = None;
+        self.image.clear();
     }
 
     /// Mostra il diff `key`, calcolato da `compute` in background.
@@ -209,7 +220,25 @@ impl<K: Copy + PartialEq> DiffPane<K> {
                 None if self.current.is_some() => note(ui, tr().detail_computing_diff(), muted),
                 None => note(ui, empty, muted),
                 Some(Err(e)) => note(ui, e, theme.ui.error),
-                Some(Ok(diff)) => diff_view(ui, theme, source, diff, &self.highlights),
+                Some(Ok(diff)) => {
+                    let show_large = diff_view(ui, theme, source, diff, &self.highlights);
+                    if matches!(diff.content, DiffContent::Binary { .. })
+                        && let Some(format) = image_preview::format_of(&diff.path)
+                    {
+                        let (backend, repo, blobs) = (&self.backend, &self.repo, self.blobs);
+                        self.image.show(ui, theme, blobs, format, || {
+                            let (backend, repo) = (Arc::clone(backend), repo.clone());
+                            move |max| {
+                                let read = |id: Option<Oid>| match id {
+                                    Some(id) => backend.blob_bytes(&repo, &id, max),
+                                    None => Ok(FileBytes::Missing),
+                                };
+                                Ok([read(blobs[0])?, read(blobs[1])?])
+                            }
+                        });
+                    }
+                    show_large
+                }
             })
             .inner;
         if !show_large {

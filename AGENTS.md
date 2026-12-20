@@ -92,6 +92,7 @@ Esc e un clic fuori chiudono una finestra solo se non si perde testo scritto dal
 | Diff calcolato in background, con colori e attesa | `diff_pane::DiffPane` |
 | Disegnare un diff già pronto | `detail_view::diff_view` |
 | Riga di diff in una vista propria | `detail_view::{line_style, line_job, DiffLinePainter}` |
+| Anteprima di un file immagine, prima e dopo | `image_preview::ImagePreview`, se `image_preview::format_of` riconosce il file |
 | Percorso in testa a un diff, messaggio, file troppo grande | `detail_view::{path_title, pane_note, too_large_note}` |
 | Menu contestuale di un file | `file_menu::items`, `file_menu::log_items` |
 | Percorso da mostrare o copiare | `file_menu::on_disk` (separatori del sistema) |

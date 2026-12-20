@@ -14,7 +14,7 @@ mod write;
 use std::path::{Path, PathBuf};
 
 use harmonia_core::Oid;
-use harmonia_core::diff::{CommitDetail, Comparison, DiffOptions, FileChange, FileDiff};
+use harmonia_core::diff::{CommitDetail, Comparison, DiffOptions, FileBytes, FileChange, FileDiff};
 use harmonia_core::history::{CommitInput, CommitOrder};
 use harmonia_core::patch::FilePatch;
 use harmonia_core::repo::{
@@ -229,6 +229,17 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
         staged: bool,
         max_bytes: u64,
     ) -> Result<Option<String>, GitError>;
+
+    /// Contenuto dei due lati del diff di un file della working copy: HEAD e index se `staged`, altrimenti index e
+    /// file sul disco. `from`: nome che aveva in HEAD un file rinominato in stage. Non legge oltre `max_bytes` per lato.
+    fn working_bytes(
+        &self,
+        repo: &RepoHandle,
+        path: &GitPath,
+        from: Option<&GitPath>,
+        staged: bool,
+        max_bytes: u64,
+    ) -> Result<[FileBytes; 2], GitError>;
 
     /// Aggiunge all'index (anche cancellazioni e file non tracciati).
     fn stage(&self, repo: &RepoHandle, paths: &[GitPath]) -> Result<(), GitError>;
@@ -530,6 +541,9 @@ pub trait GitBackend: Send + Sync + std::fmt::Debug {
     fn file_diff(&self, repo: &RepoHandle, change: &FileChange) -> Result<FileDiff, GitError> {
         self.file_diff_with(repo, change, &DiffOptions::default())
     }
+
+    /// Contenuto di un blob (vedi [`FileChange::old`] e [`FileChange::new`]), se non supera `max_bytes`.
+    fn blob_bytes(&self, repo: &RepoHandle, id: &Oid, max_bytes: u64) -> Result<FileBytes, GitError>;
 
     /// Come [`Self::file_diff`], con le opzioni dell'utente.
     fn file_diff_with(

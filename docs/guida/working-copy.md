@@ -51,7 +51,8 @@ Nel diff di un file puoi mettere in stage solo una parte delle modifiche:
 - per singole righe, fai clic su una riga per sceglierla e Maiusc+clic per un intervallo, poi **Stage righe**,
   **Unstage righe** o **Scarta righe…**. **Deseleziona** azzera la scelta.
 
-I file binari, molto grandi o le cartelle si gestiscono solo per intero.
+I file binari, molto grandi o le cartelle si gestiscono solo per intero. Delle immagini si vede l'anteprima
+([formati](repository.md#anteprima-delle-immagini)).
 
 ## Commit
 

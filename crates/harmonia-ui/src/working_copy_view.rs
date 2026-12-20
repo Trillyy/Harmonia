@@ -23,6 +23,7 @@ use harmonia_workspace::JobRunner;
 
 use crate::detail_view::{DiffLinePainter, line_style, pane_note};
 use crate::file_view::FileTab;
+use crate::image_preview::{self, ImagePreview};
 use crate::patch_colors::{self, RowColors};
 use crate::repo_view::why_disabled;
 use crate::task::Task;
@@ -294,6 +295,10 @@ pub struct WorkingCopyView {
     /// Tema di sintassi di `colors`; `None` se vanno (ri)calcolati per la patch mostrata.
     colors_theme: Option<String>,
     color_task: Option<ColorTask>,
+    /// Anteprima del file mostrato, se è un'immagine.
+    image: ImagePreview<u64>,
+    /// Chiave di `image`: cresce quando il contenuto può essere cambiato.
+    image_version: u64,
     conflict: Option<ConflictState>,
     /// Altri file in conflitto con delle scelte già fatte: si ritrovano riaprendoli.
     conflicts_aside: Vec<ConflictState>,
@@ -357,6 +362,8 @@ impl WorkingCopyView {
             colors: Arc::default(),
             colors_theme: None,
             color_task: None,
+            image: ImagePreview::default(),
+            image_version: 0,
             conflict: None,
             conflicts_aside: Vec::new(),
             conflict_task: None,
@@ -456,6 +463,7 @@ impl WorkingCopyView {
         self.colors = Arc::default();
         self.colors_theme = None;
         self.color_task = None;
+        self.image.clear();
         self.clear_lines();
         self.helpers = None;
         self.helpers_task = None;
@@ -662,11 +670,16 @@ impl WorkingCopyView {
                     (Some(Ok(old)), Ok((new, _))) => (old.hunks == new.hunks, old.patch == new.patch),
                     _ => (false, false),
                 };
+                // Di un binario non tracciato la patch è sempre uguale: non dice se il contenuto è cambiato.
+                if !same_patch || sel.untracked {
+                    self.image_version += 1;
+                }
                 if !same_lines {
                     self.clear_lines();
                 }
                 // Patch identica (cambiava altro nel repo): si tiene quella mostrata, con i colori già calcolati.
                 if !same_patch {
+                    self.image.clear();
                     self.colors_theme = None;
                     self.patch = Some(result.map(|(patch, colors)| {
                         self.colors = Arc::new(colors);
@@ -1789,6 +1802,13 @@ impl WorkingCopyView {
             None => {}
             Some(Whole::Binary) => {
                 pane_note(ui, RichText::new(tr().wc_whole_binary()).color(muted));
+                if let Some(format) = image_preview::format_of(&sel.path) {
+                    let (backend, repo) = (&self.backend, &self.repo);
+                    self.image.show(ui, theme, self.image_version, format, || {
+                        let (backend, repo) = (Arc::clone(backend), repo.clone());
+                        move |max| backend.working_bytes(&repo, &sel.path, sel.from.as_ref(), sel.staged, max)
+                    });
+                }
                 return;
             }
             Some(Whole::TooLarge { size }) => {

@@ -91,6 +91,9 @@ strings! {
     detail_file_history => "History del file", "File history";
     detail_show_large => "Mostra comunque", "Show anyway";
     detail_show_large_help => "Calcola il diff di questo file anche se è grande: può richiedere tempo e memoria", "Compute this file's diff even though it is large: it may take time and memory";
+    detail_before => "Prima", "Before";
+    detail_after => "Dopo", "After";
+    detail_image_loading => "Caricamento dell'immagine…", "Loading the image…";
     detail_no_content_diff => "Nessuna differenza di contenuto (solo modalità o rename)", "No content differences (mode or rename only)";
 
     // Ricerca e timeline
@@ -208,6 +211,28 @@ impl Tr {
             self,
             format!("File binario: {old} → {new}"),
             format!("Binary file: {old} → {new}")
+        )
+    }
+
+    /// Lato di un'immagine (prima o dopo) con misure in pixel e peso.
+    pub fn detail_image_info(self, side: &str, (w, h): (u32, u32), bytes: u64) -> String {
+        format!("{side} · {w} × {h} px · {}", self.detail_bytes(bytes))
+    }
+
+    pub fn detail_image_failed(self, side: &str, e: impl Display) -> String {
+        choose!(
+            self,
+            format!("{side}: immagine non leggibile ({e})"),
+            format!("{side}: unreadable image ({e})")
+        )
+    }
+
+    pub fn detail_image_too_large(self, side: &str, bytes: u64) -> String {
+        let size = self.detail_bytes(bytes);
+        choose!(
+            self,
+            format!("{side}: immagine troppo grande per l'anteprima ({size})"),
+            format!("{side}: image too large to preview ({size})")
         )
     }
 
