@@ -26,11 +26,12 @@ pub enum Action {
     OpenRepo,
     Undo,
     Reflog,
+    Terminal,
     Quit,
 }
 
 impl Action {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Refresh,
         Self::Fetch,
         Self::Pull,
@@ -47,6 +48,7 @@ impl Action {
         Self::OpenRepo,
         Self::Undo,
         Self::Reflog,
+        Self::Terminal,
         Self::Quit,
     ];
 
@@ -69,6 +71,7 @@ impl Action {
             Self::OpenRepo => "open_repo",
             Self::Undo => "undo",
             Self::Reflog => "reflog",
+            Self::Terminal => "terminal",
             Self::Quit => "quit",
         }
     }
@@ -92,6 +95,7 @@ impl Action {
             Self::OpenRepo => t.action_open_repo(),
             Self::Undo => t.action_undo(),
             Self::Reflog => "Reflog",
+            Self::Terminal => t.menu_open_terminal(),
             Self::Quit => t.menu_quit(),
         }
     }
@@ -157,6 +161,7 @@ impl Preset {
             // Non Ctrl+Z, che è dei campi di testo; l'annulla chiede comunque conferma.
             (_, A::Undo) => "Ctrl+Alt+Z",
             (_, A::Reflog) => "Ctrl+Shift+R",
+            (_, A::Terminal) => "Ctrl+Shift+T",
         })
     }
 }

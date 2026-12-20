@@ -21,6 +21,9 @@ strings! {
     // Comandi
     set_force_color => "Output dei comandi a colori", "Colored command output";
     set_force_color_note => "Chiede ai programmi di colorare l'output anche se non scrivono in un terminale (FORCE_COLOR, CLICOLOR_FORCE, CARGO_TERM_COLOR; per Maven -Dstyle.color=always in MAVEN_OPTS). Altri strumenti possono avere un'opzione propria. I colori vengono dal tema. Vale anche per i programmi lanciati da uno script: se lo script ne salva l'output in un file o in una variabile, ci finiscono i codici di colore; in quel caso spegni l'opzione o imposta FORCE_COLOR=0 nelle variabili del repo.", "Asks programs to color their output even when not writing to a terminal (FORCE_COLOR, CLICOLOR_FORCE, CARGO_TERM_COLOR; for Maven -Dstyle.color=always in MAVEN_OPTS). Other tools may have their own option. Colors come from the theme. It also applies to programs run by a script: if the script saves their output to a file or variable, the color codes end up there; in that case turn the option off or set FORCE_COLOR=0 in the repo's variables.";
+    set_terminal => "Terminale", "Terminal";
+    set_terminal_hint => "Terminale del sistema", "System terminal";
+    set_terminal_note => "Comando eseguito nella cartella del repository o del workspace, es. «wt -d .» o «alacritty». Se vuoto si usa il terminale del sistema.", "Command run in the repository or workspace folder, e.g. “wt -d .” or “alacritty”. If empty, the system terminal is used.";
     set_global_env_note => "Passate a ogni comando personalizzato, prima di quelle del workspace e del repository, che possono sostituirle.", "Passed to every custom command, before those of the workspace and repository, which can replace them.";
     set_global_env_none => "Nessuna variabile globale.", "No global variables.";
     set_global_env_edit => "Modifica variabili…", "Edit variables…";

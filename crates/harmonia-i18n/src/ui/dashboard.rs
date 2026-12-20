@@ -38,6 +38,10 @@ strings! {
     ws_add_url => "Aggiungi da URL…", "Add from URL…";
     ws_import_manifest => "Importa da manifest…", "Import from manifest…";
     ws_rename_menu => "Rinomina…", "Rename…";
+    ws_set_folder_menu => "Cartella del workspace…", "Workspace folder…";
+    ws_set_folder_title => "Cartella del workspace", "Workspace folder";
+    ws_set_folder_note => "È la cartella in cui si apre il terminale del workspace. Se vuota si usa quella che contiene tutti i repo.", "The folder where the workspace terminal opens. If empty, the one containing all the repos is used.";
+    terminal_no_folder => "I repo del workspace non hanno una cartella in comune: scegline una con «Cartella del workspace…»", "The workspace's repos have no folder in common: choose one with “Workspace folder…”";
     ws_theme => "Tema del workspace", "Workspace theme";
     ws_global_theme => "Tema globale", "Global theme";
     ws_identity => "Identità git", "Git identity";

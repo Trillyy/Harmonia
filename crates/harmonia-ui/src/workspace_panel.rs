@@ -15,6 +15,7 @@ use harmonia_workspace::{RepoEntry, Workspace, WorkspaceId, WorkspaceList, manif
 
 use crate::browse::Pick;
 use crate::task::Task;
+use crate::terminal::TerminalTarget;
 use crate::text_menu::TextMenuExt;
 use crate::tools_window;
 use crate::widgets::{Answer, answer_row, closes, first_field, menu_item, modal, small_label, submit_row};
@@ -64,6 +65,8 @@ pub enum PanelAction {
     ForgetIdentity(WorkspaceId),
     /// Aprire comandi e variabili di un workspace o di un repository.
     EditTools(tools_window::Target),
+    /// Aprire un terminale in un workspace o in un repository.
+    OpenTerminal(TerminalTarget),
 }
 
 #[derive(Debug)]
@@ -90,6 +93,11 @@ enum Dialog {
         ws: WorkspaceId,
         name: String,
     },
+    SetFolder {
+        ws: WorkspaceId,
+        folder: String,
+        error: Option<String>,
+    },
     Delete {
         ws: WorkspaceId,
     },
@@ -113,10 +121,17 @@ impl Dialog {
             Self::AddFolder { folder, .. } => typed(folder),
             Self::Import { manifest, .. } => typed(manifest),
             Self::Rename { ws, name } => list.get(ws).is_some_and(|w| &w.name != name),
+            Self::SetFolder { ws, folder, .. } => list
+                .get(ws)
+                .is_some_and(|w| folder_text(w.folder.as_deref()) != *folder),
             Self::AddSingle { path, .. } => typed(path),
             Self::Delete { .. } => false,
         }
     }
+}
+
+fn folder_text(folder: Option<&std::path::Path>) -> String {
+    folder.map(|p| p.display().to_string()).unwrap_or_default()
 }
 
 /// Modifica a un repo singolo chiesta dal suo menu: applicata dopo il ciclo, che tiene in prestito la lista.
@@ -260,6 +275,7 @@ pub enum PanelRequest {
     AddUrls(WorkspaceId),
     Import(WorkspaceId),
     Rename(WorkspaceId),
+    SetFolder(WorkspaceId),
     Delete(WorkspaceId),
     AddSingle,
 }
@@ -336,6 +352,11 @@ impl WorkspacePanel {
                 let name = list.get(&ws).map(|w| w.name.clone()).unwrap_or_default();
                 Dialog::Rename { ws, name }
             }
+            PanelRequest::SetFolder(ws) => Dialog::SetFolder {
+                folder: folder_text(list.get(&ws).and_then(|w| w.folder.as_deref())),
+                ws,
+                error: None,
+            },
             PanelRequest::Delete(ws) => Dialog::Delete { ws },
             PanelRequest::AddSingle => Dialog::AddSingle {
                 path: String::new(),
@@ -455,6 +476,17 @@ impl WorkspacePanel {
                                 actions.push(PanelAction::Select(ws.id.clone()));
                             }
                             response.context_menu(|ui| {
+                                if menu_item(
+                                    ui,
+                                    tr().menu_open_terminal(),
+                                    crate::terminal::blocked(ws),
+                                    None,
+                                ) {
+                                    actions.push(PanelAction::OpenTerminal(TerminalTarget::Workspace(
+                                        ws.id.clone(),
+                                    )));
+                                }
+                                ui.separator();
                                 if menu_item(ui, tr().ws_add_folder(), None, None) {
                                     self.request(PanelRequest::AddFolder(ws.id.clone()), list);
                                 }
@@ -466,6 +498,9 @@ impl WorkspacePanel {
                                 }
                                 if menu_item(ui, tr().ws_rename_menu(), None, None) {
                                     self.request(PanelRequest::Rename(ws.id.clone()), list);
+                                }
+                                if menu_item(ui, tr().ws_set_folder_menu(), None, None) {
+                                    self.request(PanelRequest::SetFolder(ws.id.clone()), list);
                                 }
                                 if menu_item(ui, tr().tools_menu(), None, None) {
                                     actions.push(PanelAction::EditTools(tools_window::Target::Workspace(
@@ -504,6 +539,11 @@ impl WorkspacePanel {
                                     actions.push(PanelAction::OpenRepo(ws.id.clone(), repo.clone()));
                                 }
                                 response.context_menu(|ui| {
+                                    if menu_item(ui, tr().menu_open_terminal(), None, None) {
+                                        actions.push(PanelAction::OpenTerminal(TerminalTarget::Repo(
+                                            repo.path.clone(),
+                                        )));
+                                    }
                                     if menu_item(ui, tr().tools_menu(), None, None) {
                                         actions.push(PanelAction::EditTools(tools_window::Target::Repo(
                                             repo.path.clone(),
@@ -571,6 +611,11 @@ impl WorkspacePanel {
                             actions.push(PanelAction::OpenSingle(single.path.clone()));
                         }
                         response.context_menu(|ui| {
+                            if menu_item(ui, tr().menu_open_terminal(), None, None) {
+                                actions.push(PanelAction::OpenTerminal(TerminalTarget::Repo(
+                                    single.path.clone(),
+                                )));
+                            }
                             ui.add_enabled_ui(!list.workspaces.is_empty(), |ui| {
                                 ui.menu_button(tr().single_move_to(), |ui| {
                                     for ws in &list.workspaces {
@@ -791,6 +836,32 @@ impl WorkspacePanel {
                     {
                         w.name = name.trim().to_owned();
                         actions.push(PanelAction::Changed);
+                    }
+                    answer
+                }
+                Dialog::SetFolder { ws, folder, error } => {
+                    ui.heading(tr().ws_set_folder_title());
+                    ui.label(RichText::new(tr().ws_set_folder_note()).small());
+                    // Nel campo vuoto si vede la cartella che si userebbe.
+                    let common = list.get(ws).and_then(Workspace::common_dir);
+                    let hint =
+                        common.map_or_else(|| tr().ws_folder_hint().to_owned(), |p| p.display().to_string());
+                    let enter = first_path(ui, tr().ws_folder(), folder, &hint, Pick::Folder);
+                    if let Some(e) = error {
+                        ui.colored_label(error_color, e.as_str());
+                    }
+                    ui.add_space(8.0);
+                    let answer = submit_row(ui, tr().tools_save(), true, enter);
+                    if answer == Some(Answer::Confirm) {
+                        let chosen = (!folder.trim().is_empty()).then(|| typed_path(folder));
+                        if chosen.as_ref().is_some_and(|p| !p.is_dir()) {
+                            *error = Some(tr().ws_not_a_folder(folder.trim()));
+                            return None;
+                        }
+                        if let Some(w) = list.get_mut(ws) {
+                            w.folder = chosen;
+                            actions.push(PanelAction::Changed);
+                        }
                     }
                     answer
                 }

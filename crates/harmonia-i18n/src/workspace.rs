@@ -6,6 +6,7 @@ use crate::{Tr, choose, strings};
 
 strings! {
     err_no_home_dir => "impossibile determinare la cartella dell'utente", "cannot determine the user's home folder";
+    terminal_not_found => "nessun terminale trovato: indicane uno in Impostazioni → Comandi", "no terminal found: set one in Settings → Commands";
     out_cancelled => "annullato", "cancelled";
     tools_name_empty => "il nome è vuoto", "the name is empty";
     tools_var_name_invalid => "il nome di una variabile non può contenere spazi né «=»", "a variable name cannot contain spaces or \"=\"";
@@ -193,6 +194,17 @@ impl Tr {
             self,
             format!("eliminato in locale, eliminazione sul remote non riuscita: {e}"),
             format!("deleted locally, remote deletion failed: {e}")
+        )
+    }
+
+    /// `status`: com'è uscito il processo («exit code: 1»).
+    pub fn terminal_failed(self, status: impl Display) -> String {
+        choose!(
+            self,
+            format!(
+                "il terminale non si è aperto ({status}). Controlla il comando in Impostazioni → Comandi"
+            ),
+            format!("the terminal did not open ({status}). Check the command in Settings → Commands")
         )
     }
 

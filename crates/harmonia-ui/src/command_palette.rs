@@ -51,6 +51,8 @@ pub enum Command {
     EditGitignore,
     ApplyPatch,
     OpenRepoFolder,
+    /// Terminale esterno nella cartella di un repository o di un workspace.
+    OpenTerminal(crate::terminal::TerminalTarget),
     /// Comando personalizzato da lanciare nel repository aperto.
     Run(harmonia_workspace::CustomCommand),
     /// Finestra per lanciare un comando scritto al momento nel repository aperto.

@@ -295,11 +295,16 @@ impl Default for BulkSettings {
 pub struct CommandSettings {
     /// Chiede ai programmi di colorare l'output anche se non scrivono in un terminale.
     pub force_color: bool,
+    /// Comando che apre il terminale nella sua cartella di lavoro. `None` = terminale del sistema.
+    pub terminal: Option<String>,
 }
 
 impl Default for CommandSettings {
     fn default() -> Self {
-        Self { force_color: true }
+        Self {
+            force_color: true,
+            terminal: None,
+        }
     }
 }
 

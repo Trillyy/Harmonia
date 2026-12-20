@@ -96,6 +96,7 @@ Esc e un clic fuori chiudono una finestra solo se non si perde testo scritto dal
 | Menu contestuale di un file | `file_menu::items`, `file_menu::log_items` |
 | Percorso da mostrare o copiare | `file_menu::on_disk` (separatori del sistema) |
 | Aprire o mostrare un percorso | `open_in_file_manager` in `lib.rs`, `file_menu::reveal` |
+| Aprire un terminale in un repo o workspace | `HarmoniaApp::open_terminal` con `TerminalTarget`; voce spenta: `terminal::blocked` |
 | Colore del tipo di modifica | `file_menu::change_color` |
 
 ### Letture e scritture
@@ -143,7 +144,9 @@ file, ricerca nei messaggi.
 - Il tempo massimo della rete è `ops::network_timeout()`, mai una costante.
 - Un comando della shell (non git) si lancia con `command::run` e `command::Spec`; l'output si legge mentre gira con
   `command::Output`, l'annullamento termina anche i processi figli. Le variabili si risolvono con
-  `tools::resolve_env`, nell'ordine globali, workspace, repo (nella UI: `HarmoniaApp::command_env`), i comandi di un repo con `tools::commands_for`.
+  `tools::resolve_env`, nell'ordine globali, workspace, repo (nella UI: `HarmoniaApp::command_env`, senza repo per il workspace), i comandi di un repo con `tools::commands_for`.
+- Un terminale esterno si apre con `terminal::open` (nella UI: `HarmoniaApp::open_terminal`), non con `command::run`. La
+  cartella di un workspace è `Workspace::terminal_dir`: quella scelta dall'utente o quella comune ai repo.
 - Due percorsi si confrontano con `model::same_path` (maiuscole e minuscole su Windows e macOS), non con `==`.
 
 ## Tipi comuni, file, testi

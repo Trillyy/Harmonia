@@ -41,6 +41,7 @@ mod settings_window;
 mod shortcut_window;
 mod shortcuts;
 mod task;
+mod terminal;
 mod text_menu;
 mod theme_editor;
 mod theme_preview;
@@ -70,6 +71,7 @@ use harmonia_workspace::{JobRunner, RepoEntry, WorkspaceId, WorkspaceList};
 
 use crate::bulk_view::BulkRun;
 use crate::dashboard_view::{DashboardAction, DashboardView};
+use crate::terminal::TerminalTarget;
 use crate::widgets::{Answer, answer_row, ask, bring_to_front, menu_item};
 use crate::workspace_panel::{PanelAction, WorkspacePanel};
 
@@ -572,6 +574,7 @@ impl HarmoniaApp {
                     self.select_workspace(&id, ctx);
                     self.open_bulk(bulk_dialog::BulkKind::Identity);
                 }
+                PanelAction::OpenTerminal(target) => self.open_terminal(&target, ctx),
                 PanelAction::EditTools(target) => self.open_tools(target),
                 PanelAction::ForgetIdentity(id) => {
                     if let Some(ws) = self.workspaces.get_mut(&id) {
@@ -708,7 +711,7 @@ impl HarmoniaApp {
                 .iter()
                 .map(|t| {
                     let setup = harmonia_workspace::coordinated::RepoSetup {
-                        env: self.command_env(ws, &t.path),
+                        env: self.command_env(ws, Some(&t.path)),
                         commands: self
                             .workspaces
                             .repo_tools(&t.path)
@@ -1579,6 +1582,7 @@ impl HarmoniaApp {
                     }
                 }
             }
+            A::Terminal => self.open_terminal_here(ctx),
             A::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -1612,7 +1616,8 @@ impl HarmoniaApp {
                 A::Reflog => state.repo_open,
                 A::Undo => state.can_undo,
                 A::Search | A::Timeline => self.active_ws.is_some(),
-                A::Palette => false,
+                // Il terminale ha voci proprie più sotto, per il repo e per il workspace.
+                A::Palette | A::Terminal => false,
                 A::Settings | A::OpenRepo | A::Quit => true,
             };
             if available {
@@ -1727,6 +1732,11 @@ impl HarmoniaApp {
         }
         if let Some(repo) = &self.repo {
             items.push(Item::new(C::OpenRepoFolder, tr().menu_open_folder(), ""));
+            items.push(Item::new(
+                C::OpenTerminal(TerminalTarget::Repo(repo.path().to_path_buf())),
+                tr().menu_open_terminal(),
+                RepoEntry::new(repo.path().to_path_buf()).name(),
+            ));
             if !self.repo_command_running() {
                 for command in self.repo_commands() {
                     let label = tr().tools_palette_run(&command.name);
@@ -1784,6 +1794,13 @@ impl HarmoniaApp {
         add(C::Panel(P::AddUrls(id())), tr().ws_add_url());
         add(C::Panel(P::Import(id())), tr().ws_import_manifest());
         add(C::Panel(P::Rename(id())), tr().ws_rename_menu());
+        add(C::Panel(P::SetFolder(id())), tr().ws_set_folder_menu());
+        if terminal::blocked(ws).is_none() {
+            add(
+                C::OpenTerminal(TerminalTarget::Workspace(id())),
+                tr().menu_open_terminal(),
+            );
+        }
         add(
             C::EditTools(tools_window::Target::Workspace(id())),
             tr().tools_menu(),
@@ -1929,6 +1946,7 @@ impl HarmoniaApp {
                     open_in_file_manager(repo.path());
                 }
             }
+            C::OpenTerminal(target) => self.open_terminal(&target, ctx),
             C::Run(c) => self.run_repo_command(c.name, c.command, ctx),
             C::RunFree => self.open_free_command(),
             C::EditTools(target) => self.open_tools(target),

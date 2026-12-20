@@ -14,6 +14,7 @@ use crate::HarmoniaApp;
 use crate::browse::{self, Pick};
 use crate::command_palette::Command as C;
 use crate::shortcuts::Action;
+use crate::terminal::TerminalTarget;
 use crate::tools_window::Target;
 use crate::widgets::{Answer, closes, first_field, menu_item, modal, submit_row};
 use crate::workspace_panel::{IdentityChoice, PanelRequest, identity_menu, theme_menu};
@@ -414,6 +415,14 @@ impl HarmoniaApp {
                     C::OpenRepoFolder,
                 );
                 if let Some(path) = open_repo {
+                    item(
+                        ui,
+                        c,
+                        tr().menu_open_terminal(),
+                        &hint(Action::Terminal),
+                        true,
+                        C::OpenTerminal(TerminalTarget::Repo(path.clone())),
+                    );
                     ui.separator();
                     ui.menu_button(tr().tools_run_menu(), |ui| {
                         let scope = CommandScope::Repo {
@@ -513,6 +522,18 @@ impl HarmoniaApp {
                     true,
                     C::Panel(PanelRequest::Rename(id.clone())),
                 );
+                item(
+                    ui,
+                    c,
+                    tr().ws_set_folder_menu(),
+                    "",
+                    true,
+                    C::Panel(PanelRequest::SetFolder(id.clone())),
+                );
+                let blocked = self.workspaces.get(&id).and_then(crate::terminal::blocked);
+                if menu_item(ui, tr().menu_open_terminal(), blocked, None) {
+                    *c = Some(C::OpenTerminal(TerminalTarget::Workspace(id.clone())));
+                }
                 item(
                     ui,
                     c,

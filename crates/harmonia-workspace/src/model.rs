@@ -1,6 +1,6 @@
 //! Workspace: gruppo nominato di repository. Un repo può stare in più workspace.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,9 @@ pub struct Workspace {
     /// di massa e in quelli clonati nel workspace. Personale: non va nel manifest condiviso.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<Identity>,
+    /// Cartella scelta dall'utente per il terminale; `None` = quella comune ai repo. Personale: non va nel manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
     /// Comandi e variabili d'ambiente che valgono per tutti i repo del workspace.
     #[serde(default, flatten)]
     pub tools: Tools,
@@ -122,6 +125,7 @@ impl Workspace {
             name: name.into(),
             theme: None,
             identity: None,
+            folder: None,
             tools: Tools::default(),
             repos: Vec::new(),
         }
@@ -149,6 +153,28 @@ impl Workspace {
         self.repos.retain(|r| !same_path(&r.path, path));
         self.repos.len() != before
     }
+
+    /// Cartella in cui aprire un terminale: quella scelta dall'utente, altrimenti [`Self::common_dir`].
+    pub fn terminal_dir(&self) -> Option<PathBuf> {
+        self.folder.clone().or_else(|| self.common_dir())
+    }
+
+    /// La cartella più interna che contiene tutti i repo, senza guardare il disco. `None` se non ci sono repo o se
+    /// hanno in comune solo la radice del disco, o nemmeno quella.
+    pub fn common_dir(&self) -> Option<PathBuf> {
+        let mut parents = self.repos.iter().map(|r| r.path.parent());
+        let mut common = parents.next()??.to_path_buf();
+        for parent in parents {
+            let shared = common
+                .components()
+                .zip(parent?.components())
+                .take_while(|(a, b)| same_component(*a, *b))
+                .count();
+            common = common.components().take(shared).collect();
+        }
+        // Una radice, o niente, non ha una cartella che la contiene.
+        common.parent().is_some().then_some(common)
+    }
 }
 
 /// Repository singolo nella barra laterale, fuori da ogni workspace: si apre direttamente, senza dashboard.
@@ -171,23 +197,26 @@ impl SingleRepo {
     }
 }
 
+/// Stesso componente di un percorso, con la regola di [`same_path`] su maiuscole e minuscole.
+fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
+    let (a, b) = (a.as_os_str().to_string_lossy(), b.as_os_str().to_string_lossy());
+    if cfg!(any(windows, target_os = "macos")) {
+        a.to_lowercase() == b.to_lowercase()
+    } else {
+        a == b
+    }
+}
+
 /// Stesso percorso? Confronta i componenti (su Windows `/` e `\` sono equivalenti, così come una barra finale)
 /// ignorando maiuscole/minuscole su Windows e macOS, che hanno filesystem case-insensitive.
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    let fold = cfg!(any(windows, target_os = "macos"));
     let mut ca = a.components();
     let mut cb = b.components();
     loop {
         match (ca.next(), cb.next()) {
             (None, None) => return true,
             (Some(x), Some(y)) => {
-                let (x, y) = (x.as_os_str().to_string_lossy(), y.as_os_str().to_string_lossy());
-                let equal = if fold {
-                    x.to_lowercase() == y.to_lowercase()
-                } else {
-                    x == y
-                };
-                if !equal {
+                if !same_component(x, y) {
                     return false;
                 }
             }

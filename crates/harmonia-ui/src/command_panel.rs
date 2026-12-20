@@ -377,7 +377,7 @@ pub enum Dialog {
 impl HarmoniaApp {
     /// Workspace da cui `repo` eredita comandi e variabili: quello attivo se lo contiene, altrimenti il primo che
     /// lo contiene. Lo stesso per la finestra, i menu e l'esecuzione.
-    fn context_workspace(&self, repo: &Path) -> Option<&Workspace> {
+    pub(crate) fn context_workspace(&self, repo: &Path) -> Option<&Workspace> {
         self.active_ws
             .as_ref()
             .and_then(|id| self.workspaces.get(id))
@@ -386,12 +386,16 @@ impl HarmoniaApp {
     }
 
     /// Variabili d'ambiente per un comando in `repo` dentro `workspace`: globali, del workspace, poi del repository.
-    pub(crate) fn command_env(&self, workspace: Option<&Workspace>, repo: &Path) -> Vec<(String, String)> {
+    /// Senza `repo` (terminale del workspace) solo le prime due.
+    pub(crate) fn command_env(
+        &self,
+        workspace: Option<&Workspace>,
+        repo: Option<&Path>,
+    ) -> Vec<(String, String)> {
         let global = self.workspaces.global_env.as_slice();
         let ws = workspace.map_or(&[][..], |w| w.tools.env.as_slice());
-        let own = self
-            .workspaces
-            .repo_tools(repo)
+        let own = repo
+            .and_then(|r| self.workspaces.repo_tools(r))
             .map_or(&[][..], |t| t.env.as_slice());
         resolve_env(&[global, ws, own], |name| std::env::var(name).ok())
     }
@@ -425,7 +429,7 @@ impl HarmoniaApp {
             self.warn(&name, tr().tools_busy());
             return;
         }
-        let env = self.command_env(self.context_workspace(&path), &path);
+        let env = self.command_env(self.context_workspace(&path), Some(&path));
         let color = self.settings.commands.force_color;
         self.command_runs.start(&path, name, command, env, color, ctx);
         self.center = Center::Repo;
@@ -546,7 +550,7 @@ impl HarmoniaApp {
                 if let Some(run) = self.command_runs.find(&path) {
                     let (name, line) = (run.name.clone(), run.command.clone());
                     // Variabili di adesso: possono essere cambiate dopo il primo lancio.
-                    let env = self.command_env(self.context_workspace(&path), &path);
+                    let env = self.command_env(self.context_workspace(&path), Some(&path));
                     let color = self.settings.commands.force_color;
                     self.command_runs.start(&path, name, line, env, color, ui.ctx());
                 }

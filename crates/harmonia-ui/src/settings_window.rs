@@ -384,6 +384,14 @@ impl SettingsWindow {
                 ui.checkbox(&mut settings.commands.force_color, tr().set_force_color());
                 note(ui, tr().set_force_color_note());
                 ui.add_space(12.0);
+                ui.label(RichText::new(tr().set_terminal()).strong());
+                let mut line = settings.commands.terminal.clone().unwrap_or_default();
+                if text_field(ui, &mut line, tr().set_terminal_hint(), 420.0).changed() {
+                    // Gli spazi in fondo restano, o non si potrebbe scrivere un argomento: li toglie chi lo lancia.
+                    settings.commands.terminal = (!line.is_empty()).then_some(line);
+                }
+                note(ui, tr().set_terminal_note());
+                ui.add_space(12.0);
                 ui.label(RichText::new(tr().tools_global_title()).strong());
                 note(ui, tr().set_global_env_note());
                 ui.add_space(4.0);

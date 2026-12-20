@@ -26,6 +26,7 @@ strings! {
     menu_new_branch => "Nuovo branch…", "New branch…";
     menu_new_tag => "Nuovo tag…", "New tag…";
     menu_open_folder => "Apri nella cartella", "Show in folder";
+    menu_open_terminal => "Apri terminale", "Open terminal";
     menu_bulk => "Operazioni di massa", "Bulk operations";
     menu_open_logs => "Apri la cartella dei log", "Open the logs folder";
     menu_about => "Informazioni su Harmonia", "About Harmonia";

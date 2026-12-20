@@ -14,6 +14,7 @@ pub mod rules;
 pub mod scan;
 pub mod search;
 pub mod store;
+pub mod terminal;
 pub mod tools;
 
 pub use bulk::{Bulk, BulkItem, BulkState, Counts, ItemState, Outcome};
