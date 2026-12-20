@@ -8,7 +8,7 @@
 //!   `node_modules/` e simili non fanno mai partire uno status durante build e install).
 //!
 //! Limite noto: su Linux `notify` usa una watch inotify per cartella, comprese quelle ignorate; per alberi
-//! enormi servirà aggiungere le watch a mano saltando le cartelle escluse (PLAN.md §4.5, "file watcher").
+//! enormi servirà aggiungere le watch a mano saltando le cartelle escluse.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;

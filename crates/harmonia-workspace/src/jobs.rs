@@ -1,4 +1,4 @@
-//! JobRunner: pool di thread con coda e concorrenza limitata (PLAN.md §4.2).
+//! JobRunner: pool di thread con coda e concorrenza limitata.
 //!
 //! - Al massimo `workers` job in esecuzione (default: numero di core), per non saturare disco e rete.
 //! - **Un lock per repository**: due job *esclusivi* (scritture: fetch, pull, commit…) sullo stesso repo non

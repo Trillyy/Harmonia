@@ -1,4 +1,4 @@
-//! Ricerca cross-repo e timeline (PLAN.md §2.2, decisione M5: soluzione ibrida).
+//! Ricerca cross-repo e timeline (soluzione ibrida).
 //!
 //! - **Indice in memoria** per repo: SHA, data, autore (una volta per repo) e oggetto di ogni commit. Si
 //!   costruisce in background la prima volta che serve e, quando cambiano i ref di un repo, si ricostruisce solo

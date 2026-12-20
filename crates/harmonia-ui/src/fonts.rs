@@ -1,7 +1,7 @@
 //! Font dell'interfaccia: integrati di egui, inclusi in Harmonia (vedi `BUNDLED`), file dell'utente nella cartella
 //! `fonts/` e font di icone.
 //!
-//! Costo (PLAN.md §4.5): all'avvio si legge solo il file del font scelto; l'elenco della cartella si legge
+//! Costo: all'avvio si legge solo il file del font scelto; l'elenco della cartella si legge
 //! quando si apre il menu. I font inclusi stanno nell'eseguibile (circa 3,3 MB) e si registrano solo se scelti,
 //! senza copie; egui rasterizza i glifi solo quando servono.
 

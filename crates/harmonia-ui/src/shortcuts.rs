@@ -1,4 +1,4 @@
-//! Scorciatoie da tastiera rimappabili con preset (PLAN.md M5b).
+//! Scorciatoie da tastiera rimappabili con preset.
 //!
 //! Le combinazioni si scrivono nelle impostazioni come testo (`"Ctrl+Shift+F"`, `"F5"`); `Ctrl` corrisponde a
 //! Cmd su macOS. L'app le consuma all'inizio del frame, prima dei widget: Ctrl+Invio non va a capo nel campo

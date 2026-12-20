@@ -1,4 +1,4 @@
-//! Editor di temi in-app (PLAN.md M5b): anteprima live su tutta l'app, duplica / importa / esporta / elimina,
+//! Editor di temi in-app: anteprima live su tutta l'app, duplica / importa / esporta / elimina,
 //! controllo del contrasto WCAG.
 //!
 //! I temi integrati non si modificano: si duplicano. Una bozza contiene solo ciò che si sovrascrive; il resto si

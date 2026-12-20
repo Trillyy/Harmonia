@@ -1,4 +1,4 @@
-//! Layout dei pannelli ricordato per workspace (PLAN.md M5b).
+//! Layout dei pannelli ricordato per workspace.
 //!
 //! egui tiene la dimensione di un pannello in memoria, legata al suo `Id`. Qui l'`Id` include la chiave del
 //! layout (il workspace attivo) e la dimensione salvata diventa il `default_size`: cambiando workspace ogni pannello

@@ -1,4 +1,4 @@
-//! Workspace (gruppi di repo), manifest `harmonia.toml`, job runner e operazioni di massa (PLAN.md §2.2, M2/M4).
+//! Workspace (gruppi di repo), manifest `harmonia.toml`, job runner e operazioni di massa.
 //!
 //! Le operazioni di massa sono un fan-out di operazioni sul singolo repo (`harmonia-git`): qui non c'è logica
 //! Git duplicata, solo orchestrazione, concorrenza e report.

@@ -1,6 +1,6 @@
 # Regole per chi modifica Harmonia
 
-Valgono per persone e agenti. Architettura e motivi delle scelte: [PLAN.md](PLAN.md).
+Valgono per persone e agenti.
 
 ## Prima di scrivere una funzione
 
@@ -169,11 +169,29 @@ Prima di aggiungere un testo cerca se esiste già (`cancel`, `back`, `confirm`, 
 - **Colori e stile solo dai token del tema** (`theme.ui.…`): `Color32::from_rgb` e simili non compilano con clippy fuori
   da `harmonia-theme`. Un colore che manca è un token nuovo.
 - **Prestazioni prima di tutto.** Se una modifica può rallentare avvio, frame, refresh o operazioni di massa, segnalalo e
-  discutine **prima** di scriverla (budget in PLAN.md §4.5). Nelle liste si disegnano solo le righe visibili.
+  discutine **prima** di scriverla ([budget](#budget-di-prestazioni)). Nelle liste si disegnano solo le righe visibili.
 - **Niente `unwrap()`, `expect()`, `todo!` o `unsafe`** fuori dai test.
 - **Test:** non a ogni modifica, ma con un controllo periodico di tutta l'app
   ([docs/test-audit.md](docs/test-audit.md)). Quelli esistenti devono passare.
 - Commenti e documentazione in italiano. I commenti dicono il perché, non ripetono il codice.
+
+### Budget di prestazioni
+
+Macchina di sviluppo media, cache calda:
+
+| Scenario | Budget |
+|---|---|
+| Avvio a finestra utilizzabile | < 500 ms |
+| Frame dell'interfaccia (scroll del grafo, dashboard) | < 8 ms, mai I/O sul thread dell'interfaccia |
+| History di un repo da 100.000 commit o più | prima pagina < 150 ms, il resto in streaming |
+| Status di un repo medio (circa 10.000 file) | < 100 ms |
+| Dashboard di 50 repo | < 1 s con lo stato completo, prime righe subito |
+| Diff di un file | < 50 ms per le prime 1000 righe |
+| Memoria a riposo con un workspace da 20 repo | < 200 MB |
+
+Se tocchi un percorso critico, misura prima e dopo, in release, con gli example `history_bench` e `repo_bench`
+(`harmonia-git`), `dashboard_bench` e `search_bench` (`harmonia-workspace`), `highlight_bench` (`harmonia-syntax`), o con
+le variabili `HARMONIA_EXIT_AFTER_FIRST_FRAME` e `HARMONIA_BENCH_SCROLL` dell'app.
 
 ## Prima di consegnare
 

@@ -1,4 +1,4 @@
-//! Ricerca cross-repo e timeline unificata di un workspace (soluzione ibrida, PLAN.md §4.5).
+//! Ricerca cross-repo e timeline unificata di un workspace (soluzione ibrida).
 //!
 //! L'indice si costruisce in background alla prima apertura della ricerca; mentre cresce, la ricerca lavora sulla
 //! parte pronta e si ripete quando arrivano altri repo. La ricerca vera e propria gira su un thread a parte.

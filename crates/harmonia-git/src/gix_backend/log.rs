@@ -1,4 +1,4 @@
-//! Visita della history in streaming (vedi PLAN.md, esito dello spike del grafo).
+//! Visita della history in streaming.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};

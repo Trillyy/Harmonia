@@ -1,5 +1,5 @@
 //! Operazioni eseguite con la CLI `git` (rete, e in futuro hook e firme): rispettano al 100% la configurazione
-//! dell'utente (SSH agent, credential manager, proxy). PLAN.md §3.
+//! dell'utente (SSH agent, credential manager, proxy).
 //!
 //! - `GIT_TERMINAL_PROMPT=0`: un job non deve mai restare appeso in attesa di una password sul terminale
 //!   (i credential manager grafici continuano a funzionare).

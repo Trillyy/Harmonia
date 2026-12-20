@@ -153,7 +153,7 @@ pub struct DashboardView {
     watch_starting: Vec<(PathBuf, Task<RepoWatch>)>,
     watches: HashMap<PathBuf, RepoWatch>,
     load_started: Instant,
-    /// Tempo per avere lo stato di tutti i repo (budget PLAN.md §4.5: 50 repo < 1 s).
+    /// Tempo per avere lo stato di tutti i repo (budget in AGENTS.md: 50 repo < 1 s).
     full_load: Option<Duration>,
     tab: DashTab,
     search: crate::search_view::SearchView,

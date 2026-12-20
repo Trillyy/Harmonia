@@ -1,4 +1,4 @@
-//! Command palette (PLAN.md §5): tutte le azioni dell'app cercabili per nome, con ricerca "fuzzy".
+//! Command palette: tutte le azioni dell'app cercabili per nome, con ricerca "fuzzy".
 //!
 //! L'elenco lo costruisce l'app all'apertura, solo con i comandi eseguibili nel contesto corrente; la palette
 //! filtra, ordina e restituisce il comando scelto. Selezionare un tema ne mostra l'anteprima su tutta l'app.

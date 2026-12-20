@@ -1,7 +1,7 @@
 //! Osservazione del filesystem con debounce.
 //!
 //! In M0 serve per il hot-reload dei temi utente; da M1 osserverà `.git` e la working tree dei repo
-//! (con esclusione dei path ignorati, vedi PLAN.md §4.5).
+//! (con esclusione dei path ignorati).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

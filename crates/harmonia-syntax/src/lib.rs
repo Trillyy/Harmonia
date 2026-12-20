@@ -5,7 +5,7 @@
 //!   [`preload`] da un thread in background all'avvio, o lasciare che lo faccia il primo [`highlight`].
 //! - [`highlight`] analizza il file **intero** (syntect è sequenziale: lo stato del parser a una riga dipende
 //!   da tutte le precedenti) e va eseguito fuori dal thread UI. Oltre [`MAX_BYTES`] / [`MAX_LINES`] rinuncia:
-//!   il diff si mostra senza colori (PLAN.md §4.5).
+//!   il diff si mostra senza colori.
 //! - I colori vengono dal tema di sintassi indicato dal token `diff.syntax_theme`: questo crate è l'unico,
 //!   oltre a `harmonia-theme`, autorizzato a costruire `Color32` (li converte da quel tema).
 

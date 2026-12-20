@@ -1,4 +1,4 @@
-//! Operazioni coordinate su più repo (PLAN.md §2.2, M4). Ognuna è un'operazione sul singolo repo che controlla
+//! Operazioni coordinate su più repo. Ognuna è un'operazione sul singolo repo che controlla
 //! le precondizioni e, quando un repo non va toccato, restituisce `Skipped` con il motivo invece di un errore.
 //!
 //! Le precondizioni stanno in [`crate::rules`], condivise con l'anteprima. Regole di sicurezza:

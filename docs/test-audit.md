@@ -1,6 +1,6 @@
 # Audit dei test
 
-Registro degli audit periodici (PLAN.md §7): cosa è stato coperto, cosa è stato lasciato scoperto e perché.
+Registro degli audit periodici: cosa è stato coperto, cosa è stato lasciato scoperto e perché.
 
 ## Audit M7 — 2026-12-05
 
@@ -105,7 +105,7 @@ Audit parziale, limitato alle ottimizzazioni di M6; quello completo arriva a fin
 
 ### Misurato
 
-Vedi PLAN.md §4.5 (tabella delle misure). Problema trovato e risolto: indice "racy" dopo un clone, status di `gix`
+Problema trovato e risolto: indice "racy" dopo un clone, status di `gix`
 3–4 volte più lento finché nessuno riscrive l'indice; ora lo aggiorna Harmonia in background (dashboard di 20 repo
 1,1 → 0,45 s). Memoria a riposo con 20 repo: 97–112 MB.
 
@@ -260,7 +260,7 @@ Esito: **49 test** (13 nuovi), tutti verdi.
 | Area | Test | Perché |
 |---|---|---|
 | JobRunner (`harmonia-workspace/tests/jobs.rs`) | mai più di N job insieme; job esclusivi sullo stesso repo serializzati, repo diversi in parallelo; letture non bloccate dal lock; il pool sopravvive a un job in panic | Concorrenza: bug rari e difficili da riprodurre a mano, con effetti su dati (due scritture sullo stesso repo) |
-| Operazioni di massa | esito per ogni repo senza fermarsi al primo errore, conteggi; annullamento che ferma il job in corso e salta quelli in coda; bulk vuoto | Requisito del §2.2 (report per repo, nessun blocco) |
+| Operazioni di massa | esito per ogni repo senza fermarsi al primo errore, conteggi; annullamento che ferma il job in corso e salta quelli in coda; bulk vuoto | Requisito: report per repo, nessun blocco |
 | Scansione (`tests/workspace.rs`) | trova copie di lavoro (anche `.git` come file), non scende nei repo, salta `node_modules` e cartelle nascoste, rispetta la profondità, esclude i repo bare, annullabile | Import da cartella: un errore riempie il workspace di repo sbagliati |
 | Manifest | percorsi relativi a `root`, cartella dal nome dell'URL, `..` risolti, repo presenti/da clonare, errori su chiavi sconosciute e repo senza `path`/`url` | File condiviso dal team: deve essere letto in modo prevedibile |
 | Workspace e persistenza | deduplicazione per percorso (separatori, barra finale, maiuscole su Windows/macOS), id unici, roundtrip, file corrotto → vuoto con copia `.bak` | Bug trovato durante lo sviluppo (stesso repo aggiunto due volte con `/` e `\`) |
@@ -316,7 +316,7 @@ Copertura misurata a mano (`cargo llvm-cov` non installato). Esito: **19 test**,
 | Area | Test | Perché |
 |---|---|---|
 | `harmonia-theme` — risoluzione | `tests/themes.rs` (9): palette del figlio che ridefinisce i token del padre, fallback dei token non validi, base implicita per `kind`, `extends` sconosciuto e cicli, tema mancante, problemi di caricamento (TOML rotto, refusi, id riservati), formati colore | Algoritmo non banale; un errore qui rende l'app illeggibile o la fa partire con colori segnaposto |
-| Temi integrati | completi (nessuna diagnostica) e con contrasto WCAG AA: testo 4.5:1, testo secondario e elementi grafici (stati, ref, lane) 3:1 | Requisito del §7; aggiunta `contrast_ratio` (servirà all'editor di temi, M5b) |
+| Temi integrati | completi (nessuna diagnostica) e con contrasto WCAG AA: testo 4.5:1, testo secondario e elementi grafici (stati, ref, lane) 3:1 | Requisito dei temi integrati; aggiunta `contrast_ratio` (servirà all'editor di temi, M5b) |
 | `harmonia-core::graph` | `tests/graph_layout.rs` (7): snapshot `insta` in ASCII di storia lineare, feature branch, punte con genitore comune, riuso di lane, octopus, genitore fuori ordine; finestra visibile su span lunghi tra blocchi | Algoritmo non banale, già due bug durante lo spike |
 | `harmonia-store` | `tests/settings.rs` (1): file mancante, roundtrip atomico, chiavi parziali, file non valido | Le impostazioni non devono mai bloccare l'avvio |
 | `harmonia-ui` | `format_date` (calendario civile, anni bisestili, date negative) e separatore delle migliaia | Algoritmo facile da sbagliare, nessuna dipendenza esterna che lo verifichi |

@@ -1,4 +1,4 @@
-//! Operazioni di massa: la stessa operazione su N repo, con stato per repo e report finale (PLAN.md §2.2).
+//! Operazioni di massa: la stessa operazione su N repo, con stato per repo e report finale.
 //!
 //! Non si ferma al primo errore: ogni repo finisce in `Ok`, `Skipped` (con motivo) o `Failed` (con dettaglio).
 //! Annullare ferma i job in corso (tramite il loro `Cancel`) e marca come saltati quelli non ancora partiti.

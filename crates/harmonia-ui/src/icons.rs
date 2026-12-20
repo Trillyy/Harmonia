@@ -1,4 +1,4 @@
-//! Icone dell'interfaccia (PLAN.md M5b): font Phosphor (contorno o pieno) oppure solo testo.
+//! Icone dell'interfaccia: font Phosphor (contorno o pieno) oppure solo testo.
 //!
 //! Il set scelto è globale; i widget scrivono `icons::label(Icon::Fetch, "Fetch")` e ottengono icona + testo, o
 //! solo il testo (con le frecce Unicode dove servono) se il set è "Simboli".

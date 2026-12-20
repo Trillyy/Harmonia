@@ -1,4 +1,4 @@
-//! Sistema di temi di Harmonia (PLAN.md §2.3).
+//! Sistema di temi di Harmonia.
 //!
 //! - Un tema è un file TOML con sezioni di token (`[ui]`, `[status]`, `[diff]`, `[refs]`, `[graph]`,
 //!   `[typography]`, `[shape]`) e una `[palette]` di colori riutilizzabili con la sintassi `"$nome"`.

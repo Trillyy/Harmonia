@@ -1,4 +1,4 @@
-//! Manifest `harmonia.toml` (PLAN.md §4.4): descrive un workspace in modo versionabile e condivisibile.
+//! Manifest `harmonia.toml`: descrive un workspace in modo versionabile e condivisibile.
 //!
 //! ```toml
 //! [workspace]

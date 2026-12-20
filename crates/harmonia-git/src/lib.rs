@@ -1,6 +1,6 @@
 //! Operazioni Git su **un singolo** repository, dietro il trait [`GitBackend`].
 //!
-//! Lettura via `gix`, scritture locali via `git2` dove `gix` non arriva, rete e hook via CLI `git` (PLAN.md §3).
+//! Lettura via `gix`, scritture locali via `git2` dove `gix` non arriva, rete e hook via CLI `git`.
 //! Il trait è **sincrono**: concorrenza, code e annullamento dei job stanno sopra (JobRunner, M2). Le
 //! operazioni lunghe ricevono un [`Cancel`] e consegnano i risultati a blocchi.
 

@@ -1,4 +1,4 @@
-//! Testi dell'interfaccia in italiano e inglese (PLAN.md §5, M6).
+//! Testi dell'interfaccia in italiano e inglese.
 //!
 //! Ogni testo è un metodo di [`Tr`] che contiene entrambe le lingue una accanto all'altra: una traduzione
 //! mancante non compila. La lingua è globale (un atomico): leggere un testo costa un `match`, senza allocazioni,

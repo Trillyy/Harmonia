@@ -1,6 +1,6 @@
 //! Applicazione egui di Harmonia.
 //!
-//! Regole (PLAN.md §2.3, §4.2): i widget leggono colori e tipografia solo da `harmonia_theme::current`; la UI non
+//! Regole: i widget leggono colori e tipografia solo da `harmonia_theme::current`; la UI non
 //! fa I/O sul percorso di rendering: Git gira su thread dedicati (fa eccezione la rilettura dei temi, pochi file
 //! TOML, su evento del watcher).
 
