@@ -37,7 +37,6 @@ pub enum Icon {
     Push,
     Stash,
     Bulk,
-    Appearance,
     Open,
     Refresh,
     Workspace,
@@ -70,38 +69,37 @@ impl Icon {
     /// Codepoint Phosphor (uguale per tutte le varianti).
     fn glyph(self) -> &'static str {
         match self {
-            Self::Fetch => "\u{E1AC}",      // CLOUD_ARROW_DOWN
-            Self::Pull => "\u{E05C}",       // ARROW_LINE_DOWN
-            Self::Push => "\u{E066}",       // ARROW_LINE_UP
-            Self::Stash => "\u{E00E}",      // ARCHIVE_BOX
-            Self::Bulk => "\u{E466}",       // STACK
-            Self::Appearance => "\u{E6C8}", // PALETTE
-            Self::Open => "\u{E256}",       // FOLDER_OPEN
-            Self::Refresh => "\u{E036}",    // ARROW_CLOCKWISE
-            Self::Workspace => "\u{E260}",  // FOLDERS
-            Self::Branch => "\u{E278}",     // GIT_BRANCH
-            Self::Tag => "\u{E478}",        // TAG
-            Self::Remote => "\u{E1AA}",     // CLOUD
-            Self::Ahead => "\u{E08E}",      // ARROW_UP
-            Self::Behind => "\u{E03E}",     // ARROW_DOWN
-            Self::Conflict => "\u{E4E0}",   // WARNING
-            Self::List => "\u{E2F2}",       // LIST_BULLETS
-            Self::Search => "\u{E30C}",     // MAGNIFYING_GLASS
-            Self::Timeline => "\u{E1A0}",   // CLOCK_COUNTER_CLOCKWISE
-            Self::Merge => "\u{E280}",      // GIT_MERGE
-            Self::Changes => "\u{E27C}",    // GIT_DIFF
-            Self::History => "\u{E19A}",    // CLOCK
-            Self::Blame => "\u{E4C2}",      // USER
-            Self::Add => "\u{E3D4}",        // PLUS
-            Self::Success => "\u{E184}",    // CHECK_CIRCLE
-            Self::Failure => "\u{E4F8}",    // X_CIRCLE
-            Self::Swap => "\u{E0A0}",       // ARROWS_LEFT_RIGHT
-            Self::Dropdown => "\u{E136}",   // CARET_DOWN
-            Self::Previous => "\u{E138}",   // CARET_LEFT
-            Self::Next => "\u{E13A}",       // CARET_RIGHT
-            Self::Close => "\u{E4F6}",      // X
-            Self::Joins => "\u{E046}",      // ARROW_ELBOW_DOWN_RIGHT
-            Self::Terminal => "\u{EAE8}",   // TERMINAL_WINDOW
+            Self::Fetch => "\u{E1AC}",     // CLOUD_ARROW_DOWN
+            Self::Pull => "\u{E05C}",      // ARROW_LINE_DOWN
+            Self::Push => "\u{E066}",      // ARROW_LINE_UP
+            Self::Stash => "\u{E00E}",     // ARCHIVE_BOX
+            Self::Bulk => "\u{E466}",      // STACK
+            Self::Open => "\u{E256}",      // FOLDER_OPEN
+            Self::Refresh => "\u{E036}",   // ARROW_CLOCKWISE
+            Self::Workspace => "\u{E260}", // FOLDERS
+            Self::Branch => "\u{E278}",    // GIT_BRANCH
+            Self::Tag => "\u{E478}",       // TAG
+            Self::Remote => "\u{E1AA}",    // CLOUD
+            Self::Ahead => "\u{E08E}",     // ARROW_UP
+            Self::Behind => "\u{E03E}",    // ARROW_DOWN
+            Self::Conflict => "\u{E4E0}",  // WARNING
+            Self::List => "\u{E2F2}",      // LIST_BULLETS
+            Self::Search => "\u{E30C}",    // MAGNIFYING_GLASS
+            Self::Timeline => "\u{E1A0}",  // CLOCK_COUNTER_CLOCKWISE
+            Self::Merge => "\u{E280}",     // GIT_MERGE
+            Self::Changes => "\u{E27C}",   // GIT_DIFF
+            Self::History => "\u{E19A}",   // CLOCK
+            Self::Blame => "\u{E4C2}",     // USER
+            Self::Add => "\u{E3D4}",       // PLUS
+            Self::Success => "\u{E184}",   // CHECK_CIRCLE
+            Self::Failure => "\u{E4F8}",   // X_CIRCLE
+            Self::Swap => "\u{E0A0}",      // ARROWS_LEFT_RIGHT
+            Self::Dropdown => "\u{E136}",  // CARET_DOWN
+            Self::Previous => "\u{E138}",  // CARET_LEFT
+            Self::Next => "\u{E13A}",      // CARET_RIGHT
+            Self::Close => "\u{E4F6}",     // X
+            Self::Joins => "\u{E046}",     // ARROW_ELBOW_DOWN_RIGHT
+            Self::Terminal => "\u{EAE8}",  // TERMINAL_WINDOW
         }
     }
 

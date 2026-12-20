@@ -201,7 +201,7 @@ impl HarmoniaApp {
                 item(
                     ui,
                     c,
-                    crate::icons::label(crate::icons::Icon::Open, tr().menu_open_repo()),
+                    tr().menu_open_repo(),
                     &hint(Action::OpenRepo),
                     true,
                     C::OpenRepoDialog,
@@ -266,7 +266,7 @@ impl HarmoniaApp {
                 item(
                     ui,
                     c,
-                    crate::icons::label(crate::icons::Icon::Appearance, tr().menu_settings()),
+                    tr().menu_settings(),
                     &hint(Action::Settings),
                     true,
                     C::Settings,
