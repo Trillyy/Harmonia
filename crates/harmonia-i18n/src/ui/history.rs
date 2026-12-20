@@ -246,12 +246,13 @@ impl Tr {
     }
 
     pub fn detail_bytes(self, n: u64) -> String {
-        const MB: u64 = 1024 * 1024;
-        if n < MB {
-            return format!("{n} byte");
-        }
-        let tenths = n.saturating_mul(10) / MB;
-        format!("{}.{} MB", tenths / 10, tenths % 10)
+        const UNITS: [(&str, u64); 4] = [("TB", 1 << 40), ("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)];
+        let Some((unit, size)) = UNITS.into_iter().find(|(_, size)| n >= *size) else {
+            return format!("{n} B");
+        };
+        let (whole, tenth) = (n / size, n % size * 10 / size);
+        let point = choose!(self, ',', '.');
+        format!("{whole}{point}{tenth} {unit}")
     }
 
     pub fn detail_too_large(self, size: &str) -> String {
